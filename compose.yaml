@@ -6,7 +6,6 @@ services:
   dragonfly:
     build: .
     image: dragonfly:0.5.1
-    container_name: dragonfly
     restart: unless-stopped
     read_only: true
     tmpfs:
