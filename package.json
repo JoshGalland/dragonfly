@@ -1,0 +1,65 @@
+{
+  "name": "dragonfly",
+  "version": "0.5.1",
+  "description": "Agent-first defect tracker: a TypeScript recreation of MantisBT with an MCP server and chat",
+  "license": "GPL-2.0-or-later",
+  "author": "Josh Galland",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JoshGalland/dragonfly.git"
+  },
+  "homepage": "https://github.com/JoshGalland/dragonfly#readme",
+  "bugs": {
+    "url": "https://github.com/JoshGalland/dragonfly/issues"
+  },
+  "keywords": [
+    "bug-tracker",
+    "issue-tracker",
+    "mantisbt",
+    "mcp",
+    "ai-agents",
+    "defect-tracking",
+    "chat"
+  ],
+  "type": "module",
+  "private": true,
+  "bin": {
+    "dragonfly": "dist/main.js",
+    "dfly": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "npm run build:server && npm run build:web",
+    "build:server": "tsc -p tsconfig.json",
+    "build:web": "vite build --config web/vite.config.ts",
+    "dev:web": "vite --config web/vite.config.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p web/tsconfig.json",
+    "test": "vitest run",
+    "start": "node --disable-warning=ExperimentalWarning dist/main.js serve"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "@fastify/static": "^11.0.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "fastify": "^5.12.9",
+    "jose": "^6.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@solidjs/router": "^0.15.4",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^22.20.8",
+    "dompurify": "3.5.1",
+    "jsdom": "31.3.0",
+    "lucide-solid": "^1.91.0",
+    "marked": "18.4.2",
+    "oidc-client-ts": "^3.5.0",
+    "solid-js": "^1.9.21",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3",
+    "vite-plugin-solid": "^2.11.17",
+    "vitest": "^5.1.2"
+  }
+}

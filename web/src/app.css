@@ -1,0 +1,221 @@
+@import 'tailwindcss';
+
+/* Design tokens. Semantic colours switch with prefers-color-scheme; components use only these and Tailwind utilities. */
+:root {
+  --df-canvas: #f5f6f8;
+  --df-surface: #ffffff;
+  --df-raised: #ffffff;
+  --df-fill: #eceef2;
+  --df-fill-strong: #e1e4ea;
+  --df-ink: #16181d;
+  --df-ink-2: #4a505c;
+  --df-ink-3: #636a77;
+  --df-line: rgb(60 64 72 / 0.14);
+  --df-line-strong: rgb(60 64 72 / 0.24);
+  --df-accent: #2b5cd6;
+  --df-accent-hover: #2450bd;
+  --df-accent-text: #2350c2;
+  --df-accent-soft: #e5ecfb;
+  --df-on-accent: #ffffff;
+  --df-chrome: rgb(245 246 248 / 0.78);
+  --df-danger: #b42335;
+  --df-danger-soft: #fbe9ec;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --df-canvas: #0c0d10;
+    --df-surface: #16181c;
+    --df-raised: #1d1f24;
+    --df-fill: #23262c;
+    --df-fill-strong: #2c3037;
+    --df-ink: #eceef2;
+    --df-ink-2: #b3b8c3;
+    --df-ink-3: #959baa;
+    --df-line: rgb(220 226 240 / 0.1);
+    --df-line-strong: rgb(220 226 240 / 0.18);
+    --df-accent: #3a6ee6;
+    --df-accent-hover: #4a7cf0;
+    --df-accent-text: #8cb0ff;
+    --df-accent-soft: rgb(90 140 255 / 0.16);
+    --df-on-accent: #ffffff;
+    --df-chrome: rgb(18 19 23 / 0.74);
+    --df-danger: #ff8a98;
+    --df-danger-soft: rgb(255 110 130 / 0.14);
+  }
+}
+
+@theme inline {
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+
+  --color-canvas: var(--df-canvas);
+  --color-surface: var(--df-surface);
+  --color-raised: var(--df-raised);
+  --color-fill: var(--df-fill);
+  --color-fill-strong: var(--df-fill-strong);
+  --color-ink: var(--df-ink);
+  --color-ink-2: var(--df-ink-2);
+  --color-ink-3: var(--df-ink-3);
+  --color-line: var(--df-line);
+  --color-line-strong: var(--df-line-strong);
+  --color-accent: var(--df-accent);
+  --color-accent-hover: var(--df-accent-hover);
+  --color-accent-text: var(--df-accent-text);
+  --color-accent-soft: var(--df-accent-soft);
+  --color-on-accent: var(--df-on-accent);
+  --color-chrome: var(--df-chrome);
+  --color-danger: var(--df-danger);
+  --color-danger-soft: var(--df-danger-soft);
+
+  --shadow-card: 0 1px 2px rgb(16 24 40 / 0.04), 0 1px 3px rgb(16 24 40 / 0.06);
+  --shadow-sheet: 0 24px 64px -12px rgb(16 24 40 / 0.28), 0 4px 12px rgb(16 24 40 / 0.08);
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-page: page-in 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+
+  @keyframes page-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    @apply bg-canvas text-ink font-sans antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
+  }
+  ::selection {
+    @apply bg-accent-soft;
+  }
+  dialog::backdrop {
+    background: rgb(8 10 14 / 0.42);
+    backdrop-filter: blur(2px);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Rendered Markdown (notes and issue text; see components/Markdown.tsx). Compact, and nothing may widen the page:
+   long code scrolls inside its block, long words and URLs wrap. */
+@layer components {
+  .md {
+    @apply text-[15px] leading-relaxed break-words text-ink;
+    overflow-wrap: anywhere;
+  }
+  .md > :first-child {
+    @apply mt-0;
+  }
+  .md > :last-child {
+    @apply mb-0;
+  }
+  .md :where(p, ul, ol, blockquote, pre, table, hr) {
+    @apply my-2;
+  }
+  .md :where(h4, h5, h6) {
+    @apply mt-3 mb-1 font-semibold text-ink;
+  }
+  .md h4 {
+    @apply text-base;
+  }
+  .md h5 {
+    @apply text-[15px];
+  }
+  .md h6 {
+    @apply text-[13px] tracking-wide text-ink-2 uppercase;
+  }
+  .md strong {
+    @apply font-semibold;
+  }
+  .md del {
+    @apply text-ink-3;
+  }
+  .md a[href] {
+    @apply font-medium text-accent-text underline decoration-accent-text/40 underline-offset-2 hover:decoration-accent-text;
+  }
+  .md ul {
+    @apply list-disc pl-5;
+  }
+  .md ol {
+    @apply list-decimal pl-5;
+  }
+  .md li {
+    @apply my-0.5 pl-0.5;
+  }
+  .md li > :where(ul, ol) {
+    @apply my-0.5;
+  }
+  .md blockquote {
+    @apply border-l-[3px] border-line-strong pl-3 text-ink-2;
+  }
+  .md hr {
+    @apply border-line;
+  }
+  .md :not(pre) > code {
+    @apply rounded-md bg-fill px-1 py-0.5 font-mono text-[0.85em] text-ink;
+  }
+  .md pre {
+    @apply max-w-full overflow-x-auto rounded-xl bg-fill px-3 py-2.5 font-mono text-[12.5px] leading-relaxed text-ink-2;
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+  .md pre code {
+    @apply font-mono whitespace-pre;
+  }
+  .md table {
+    @apply block max-w-full overflow-x-auto border-collapse text-sm;
+  }
+  .md :where(th, td) {
+    @apply border border-line px-2.5 py-1.5 text-left align-top;
+  }
+  .md th {
+    @apply bg-fill font-semibold;
+  }
+  .md th[align='center'],
+  .md td[align='center'] {
+    @apply text-center;
+  }
+  .md th[align='right'],
+  .md td[align='right'] {
+    @apply text-right;
+  }
+  /* Chat bodies: issue keys the server vouched for become links, and @mentions are tinted (lib/chat.ts adds the classes). */
+  .md a.issue-ref {
+    @apply font-mono text-[0.9em] no-underline hover:underline;
+  }
+  .md .mention {
+    @apply rounded-md px-0.5 font-medium text-accent-text;
+  }
+  .md a.issue-chip[href] {
+    @apply inline-flex items-center gap-1 rounded-md bg-fill px-1.5 py-px align-baseline font-mono text-[0.85em] leading-snug font-medium text-ink no-underline transition-colors hover:bg-fill-strong;
+  }
+  .md a.issue-chip.issue-done[href] {
+    @apply text-ink-3 line-through decoration-ink-3/60;
+  }
+  .md .issue-dot {
+    @apply inline-block size-1.5 shrink-0 rounded-full;
+  }
+  .md .issue-done .issue-dot {
+    @apply opacity-60;
+  }
+  .md .edited-mark {
+    @apply cursor-pointer text-xs text-ink-3 hover:text-ink-2 hover:underline;
+  }
+  .md .mention-me {
+    @apply bg-accent-soft;
+  }
+}

@@ -1,0 +1,104 @@
+# Dragonfly in-app documentation, built with Zensical (https://zensical.org).
+# Built into the container image (see the Dockerfile's docs stage) and served at /docs/.
+# The site makes no requests to other hosts: no Google Fonts, no analytics, no social links.
+
+[project]
+site_name = "Dragonfly Docs"
+site_description = "How to use Dragonfly, the agent-first defect tracker: the web app, the agent API and MCP tools."
+docs_dir = "docs"
+site_dir = "site"
+use_directory_urls = true
+
+nav = [
+  { "Home" = "index.md" },
+  { "Using the app" = [
+    "getting-started.md",
+    "app.md",
+    "workflow.md",
+    "chat.md",
+  ] },
+  { "Agents" = [
+    "agents/index.md",
+    "agents/mcp.md",
+    "agents/claims-and-dedupe.md",
+  ] },
+  { "Reference" = [
+    "reference/api.md",
+    "reference/cli.md",
+    "reference/fields.md",
+  ] },
+  { "Administration" = [
+    { "Users, projects and sign-in" = "admin.md" },
+    "security.md",
+  ] },
+]
+
+extra_css = ["assets/stylesheets/extra.css"]
+
+[project.extra]
+generator = false
+# The header logo and site name go back to the Dragonfly app, not the docs home.
+homepage = "/"
+
+[project.validation]
+invalid_links = true
+invalid_link_anchors = true
+
+[project.theme]
+language = "en"
+logo = "assets/images/logo.svg"
+favicon = "assets/images/logo.svg"
+font = false
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "toc.follow",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.plugins.search]
+enabled = true
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.betterem = {}
+pymdownx.details = {}
+pymdownx.highlight = {}
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true

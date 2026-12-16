@@ -1,0 +1,455 @@
+import { For, Show, createResource, createSignal, type JSX } from 'solid-js';
+import { A, useParams, useSearchParams } from '@solidjs/router';
+import { ChevronLeft, Plus, Rocket } from 'lucide-solid';
+import { api, enc, ROLE_NAMES, SEVERITIES, STATUSES, type Project, type Summary, type VersionReport } from '../lib/api';
+import { dateTime, label, plural } from '../lib/format';
+import { can, isAgent, store, toast } from '../lib/store';
+import { Avatar, Button, EmptyState, ErrorBox, Group, Input, PageHeader, Row, Segmented, Select, Skeleton, StatusPill, cx, opts, statusDot } from '../components/ui';
+
+type Tab = 'overview' | 'roadmap' | 'changelog' | 'team';
+const TABS: { value: Tab; label: string }[] = [
+  { value: 'overview', label: 'Overview' },
+  { value: 'roadmap', label: 'Roadmap' },
+  { value: 'changelog', label: 'Changelog' },
+  { value: 'team', label: 'Setup' },
+];
+
+export function ProjectView() {
+  const params = useParams<{ key: string }>();
+  const [sp, setSp] = useSearchParams<{ tab?: string }>();
+  const tab = () => (TABS.some((t) => t.value === sp.tab) ? (sp.tab as Tab) : 'overview');
+  const [project, { mutate }] = createResource(() => params.key, (k) => api.get<Project>(`/projects/${enc(k)}`));
+  const [summary] = createResource(() => params.key, (k) => api.get<Summary>('/summary', { project: k }));
+  const [roadmap, { refetch: refetchRoadmap }] = createResource(() => params.key, (k) => api.get<VersionReport>(`/projects/${enc(k)}/roadmap`));
+  const [changelog, { refetch: refetchChangelog }] = createResource(() => params.key, (k) => api.get<VersionReport>(`/projects/${enc(k)}/changelog`));
+  const refreshVersions = () => {
+    void refetchRoadmap();
+    void refetchChangelog();
+  };
+
+  return (
+    <div class="animate-page">
+      <PageHeader
+        back={
+          <A href="/projects" class="-ml-1.5 inline-flex items-center gap-0.5 rounded-lg px-1 py-0.5 text-[15px] text-accent-text hover:underline">
+            <ChevronLeft class="size-5" aria-hidden="true" /> Projects
+          </A>
+        }
+        title={project()?.name ?? params.key}
+        subtitle={
+          project() ? (
+            <>
+              <span class="font-mono">{project()!.key}</span>
+              {project()!.parent ? ` · part of ${project()!.parent}` : ''} · you are {label(project()!.your_role).toLowerCase()}
+            </>
+          ) : (
+            ' '
+          )
+        }
+        actions={
+          <A href={`/?project=${params.key}`} class="hidden h-9 items-center rounded-full bg-fill px-3.5 text-[15px] font-medium hover:bg-fill-strong sm:inline-flex">
+            View issues
+          </A>
+        }
+      >
+        <Segmented class="mt-3 w-full sm:w-auto" label="Section" options={TABS} value={tab()} onChange={(v) => setSp({ tab: v === 'overview' ? undefined : v }, { replace: true })} />
+      </PageHeader>
+
+      <div class="mt-5">
+        <Show when={project.error}>
+          <ErrorBox error={project.error} />
+        </Show>
+        <Show when={project()} fallback={<Show when={!project.error}><Skeleton rows={4} /></Show>}>
+          {(p) => (
+            <>
+              <Show when={tab() === 'overview'}>
+                <Overview project={p()} summary={summary()} roadmap={roadmap()} />
+              </Show>
+              <Show when={tab() === 'roadmap'}>
+                <Versions report={roadmap()} error={roadmap.error} kind="roadmap" project={p().key} />
+              </Show>
+              <Show when={tab() === 'changelog'}>
+                <Versions report={changelog()} error={changelog.error} kind="changelog" project={p().key} />
+              </Show>
+              <Show when={tab() === 'team'}>
+                <Setup
+                  project={p()}
+                  onChange={(next) => {
+                    mutate((cur) => (cur ? { ...cur, ...next } : cur));
+                    refreshVersions();
+                  }}
+                />
+              </Show>
+            </>
+          )}
+        </Show>
+      </div>
+    </div>
+  );
+}
+
+function Stat(props: { label: string; value: number | undefined; href?: string }) {
+  const body = (
+    <>
+      <span class="block text-[28px] leading-none font-bold tracking-tight tabular-nums">{props.value ?? '–'}</span>
+      <span class="mt-1.5 block text-[13px] text-ink-3">{props.label}</span>
+    </>
+  );
+  const cls = 'block rounded-2xl bg-surface px-4 py-4 shadow-card ring-1 ring-line';
+  return (
+    <Show when={props.href} fallback={<div class={cls}>{body}</div>}>
+      <A href={props.href!} class={cx(cls, 'transition-colors hover:bg-fill/60')}>
+        {body}
+      </A>
+    </Show>
+  );
+}
+
+/** A labelled bar: the count is always printed, so the bar is never the only signal. */
+function Bar(props: { label: JSX.Element; value: number; max: number; tone?: string; href?: string }) {
+  const pct = () => (props.max ? Math.max(2, Math.round((props.value / props.max) * 100)) : 0);
+  const inner = (
+    <>
+      <span class="w-28 shrink-0 truncate text-sm text-ink-2">{props.label}</span>
+      <span class="h-2 flex-1 overflow-hidden rounded-full bg-fill" aria-hidden="true">
+        <span class={cx('block h-full rounded-full', props.tone ?? 'bg-accent')} style={{ width: `${pct()}%` }} />
+      </span>
+      <span class="w-8 shrink-0 text-right text-sm font-medium tabular-nums">{props.value}</span>
+    </>
+  );
+  return (
+    <Show when={props.href} fallback={<div class="flex items-center gap-3 px-4 py-2.5">{inner}</div>}>
+      <A href={props.href!} class="flex items-center gap-3 px-4 py-2.5 hover:bg-fill/60">
+        {inner}
+      </A>
+    </Show>
+  );
+}
+
+function Overview(props: { project: Project; summary: Summary | undefined; roadmap: VersionReport | undefined }) {
+  const s = () => props.summary;
+  const open = () => Object.values(s()?.open_by_project ?? {}).reduce((a, b) => a + b, 0);
+  const sevs = () => [...SEVERITIES].reverse().filter((x) => s()?.open_by_severity[x]);
+  const maxSev = () => Math.max(0, ...Object.values(s()?.open_by_severity ?? {}));
+  const handlers = () => Object.entries(s()?.open_by_handler ?? {}).sort((a, b) => b[1] - a[1]);
+  const maxH = () => Math.max(0, ...handlers().map(([, n]) => n));
+  const key = props.project.key;
+  return (
+    <div class="flex flex-col gap-6">
+      <Show when={props.project.description}>
+        <p class="max-w-2xl px-1 text-[15px] leading-relaxed text-ink-2">{props.project.description}</p>
+      </Show>
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Stat label="Open" value={s() ? open() : undefined} href={`/?project=${key}`} />
+        <Stat label="Unclaimed open" value={s()?.unclaimed_open} />
+        <Stat label="Resolved" value={s() ? (s()!.by_status.resolved ?? 0) : undefined} href={`/?project=${key}&status=resolved`} />
+        <Stat label="Closed" value={s() ? (s()!.by_status.closed ?? 0) : undefined} href={`/?project=${key}&status=closed`} />
+      </div>
+      <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <Group title="By status">
+          <For each={STATUSES.filter((x) => s()?.by_status[x])} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No issues yet</p>}>
+            {(x) => (
+              <Bar
+                label={
+                  <span class="inline-flex items-center gap-2">
+                    <span class={cx('size-2 rounded-full', statusDot(x))} aria-hidden="true" />
+                    {label(x)}
+                  </span>
+                }
+                value={s()!.by_status[x]!}
+                max={Math.max(...Object.values(s()!.by_status))}
+                tone="bg-ink-3/60"
+              />
+            )}
+          </For>
+        </Group>
+        <Group title="Open by severity">
+          <For each={sevs()} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">Nothing open</p>}>
+            {(x) => <Bar label={label(x)} value={s()!.open_by_severity[x]!} max={maxSev()} tone={x === 'crash' || x === 'block' ? 'bg-rose-500/80' : x === 'major' ? 'bg-amber-500/80' : 'bg-ink-3/60'} />}
+          </For>
+        </Group>
+        <Group title="Open by handler">
+          <For each={handlers()} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">Nothing open</p>}>
+            {([h, n]) => (
+              <Bar
+                label={h === 'none' ? 'Unassigned' : h}
+                value={n}
+                max={maxH()}
+                href={`/?project=${key}&handler=${h === 'none' ? 'none' : enc(h)}`}
+              />
+            )}
+          </For>
+        </Group>
+        <Group title="Next versions">
+          <For each={props.roadmap?.versions.slice(0, 3)} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No upcoming versions</p>}>
+            {(v) => <Progress name={v.name} done={v.done} total={v.total} />}
+          </For>
+        </Group>
+      </div>
+    </div>
+  );
+}
+
+function Progress(props: { name: string; done: number; total: number }) {
+  const pct = () => (props.total ? Math.round((props.done / props.total) * 100) : 0);
+  return (
+    <div class="px-4 py-3">
+      <div class="mb-1.5 flex items-baseline justify-between gap-2">
+        <span class="text-[15px] font-medium">{props.name}</span>
+        <span class="text-sm text-ink-3 tabular-nums">
+          {props.done} of {props.total} done · {pct()}%
+        </span>
+      </div>
+      <div
+        class="h-2 overflow-hidden rounded-full bg-fill"
+        role="progressbar"
+        aria-label={`${props.name} progress`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct()}
+      >
+        <div class="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${pct()}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function Versions(props: { report: VersionReport | undefined; error: unknown; kind: 'roadmap' | 'changelog'; project: string }) {
+  return (
+    <>
+      <Show when={props.error}>
+        <ErrorBox error={props.error} />
+      </Show>
+      <Show when={props.report} fallback={<Show when={!props.error}><Skeleton rows={3} /></Show>}>
+        <Show
+          when={props.report!.versions.length}
+          fallback={
+            <Group>
+              <EmptyState
+                icon={<Rocket class="size-7" aria-hidden="true" />}
+                title={props.kind === 'roadmap' ? 'No upcoming versions' : 'Nothing released yet'}
+                body={
+                  props.kind === 'roadmap'
+                    ? 'Add a version under Setup, then set it as the target version on issues.'
+                    : 'Release a version under Setup; issues fixed in it appear here.'
+                }
+              />
+            </Group>
+          }
+        >
+          <div class="flex flex-col gap-6">
+            <For each={props.kind === 'changelog' ? [...props.report!.versions].reverse() : props.report!.versions}>
+              {(v) => (
+                <section class="overflow-hidden rounded-2xl bg-surface shadow-card ring-1 ring-line">
+                  <Show
+                    when={props.kind === 'roadmap'}
+                    fallback={
+                      <div class="flex items-baseline justify-between gap-2 px-4 py-3">
+                        <h3 class="text-[17px] font-semibold">{v.name}</h3>
+                        <span class="text-sm text-ink-3">{v.released_at ? `Released ${dateTime(v.released_at)}` : ''}</span>
+                      </div>
+                    }
+                  >
+                    <Progress name={v.name} done={v.done} total={v.total} />
+                  </Show>
+                  <Show when={v.description}>
+                    <p class="px-4 pb-3 text-sm text-ink-2">{v.description}</p>
+                  </Show>
+                  <div class="divide-y divide-line border-t border-line">
+                    <For each={v.issues} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">{props.kind === 'roadmap' ? 'No issues target this version yet' : 'No fixed issues'}</p>}>
+                      {(i) => (
+                        <A href={`/issues/${i.key}`} class="flex items-center gap-3 px-4 py-2.5 hover:bg-fill/60">
+                          <span class="w-14 shrink-0 font-mono text-[13px] text-ink-3">{i.key}</span>
+                          <span class={cx('min-w-0 flex-1 truncate text-[15px]', (i.status === 'resolved' || i.status === 'closed') && props.kind === 'roadmap' && 'text-ink-3 line-through decoration-line-strong')}>
+                            {i.summary}
+                          </span>
+                          <StatusPill status={i.status} />
+                        </A>
+                      )}
+                    </For>
+                  </div>
+                </section>
+              )}
+            </For>
+          </div>
+        </Show>
+      </Show>
+    </>
+  );
+}
+
+function Setup(props: { project: Project; onChange: (p: Partial<Project>) => void }) {
+  const manager = () => can(props.project.key, 'manager');
+  const key = () => props.project.key;
+  const [member, setMember] = createSignal('');
+  const [role, setRole] = createSignal('developer');
+  const [category, setCategory] = createSignal('');
+  const [version, setVersion] = createSignal('');
+  const [busy, setBusy] = createSignal<string | null>(null);
+
+  const run = async (what: string, fn: () => Promise<Partial<Project>>, done: string) => {
+    setBusy(what);
+    try {
+      props.onChange(await fn());
+      toast(done);
+      return true;
+    } catch (e) {
+      toast(e instanceof Error ? `${e.message}${(e as any).hint ? `. ${(e as any).hint}` : ''}` : String(e), 'error');
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <Group title="Members" footer={manager() ? 'Handlers need the developer role. You can grant roles up to your own.' : undefined}>
+        <For each={props.project.members} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No members yet</p>}>
+          {(m) => (
+            <div class="flex items-center gap-3 px-4 py-2.5">
+              <Avatar name={m.username} agent={m.kind === 'agent'} />
+              <span class="min-w-0 flex-1">
+                <span class="block truncate text-[15px]">{m.username}</span>
+                <span class="block text-xs text-ink-3">{m.kind === 'agent' ? 'Agent' : 'Human'}</span>
+              </span>
+              <span class="text-sm text-ink-2">{label(m.role)}</span>
+            </div>
+          )}
+        </For>
+        <Show when={manager()}>
+          <form
+            class="flex flex-wrap items-center gap-2 px-4 py-3"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!member()) return;
+              const ok = await run('member', async () => ({ members: (await api.put<{ members: Project['members'] }>(`/projects/${enc(key())}/members`, { username: member(), role: role() })).members }), `${member()} is now ${role()}`);
+              if (ok) setMember('');
+            }}
+          >
+            <div class="min-w-36 flex-1">
+              <Select
+                aria-label="User"
+                value={member()}
+                onChange={(e) => {
+                  setMember(e.currentTarget.value);
+                  const cur = props.project.members.find((x) => x.username === e.currentTarget.value);
+                  if (cur && cur.role !== 'admin') setRole(cur.role);
+                }}
+                options={[{ value: '', label: 'Choose a user…' }, ...(store.users() ?? []).map((u) => ({ value: u.username, label: `${u.username}${isAgent(u.username) ? ' (agent)' : ''}` }))]}
+              />
+            </div>
+            <div class="w-36">
+              <Select aria-label="Role" value={role()} onChange={(e) => setRole(e.currentTarget.value)} options={opts(ROLE_NAMES)} />
+            </div>
+            <Button type="submit" variant="primary" size="sm" busy={busy() === 'member'} disabled={!member()}>
+              Set role
+            </Button>
+          </form>
+        </Show>
+      </Group>
+
+      <div class="flex flex-col gap-6">
+        <Group title="Versions">
+          <For each={props.project.versions} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No versions yet</p>}>
+            {(v) => (
+              <div class="flex min-h-11 items-center gap-3 px-4 py-2">
+                <span class="min-w-0 flex-1 truncate text-[15px]">{v.name}</span>
+                <Show
+                  when={!v.released}
+                  fallback={<span class="text-sm text-ink-3">Released {v.released_at ? dateTime(v.released_at).split(',')[0] : ''}</span>}
+                >
+                  <span class="text-sm text-ink-3">Upcoming</span>
+                  <Show when={manager()}>
+                    <Button
+                      size="sm"
+                      variant="plain"
+                      busy={busy() === 'release:' + v.name}
+                      onClick={() =>
+                        run(
+                          'release:' + v.name,
+                          async () => ({ versions: (await api.patch<{ versions: Project['versions'] }>(`/projects/${enc(key())}/versions/${enc(v.name)}`, { released: true })).versions }),
+                          `${v.name} released`,
+                        )
+                      }
+                    >
+                      Release
+                    </Button>
+                  </Show>
+                </Show>
+              </div>
+            )}
+          </For>
+          <Show when={manager()}>
+            <AddRow
+              placeholder="New version, e.g. 0.4.0"
+              value={version()}
+              setValue={setVersion}
+              busy={busy() === 'version'}
+              onAdd={async () => {
+                if (await run('version', async () => ({ versions: (await api.post<{ versions: Project['versions'] }>(`/projects/${enc(key())}/versions`, { name: version().trim() })).versions }), `Version ${version().trim()} added`))
+                  setVersion('');
+              }}
+            />
+          </Show>
+        </Group>
+
+        <Group title="Categories">
+          <Show when={props.project.categories.length} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No categories yet</p>}>
+            <div class="flex flex-wrap gap-1.5 px-4 py-3">
+              <For each={props.project.categories}>{(c) => <span class="rounded-full bg-fill px-2.5 py-1 text-sm text-ink-2">{c}</span>}</For>
+            </div>
+          </Show>
+          <Show when={manager()}>
+            <AddRow
+              placeholder="New category, e.g. Bluetooth"
+              value={category()}
+              setValue={setCategory}
+              busy={busy() === 'category'}
+              onAdd={async () => {
+                if (await run('category', async () => ({ categories: (await api.post<{ categories: string[] }>(`/projects/${enc(key())}/categories`, { name: category().trim() })).categories }), `Category ${category().trim()} added`))
+                  setCategory('');
+              }}
+            />
+          </Show>
+        </Group>
+
+        <Show when={props.project.subprojects.length}>
+          <Group title="Subprojects">
+            <For each={props.project.subprojects}>
+              {(s) => (
+                <Row label={s}>
+                  <A href={`/projects/${s}`} class="text-accent-text hover:underline">
+                    Open
+                  </A>
+                </Row>
+              )}
+            </For>
+          </Group>
+        </Show>
+        <Show when={!manager()}>
+          <p class="px-4 text-xs text-ink-3">Managers can add versions, categories and members. {plural(props.project.members.length, 'member')}.</p>
+        </Show>
+      </div>
+    </div>
+  );
+}
+
+function AddRow(props: { placeholder: string; value: string; setValue: (v: string) => void; busy: boolean; onAdd: () => void }) {
+  return (
+    <form
+      class="flex items-center gap-2 px-4 py-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (props.value.trim()) props.onAdd();
+      }}
+    >
+      <label class="flex-1">
+        <span class="sr-only">{props.placeholder}</span>
+        <Input value={props.value} onInput={(e) => props.setValue(e.currentTarget.value)} placeholder={props.placeholder} class="h-9" />
+      </label>
+      <Button type="submit" size="sm" variant="plain" busy={props.busy} disabled={!props.value.trim()} icon={<Plus class="size-4" aria-hidden="true" />}>
+        Add
+      </Button>
+    </form>
+  );
+}

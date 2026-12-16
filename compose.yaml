@@ -1,0 +1,29 @@
+# Dragonfly: one container, SQLite in a volume. Start: docker compose up -d --build
+# Then create the first admin and its token (printed once):
+#   docker compose exec dragonfly dragonfly bootstrap admin
+# Serve it over HTTPS (a reverse proxy such as Caddy, nginx or Traefik) before exposing it beyond localhost.
+services:
+  dragonfly:
+    build: .
+    image: dragonfly:0.5.1
+    container_name: dragonfly
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      # Where the caller's IP (for rate limits and IP blocks) comes from: direct (default), x-forwarded-for (behind
+      # your own reverse proxy) or cf-connecting-ip (reachable only through Cloudflare). See README.md.
+      DRAGONFLY_CLIENT_IP: direct
+      # Optional OpenID Connect sign-in for the web UI (e.g. Keycloak); unset means API-token sign-in only.
+      # DRAGONFLY_OIDC_ISSUER: https://auth.example.com/realms/myrealm
+      # DRAGONFLY_OIDC_CLIENT_ID: dragonfly
+    volumes:
+      - dragonfly-data:/data
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  dragonfly-data:

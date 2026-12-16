@@ -1,0 +1,66 @@
+// Issue vocabularies, taken from MantisBT's config_defaults_inc.php enums (snake_case values).
+
+export const STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'resolved', 'closed'] as const;
+export const SEVERITIES = ['feature', 'trivial', 'text', 'tweak', 'minor', 'major', 'crash', 'block'] as const;
+export const PRIORITIES = ['none', 'low', 'normal', 'high', 'urgent', 'immediate'] as const;
+export const REPRODUCIBILITY = ['always', 'sometimes', 'random', 'have_not_tried', 'unable_to_duplicate', 'not_applicable'] as const;
+export const RESOLUTIONS = ['open', 'fixed', 'reopened', 'unable_to_duplicate', 'not_fixable', 'duplicate', 'not_a_bug', 'suspended', 'wont_fix'] as const;
+export const NOTE_KINDS = ['comment', 'analysis', 'fix', 'handoff', 'occurrence'] as const;
+export const LINK_TYPES = ['duplicate_of', 'has_duplicate', 'related_to', 'parent_of', 'child_of', 'blocks', 'blocked_by'] as const;
+export const SCOPES = ['read', 'write', 'admin'] as const;
+export const USER_KINDS = ['human', 'agent'] as const;
+export const TEST_KINDS = ['unit', 'integration', 'e2e', 'manual'] as const;
+export const TEST_RESULTS = ['pass', 'fail', 'skipped'] as const;
+export const DOC_KINDS = ['user', 'api', 'runbook', 'changelog', 'design', 'other'] as const;
+/** Verification of an issue's fix, computed from its tests (see Service.verification). */
+export const VERIFICATION_STATES = ['untested', 'failing', 'pending', 'verified'] as const;
+
+export type Status = (typeof STATUSES)[number];
+export type Severity = (typeof SEVERITIES)[number];
+export type Priority = (typeof PRIORITIES)[number];
+export type Resolution = (typeof RESOLUTIONS)[number];
+export type LinkType = (typeof LINK_TYPES)[number];
+export type Scope = (typeof SCOPES)[number];
+
+/** Per-project roles (MantisBT access levels). Admin is a global flag on the user. */
+export const ROLES = { viewer: 10, reporter: 25, updater: 40, developer: 55, manager: 70 } as const;
+export type RoleName = keyof typeof ROLES;
+export const ROLE_NAMES = Object.keys(ROLES) as RoleName[];
+export const ADMIN_LEVEL = 90;
+
+export function roleName(level: number): RoleName | 'admin' {
+  if (level >= ADMIN_LEVEL) return 'admin';
+  let best: RoleName = 'viewer';
+  for (const name of ROLE_NAMES) if (ROLES[name] <= level) best = name;
+  return best;
+}
+
+export const OPEN_STATUSES: Status[] = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned'];
+export const DONE_STATUSES: Status[] = ['resolved', 'closed'];
+
+/** Allowed status transitions. Reopening (resolved/closed → open) sets resolution to "reopened". */
+export const WORKFLOW: Record<Status, Status[]> = {
+  new: ['feedback', 'acknowledged', 'confirmed', 'assigned', 'resolved', 'closed'],
+  feedback: ['new', 'acknowledged', 'confirmed', 'assigned', 'resolved', 'closed'],
+  acknowledged: ['feedback', 'confirmed', 'assigned', 'resolved', 'closed'],
+  confirmed: ['feedback', 'assigned', 'resolved', 'closed'],
+  assigned: ['feedback', 'confirmed', 'resolved', 'closed'],
+  resolved: ['feedback', 'confirmed', 'assigned', 'closed'],
+  closed: ['feedback', 'confirmed'],
+};
+
+/** Each link type and the name the other issue sees. Stored links use only the canonical (left) form. */
+export const LINK_INVERSE: Record<LinkType, LinkType> = {
+  duplicate_of: 'has_duplicate',
+  has_duplicate: 'duplicate_of',
+  related_to: 'related_to',
+  parent_of: 'child_of',
+  child_of: 'parent_of',
+  blocks: 'blocked_by',
+  blocked_by: 'blocks',
+};
+export const CANONICAL_LINKS: LinkType[] = ['duplicate_of', 'related_to', 'parent_of', 'blocks'];
+
+export function rankSql(column: string, values: readonly string[]): string {
+  return `CASE ${column} ${values.map((v, i) => `WHEN '${v}' THEN ${i}`).join(' ')} ELSE -1 END`;
+}

@@ -1,0 +1,508 @@
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import fastifyStatic from '@fastify/static';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { dirname, join, normalize, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { JWTVerifyGetKey } from 'jose';
+import { z, ZodError, type ZodType } from 'zod';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import type { DB } from './db.js';
+import { DfError } from './errors.js';
+import { Service, type Actor } from './service.js';
+import { WithStatus } from './chat.js';
+import type { ChatEvent } from './chathub.js';
+import { buildMcpServer, type Caller } from './mcp.js';
+import * as S from './schemas.js';
+import { VERSION } from './version.js';
+import { OidcVerifier, oidcConfigFromEnv, type OidcConfig } from './oidc.js';
+import { FailureLock, IpBlocks, WindowCounter, clientIp, clientIpModeFromEnv, ipKey, limitConfigFromEnv, type ClientIpMode, type LimitConfig } from './ratelimit.js';
+
+type Method = 'GET' | 'POST' | 'PATCH' | 'PUT';
+interface Ctx {
+  actor: Actor;
+  params: Record<string, string>;
+  body: any;
+  query: any;
+  idem?: string;
+}
+interface Route {
+  method: Method;
+  url: string;
+  summary: string;
+  tag: string;
+  body?: ZodType;
+  query?: ZodType;
+  status?: number;
+  run: (svc: Service, c: Ctx) => unknown;
+}
+
+const LIST_KEYS = new Set(['status', 'exclude_tags']);
+const BOOL_KEYS = new Set(['open', 'claimed', 'include_subprojects', 'blocked', 'all', 'archived']);
+const NUM_KEYS = new Set(['limit', 'offset', 'after', 'before']);
+
+/** Turn query-string values into the types the shared schemas expect. */
+function coerceQuery(raw: Record<string, unknown>) {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const val = Array.isArray(v) ? v.join(',') : v;
+    if (typeof val !== 'string') out[k] = val;
+    else if (LIST_KEYS.has(k)) out[k] = val.split(',').map((s) => s.trim()).filter(Boolean);
+    else if (BOOL_KEYS.has(k)) out[k] = val === 'true' ? true : val === 'false' ? false : val;
+    else if (NUM_KEYS.has(k) && /^\d+$/.test(val)) out[k] = Number(val);
+    else out[k] = val;
+  }
+  return out;
+}
+
+export const ROUTES: Route[] = [
+  // identity
+  { method: 'GET', url: '/me', tag: 'identity', summary: 'Who am I: user, scopes and project roles', run: (s, c) => s.me(c.actor) },
+  { method: 'GET', url: '/users', tag: 'identity', summary: 'List users (for assigning handlers)', run: (s, c) => ({ users: s.listUsers(c.actor) }) },
+  { method: 'POST', url: '/users', tag: 'identity', summary: 'Create a user (admin)', body: S.CreateUser, status: 201, run: (s, c) => s.createUser(c.actor, c.body) },
+  { method: 'GET', url: '/tokens', tag: 'identity', summary: 'List your API tokens (never the secrets)', run: (s, c) => ({ tokens: s.listTokens(c.actor) }) },
+  { method: 'POST', url: '/tokens', tag: 'identity', summary: 'Create an API token; the secret is shown once', body: S.CreateToken, status: 201, run: (s, c) => s.createToken(c.actor, c.body) },
+  { method: 'POST', url: '/tokens/:id/revoke', tag: 'identity', summary: 'Revoke a token', run: (s, c) => s.revokeToken(c.actor, Number(c.params.id)) },
+  // projects
+  { method: 'GET', url: '/projects', tag: 'projects', summary: 'List projects you can see', run: (s, c) => ({ projects: s.listProjects(c.actor) }) },
+  { method: 'POST', url: '/projects', tag: 'projects', summary: 'Create a project (admin)', body: S.CreateProject, status: 201, run: (s, c) => s.createProject(c.actor, c.body) },
+  { method: 'GET', url: '/projects/:key', tag: 'projects', summary: 'Project details: categories, versions, members, vocabulary', run: (s, c) => s.getProject(c.actor, c.params.key!) },
+  { method: 'PATCH', url: '/projects/:key', tag: 'projects', summary: 'Update a project (manager)', body: S.UpdateProject, run: (s, c) => s.updateProject(c.actor, c.params.key!, c.body) },
+  { method: 'PUT', url: '/projects/:key/members', tag: 'projects', summary: 'Add a member or change their role (manager)', body: S.SetMember, run: (s, c) => ({ members: s.setMember(c.actor, c.params.key!, c.body) }) },
+  { method: 'POST', url: '/projects/:key/categories', tag: 'projects', summary: 'Add a category (manager)', body: S.AddCategory, status: 201, run: (s, c) => ({ categories: s.addCategory(c.actor, c.params.key!, c.body) }) },
+  { method: 'POST', url: '/projects/:key/versions', tag: 'projects', summary: 'Add a version (manager)', body: S.AddVersion, status: 201, run: (s, c) => ({ versions: s.addVersion(c.actor, c.params.key!, c.body) }) },
+  { method: 'PATCH', url: '/projects/:key/versions/:name', tag: 'projects', summary: 'Update or release a version (manager)', body: S.UpdateVersion, run: (s, c) => ({ versions: s.updateVersion(c.actor, c.params.key!, c.params.name!, c.body) }) },
+  { method: 'GET', url: '/projects/:key/roadmap', tag: 'reports', summary: 'Unreleased versions and the issues targeting them', run: (s, c) => s.roadmap(c.actor, c.params.key!) },
+  { method: 'GET', url: '/projects/:key/changelog', tag: 'reports', summary: 'Released versions and the issues fixed in them', run: (s, c) => s.changelog(c.actor, c.params.key!) },
+  { method: 'GET', url: '/summary', tag: 'reports', summary: 'Counts by status, severity, handler and project', query: S.SummaryQuery, run: (s, c) => s.summary(c.actor, c.query.project) },
+  // issues
+  { method: 'GET', url: '/issues', tag: 'issues', summary: 'Search issues', query: S.SearchQuery, run: (s, c) => s.searchIssues(c.actor, c.query) },
+  { method: 'POST', url: '/issues', tag: 'issues', summary: 'Report an issue; deduplicates by fingerprint. Honours Idempotency-Key.', body: S.ReportIssue, status: 201, run: (s, c) => s.reportIssue(c.actor, c.body, c.idem) },
+  { method: 'POST', url: '/issues/next', tag: 'agents', summary: 'Claim the most urgent open, unclaimed issue matching a filter', body: S.NextIssue, run: (s, c) => s.nextIssue(c.actor, c.body) },
+  { method: 'GET', url: '/issues/:ref', tag: 'issues', summary: 'Get an issue with notes, links, tests, docs, watchers and history', run: (s, c) => s.getIssue(c.actor, c.params.ref!) },
+  { method: 'PATCH', url: '/issues/:ref', tag: 'issues', summary: 'Update issue fields (not status: use /transition)', body: S.UpdateIssue, run: (s, c) => s.updateIssue(c.actor, c.params.ref!, c.body) },
+  { method: 'POST', url: '/issues/:ref/transition', tag: 'issues', summary: 'Change status through the workflow', body: S.Transition, run: (s, c) => s.transitionIssue(c.actor, c.params.ref!, c.body) },
+  { method: 'POST', url: '/issues/:ref/notes', tag: 'issues', summary: 'Add a note. Honours Idempotency-Key.', body: S.AddNote, status: 201, run: (s, c) => s.addNote(c.actor, c.params.ref!, c.body, c.idem) },
+  { method: 'GET', url: '/issues/:ref/chat', tag: 'chat', summary: 'Chat messages that mention the issue key, newest first, from channels you can see', query: S.IssueChatQuery, run: (s, c) => s.chat.issueChat(c.actor, c.params.ref!, c.query.limit) },
+  { method: 'GET', url: '/issues/:ref/tests', tag: 'verification', summary: "An issue's tests with every run (newest first) and its verification state", run: (s, c) => s.listTests(c.actor, c.params.ref!) },
+  { method: 'POST', url: '/issues/:ref/tests', tag: 'verification', summary: 'Record a test run that verifies the fix; the first run of a name creates the test. Honours Idempotency-Key.', body: S.RecordTest, status: 201, run: (s, c) => s.recordTest(c.actor, c.params.ref!, c.body, c.idem) },
+  { method: 'POST', url: '/issues/:ref/tests/retire', tag: 'verification', summary: 'Retire a test so it no longer counts toward verification (or restore it)', body: S.RetireTest, run: (s, c) => s.retireTest(c.actor, c.params.ref!, c.body) },
+  { method: 'POST', url: '/issues/:ref/docs', tag: 'verification', summary: 'Link documentation written or updated for the issue. Honours Idempotency-Key.', body: S.AddDoc, status: 201, run: (s, c) => s.addDoc(c.actor, c.params.ref!, c.body, c.idem) },
+  { method: 'POST', url: '/issues/:ref/claim', tag: 'agents', summary: 'Claim (or renew) an issue for a lease period', body: S.Claim, run: (s, c) => s.claim(c.actor, c.params.ref!, c.body) },
+  { method: 'POST', url: '/issues/:ref/release', tag: 'agents', summary: 'Release your claim, optionally with a handoff note', body: S.Release, run: (s, c) => s.release(c.actor, c.params.ref!, c.body) },
+  { method: 'POST', url: '/issues/:ref/links', tag: 'issues', summary: 'Link to another issue', body: S.Link, status: 201, run: (s, c) => s.link(c.actor, c.params.ref!, c.body) },
+  { method: 'PUT', url: '/issues/:ref/watch', tag: 'issues', summary: 'Start or stop watching an issue', body: z.object({ watching: z.boolean() }), run: (s, c) => s.watch(c.actor, c.params.ref!, c.body.watching) },
+  // feeds
+  { method: 'GET', url: '/events', tag: 'agents', summary: 'Event feed; poll with ?after=<next_after>, or read newest first with ?order=desc&before=<next_before>', query: S.EventsQuery, run: (s, c) => s.events(c.actor, c.query) },
+  { method: 'GET', url: '/queries', tag: 'issues', summary: 'Your saved queries', run: (s, c) => ({ queries: s.listQueries(c.actor) }) },
+  { method: 'PUT', url: '/queries/:name', tag: 'issues', summary: 'Save a named search query', body: S.SaveQuery, run: (s, c) => s.saveQuery(c.actor, c.params.name!, c.body.query) },
+  // chat (live updates: GET /api/v1/chat/stream, Server-Sent Events)
+  { method: 'GET', url: '/chat/channels', tag: 'chat', summary: 'Channels and DMs you have joined (?all=true adds visible channels you have not; ?archived=true includes archived)', query: S.ChatChannelsQuery, run: (s, c) => s.chat.listChannels(c.actor, c.query) },
+  { method: 'POST', url: '/chat/channels', tag: 'chat', summary: 'Create a channel (workspace: any user; project channel: developer or higher)', body: S.CreateChannel, status: 201, run: (s, c) => s.chat.createChannel(c.actor, c.body) },
+  { method: 'GET', url: '/chat/channels/:channel', tag: 'chat', summary: 'A channel with its members', run: (s, c) => s.chat.getChannel(c.actor, c.params.channel!) },
+  { method: 'PATCH', url: '/chat/channels/:channel', tag: 'chat', summary: 'Rename, set the topic, archive or unarchive (creator, project manager or admin)', body: S.UpdateChannel, run: (s, c) => s.chat.updateChannel(c.actor, c.params.channel!, c.body) },
+  { method: 'POST', url: '/chat/channels/:channel/join', tag: 'chat', summary: 'Join a channel', run: (s, c) => s.chat.joinChannel(c.actor, c.params.channel!) },
+  { method: 'POST', url: '/chat/channels/:channel/leave', tag: 'chat', summary: 'Leave a channel (not a DM)', run: (s, c) => s.chat.leaveChannel(c.actor, c.params.channel!) },
+  { method: 'POST', url: '/chat/dms', tag: 'chat', summary: 'Get or create the direct message with these users (200 existing, 201 new)', body: S.OpenDm, status: 201, run: (s, c) => s.chat.openDm(c.actor, c.body) },
+  { method: 'GET', url: '/chat/channels/:channel/messages', tag: 'chat', summary: 'Top-level messages, oldest first; page back with ?before=<id>, poll with ?after=<id>', query: S.ChatMessagesQuery, run: (s, c) => s.chat.listMessages(c.actor, c.params.channel!, c.query) },
+  { method: 'POST', url: '/chat/channels/:channel/messages', tag: 'chat', summary: 'Post a message or thread reply (parent_id); joins the channel. Honours Idempotency-Key.', body: S.PostMessage, status: 201, run: (s, c) => s.chat.postMessage(c.actor, c.params.channel!, c.body, c.idem) },
+  { method: 'POST', url: '/chat/channels/:channel/read', tag: 'chat', summary: 'Move your read marker forward (it never moves back)', body: S.MarkRead, run: (s, c) => s.chat.markRead(c.actor, c.params.channel!, c.body) },
+  { method: 'GET', url: '/chat/messages/:id/thread', tag: 'chat', summary: 'A thread: its root message and every reply, oldest first', run: (s, c) => s.chat.getThread(c.actor, Number(c.params.id)) },
+  { method: 'PATCH', url: '/chat/messages/:id', tag: 'chat', summary: 'Edit your own message; the previous body is kept', body: S.EditMessage, run: (s, c) => s.chat.editMessage(c.actor, Number(c.params.id), c.body) },
+  { method: 'GET', url: '/chat/messages/:id/edits', tag: 'chat', summary: "A message's earlier bodies, oldest first", run: (s, c) => s.chat.listEdits(c.actor, Number(c.params.id)) },
+  { method: 'PUT', url: '/chat/messages/:id/reactions', tag: 'chat', summary: 'Add or remove your reaction (fixed emoji set)', body: S.React, run: (s, c) => s.chat.react(c.actor, Number(c.params.id), c.body) },
+  { method: 'GET', url: '/chat/inbox', tag: 'chat', summary: 'Messages addressed to you: mentions (unread first) and DMs with unread messages', query: S.ChatInboxQuery, run: (s, c) => s.chat.inbox(c.actor, c.query) },
+  { method: 'GET', url: '/chat/search', tag: 'chat', summary: 'Search messages in channels you can see', query: S.ChatSearchQuery, run: (s, c) => s.chat.search(c.actor, c.query) },
+];
+
+function zodToDfError(e: ZodError, where: string) {
+  const issue = e.issues[0]!;
+  const field = issue.path.join('.') || where;
+  const allowed = (issue as any).values as unknown[] | undefined;
+  return new DfError(
+    400,
+    'INVALID_INPUT',
+    `${field}: ${issue.message}`,
+    allowed ? `Allowed values: ${allowed.join(', ')}` : `See the ${where} schema at GET /api/v1/openapi.json.`,
+    field,
+    e.issues.length > 1 ? e.issues.map((i) => ({ field: i.path.join('.'), message: i.message })) : undefined,
+  );
+}
+
+function openapi() {
+  const paths: Record<string, any> = {};
+  const schema = (t: ZodType) => z.toJSONSchema(t, { io: 'input', unrepresentable: 'any' });
+  for (const r of ROUTES) {
+    const path = '/api/v1' + r.url.replace(/:(\w+)/g, '{$1}');
+    const params = [...r.url.matchAll(/:(\w+)/g)].map((m) => ({ name: m[1], in: 'path', required: true, schema: { type: 'string' } }));
+    const query = r.query
+      ? Object.entries((schema(r.query) as any).properties ?? {}).map(([name, s]) => ({ name, in: 'query', schema: s, description: (s as any).description }))
+      : [];
+    (paths[path] ??= {})[r.method.toLowerCase()] = {
+      summary: r.summary,
+      tags: [r.tag],
+      parameters: [...params, ...query],
+      ...(r.body ? { requestBody: { required: true, content: { 'application/json': { schema: schema(r.body) } } } } : {}),
+      responses: { [r.status ?? 200]: { description: 'OK' }, default: { description: 'Error: { error: { code, message, hint, field } }' } },
+    };
+  }
+  return {
+    openapi: '3.1.0',
+    info: {
+      title: 'Dragonfly API',
+      version: VERSION,
+      description:
+        'Agent-first defect tracker. Authenticate with "Authorization: Bearer dfly_...". Nothing can be deleted through the API. ' +
+        'Retried creates are safe with an Idempotency-Key header. MCP (streamable HTTP) is at /mcp.',
+    },
+    components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } } },
+    security: [{ bearer: [] }],
+    paths,
+  };
+}
+
+export interface AppOptions {
+  db: DB;
+  now?: () => Date;
+  logger?: boolean;
+  /** Keycloak sign-in for the web UI. Defaults to DRAGONFLY_OIDC_ISSUER / DRAGONFLY_OIDC_CLIENT_ID; null turns it off. */
+  oidc?: OidcConfig | null;
+  /** Key source for verifying sign-in tokens (tests); defaults to the issuer's JWKS. */
+  oidcKeys?: JWTVerifyGetKey;
+  /** Built web UI (index.html + assets/). Defaults to ../web/dist next to the server; null turns the UI off. */
+  webRoot?: string | null;
+  /** Built Zensical docs site (from app-docs/), served at /docs/. Defaults to ../docs-site, then ../app-docs/site; null turns it off. */
+  docsRoot?: string | null;
+  /** Per-IP request limit and failed sign-in backoff. Defaults to the DRAGONFLY_* env values; null turns both off. */
+  limits?: LimitConfig | null;
+  /** Where the caller's IP comes from (limits and IP blocks). Defaults to DRAGONFLY_CLIENT_IP, else 'direct'. */
+  clientIp?: ClientIpMode;
+}
+
+const defaultDocsRoot = () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  for (const dir of [resolve(here, '..', 'docs-site'), resolve(here, '..', 'app-docs', 'site')])
+    if (existsSync(join(dir, 'index.html'))) return dir;
+  return null;
+};
+
+/** CSP hashes for every inline <script> in the docs site (Zensical's theme bootstrap), so no 'unsafe-inline' is needed. */
+function inlineScriptHashes(root: string): string[] {
+  const hashes = new Set<string>();
+  const walk = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith('.html'))
+        for (const m of readFileSync(p, 'utf8').matchAll(/<script>([\s\S]*?)<\/script>/g))
+          hashes.add(`'sha256-${createHash('sha256').update(m[1]!).digest('base64')}'`);
+    }
+  };
+  walk(root);
+  return [...hashes].sort();
+}
+
+const defaultWebRoot = () => {
+  const dir = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'web', 'dist');
+  return existsSync(join(dir, 'index.html')) ? dir : null;
+};
+
+/** Paths the web UI never claims. */
+const SERVER_PATH = /^\/(api|mcp|healthz|docs)(\/|$|\?)/;
+
+export function buildApp(opts: AppOptions): FastifyInstance {
+  const svc = new Service(opts.db, opts.now);
+  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1024 * 1024, trustProxy: false });
+  const ipMode = opts.clientIp ?? clientIpModeFromEnv();
+  const bearer = (req: FastifyRequest) => /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1]?.trim();
+  const oidcConfig = opts.oidc === undefined ? oidcConfigFromEnv() : opts.oidc;
+  const verifier = oidcConfig ? new OidcVerifier(oidcConfig, opts.oidcKeys, opts.now) : null;
+  const webRoot = opts.webRoot === undefined ? defaultWebRoot() : opts.webRoot;
+  const docsRoot = opts.docsRoot === undefined ? defaultDocsRoot() : opts.docsRoot;
+
+  // Per-IP protection. MCP tool calls re-enter the API through app.inject; those carry a per-process secret header
+  // so they aren't counted twice (or as 127.0.0.1).
+  const limits = opts.limits === undefined ? limitConfigFromEnv() : opts.limits;
+  const clockMs = () => (opts.now ? opts.now() : new Date()).getTime();
+  const perIp = limits?.perMinute ? new WindowCounter(limits.perMinute, clockMs) : null;
+  const failLock = limits?.authFailures ? new FailureLock(limits.authFailures, limits.lockoutMinutes * 60_000, clockMs) : null;
+  const blocks = new IpBlocks(opts.db, opts.now ?? (() => new Date()));
+  const INTERNAL = randomBytes(24).toString('base64url');
+  const internal = (req: FastifyRequest) => req.headers['x-dragonfly-internal'] === INTERNAL;
+  const tooMany = (reply: FastifyReply, seconds: number, message: string, hint: string) => {
+    reply.header('Retry-After', String(seconds));
+    return new DfError(429, 'RATE_LIMITED', message, hint);
+  };
+
+  /** API tokens start with dfly_; anything else is tried as a Keycloak access token when sign-in is configured. */
+  const verifyToken = async (token: string | undefined) => {
+    if (!token || token.startsWith('dfly_') || !verifier) return svc.authenticate(token);
+    return svc.actorForIdentity(await verifier.verify(token));
+  };
+  /**
+   * Too many failed sign-ins from one IP start a backoff: while it lasts, that IP's failing sign-ins get 429 instead
+   * of 401. Valid tokens keep working, so one misconfigured agent can't lock out everyone behind the same address.
+   */
+  const authenticate = async (token: string | undefined, req: FastifyRequest, reply: FastifyReply) => {
+    if (!failLock || internal(req)) return verifyToken(token);
+    const key = ipKey(clientIp(req, ipMode));
+    try {
+      return await verifyToken(token);
+    } catch (e) {
+      if (!(e instanceof DfError) || e.status !== 401) throw e;
+      failLock.fail(key);
+      const left = failLock.locked(key);
+      if (left)
+        throw tooMany(reply, left, `Too many failed sign-ins from this address; try again in ${left} s`, 'Check the token: it may be mistyped, expired or revoked.');
+      throw e;
+    }
+  };
+
+  const csp = [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src 'self' data:",
+    "font-src 'self'",
+    `connect-src 'self'${oidcConfig ? ' ' + new URL(oidcConfig.issuer).origin : ''}`,
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "object-src 'none'",
+  ].join('; ');
+  const docsCsp = docsRoot
+    ? [
+        "default-src 'self'",
+        `script-src 'self' ${inlineScriptHashes(docsRoot).join(' ')}`,
+        // Zensical's search injects its own <style> at runtime. Styles can't run code and the docs are static
+        // files from the repo, so inline styles are allowed here (only); scripts stay hash-locked.
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data:",
+        "font-src 'self'",
+        "connect-src 'self'",
+        "worker-src 'self'",
+        "frame-ancestors 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+        "object-src 'none'",
+      ].join('; ')
+    : csp;
+  app.addHook('onRequest', async (req, reply) => {
+    if (internal(req)) return;
+    const path = req.url.split('?')[0]!;
+    if (path === '/healthz') return;
+    const ip = clientIp(req, ipMode);
+    if (blocks.blocked(ip))
+      throw new DfError(403, 'IP_BLOCKED', 'Requests from this address are blocked', 'Contact the Dragonfly administrator.');
+    if (perIp && /^\/(api|mcp)(\/|$)/.test(path)) {
+      const wait = perIp.hit(ipKey(ip));
+      if (wait)
+        throw tooMany(reply, wait, `Rate limit: more than ${limits!.perMinute} requests a minute from this address`, `Wait ${wait} s, then slow down.`);
+    }
+  });
+
+  app.addHook('onSend', async (req, reply, payload) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+    const type = String(reply.getHeader('content-type') ?? '');
+    if (type.startsWith('text/html')) {
+      reply.header('Content-Security-Policy', req.url.startsWith('/docs/') ? docsCsp : csp);
+      reply.header('X-Frame-Options', 'DENY');
+    }
+    return payload;
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof DfError) return reply.status(err.status).send(err.toJSON());
+    if (err instanceof ZodError) return reply.status(400).send(zodToDfError(err, 'request').toJSON());
+    const e = err as any;
+    if (e.statusCode && e.statusCode < 500)
+      return reply.status(e.statusCode).send(new DfError(e.statusCode, e.code ?? 'BAD_REQUEST', e.message, 'Send a JSON body with Content-Type: application/json.').toJSON());
+    req.log.error(err);
+    return reply.status(500).send(new DfError(500, 'INTERNAL', 'Internal error', 'Retry; if it persists, report it.').toJSON());
+  });
+  const sendIndex = (reply: FastifyReply) =>
+    reply.header('Cache-Control', 'no-cache').sendFile('index.html', webRoot!, { cacheControl: false });
+
+  app.setNotFoundHandler((req, reply) => {
+    const path = req.url.split('?')[0]!;
+    if (docsRoot && path.startsWith('/docs/') && (req.method === 'GET' || req.method === 'HEAD'))
+      return reply.status(404).header('Cache-Control', 'no-cache').sendFile('404.html', docsRoot, { cacheControl: false });
+    if (webRoot && (req.method === 'GET' || req.method === 'HEAD') && !SERVER_PATH.test(path) && !path.startsWith('/assets/')) {
+      // Top-level files from the build (favicon and the like), else the SPA's index.html for client-side routes.
+      const rel = normalize(decodeURIComponent(path)).replace(/^[/\\]+/, '');
+      const file = join(webRoot, rel);
+      if (rel && !rel.includes(sep) && file.startsWith(webRoot + sep) && existsSync(file) && statSync(file).isFile())
+        return reply.header('Cache-Control', 'public, max-age=3600').sendFile(rel, webRoot, { cacheControl: false });
+      return sendIndex(reply);
+    }
+    return reply.status(404).send(new DfError(404, 'NO_ROUTE', `No route ${req.method} ${req.url}`, 'See GET /api/v1/openapi.json for the routes.').toJSON());
+  });
+
+  if (docsRoot) {
+    // The Zensical site: directory URLs (/docs/agents/) resolve to index.html. Short cache; HTML revalidates.
+    app.get('/docs', async (_req, reply) => reply.redirect('/docs/', 301));
+    app.register(fastifyStatic, {
+      root: docsRoot,
+      prefix: '/docs/',
+      decorateReply: !webRoot, // the web UI's registration provides reply.sendFile when it exists
+      redirect: true,
+      index: ['index.html'],
+      cacheControl: false,
+      setHeaders: (res, file) => void res.header('Cache-Control', file.endsWith('.html') ? 'no-cache' : 'public, max-age=3600'),
+    });
+  }
+
+  if (webRoot) {
+    // Hashed build assets never change: cache them for a year. index.html is never cached.
+    app.register(fastifyStatic, { root: join(webRoot, 'assets'), prefix: '/assets/', immutable: true, maxAge: '365d', index: false, wildcard: true });
+  }
+
+  app.get('/healthz', async () => ({ ok: true, version: VERSION }));
+  app.get('/api/v1/openapi.json', async () => openapi());
+  app.get('/', async (_req, reply) =>
+    webRoot
+      ? sendIndex(reply)
+      : reply.type('text/plain').send(
+          `Dragonfly ${VERSION}: agent-first defect tracker.\nAPI: /api/v1 (OpenAPI at /api/v1/openapi.json). MCP: /mcp. Every call needs a bearer token.\n`,
+        ),
+  );
+  // Public: tells the web UI whether Keycloak sign-in is available.
+  app.get('/api/v1/auth/config', async () => ({ oidc: oidcConfig ? { issuer: oidcConfig.issuer, client_id: oidcConfig.clientId } : null }));
+
+  for (const r of ROUTES) {
+    app.route({
+      method: r.method,
+      url: '/api/v1' + r.url,
+      handler: async (req, reply) => {
+        const actor = await authenticate(bearer(req), req, reply);
+        const parse = (schema: ZodType | undefined, value: unknown, where: string) => {
+          if (!schema) return value;
+          const res = schema.safeParse(value ?? {});
+          if (!res.success) throw zodToDfError(res.error, where);
+          return res.data;
+        };
+        const idem = req.headers['idempotency-key'];
+        const out = r.run(svc, {
+          actor,
+          params: req.params as Record<string, string>,
+          body: parse(r.body, req.body, 'body'),
+          query: parse(r.query, coerceQuery((req.query ?? {}) as Record<string, unknown>), 'query'),
+          idem: typeof idem === 'string' ? idem : undefined,
+        });
+        if (out instanceof WithStatus) return reply.status(out.status).send(out.body);
+        const status = (out as any)?.idempotent_replay ? 200 : (out as any)?.created === false ? 200 : (r.status ?? 200);
+        return reply.status(status).send(out);
+      },
+    });
+  }
+
+  // Chat live updates: Server-Sent Events. Hijacked, so Fastify neither buffers nor times it out and the onSend hook
+  // doesn't run; the per-IP limiter counted the request once in onRequest and never sees it again.
+  const hub = svc.chat.hub;
+  app.get('/api/v1/chat/stream', async (req, reply) => {
+    const token = bearer(req);
+    const actor = await authenticate(token, req, reply);
+    svc.need(actor, 'read');
+    // A sign-in (OIDC) bearer is a JWT: the stream ends when it expires, and the client reconnects with a fresh one.
+    let jwtExp = 0;
+    if (actor.via === 'sign-in' && token) {
+      try {
+        jwtExp = Number(JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString()).exp ?? 0) * 1000;
+      } catch {
+        jwtExp = 0;
+      }
+    }
+    /** The caller as of now, re-read from the database on every event and ping; null closes the stream. */
+    const current = () => {
+      if (jwtExp && Date.now() >= jwtExp) return null;
+      const a = svc.refreshActor(actor, token);
+      return a && a.scopes.includes('read') ? a : null;
+    };
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache, no-transform',
+      'x-accel-buffering': 'no',
+      'x-content-type-options': 'nosniff',
+    });
+    req.raw.socket.setTimeout(0);
+    req.raw.socket.setNoDelay(true);
+    req.raw.socket.setKeepAlive(true, 30_000);
+    let closed = false;
+    const send = (event: string, data: unknown) => {
+      if (closed) return;
+      // A client that stops reading is dropped rather than buffered without limit; it reconnects and refetches.
+      if (res.writableLength > 4 * 1024 * 1024) return handle.close();
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    const onEvent = (e: ChatEvent) =>
+      // Deferred so the write's transaction has committed before the event is rendered.
+      setImmediate(() => {
+        if (closed) return;
+        try {
+          const now = current();
+          if (!now) return handle.close();
+          const out = svc.chat.streamEvent(now, e);
+          if (out) send(out.event, out.data);
+        } catch (err) {
+          req.log.warn({ err }, 'chat stream event failed');
+        }
+      });
+    const unsubscribe = hub.subscribe(onEvent);
+    const ping = setInterval(() => {
+      if (closed) return;
+      if (!current()) return handle.close();
+      res.write(': ping\n\n');
+    }, 20_000);
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(ping);
+      unsubscribe();
+      hub.removeStream(handle);
+    };
+    const handle = {
+      userId: actor.id,
+      close: () => {
+        cleanup();
+        if (!res.writableEnded) res.end();
+      },
+    };
+    res.on('close', cleanup);
+    hub.addStream(handle);
+    send('ready', { user: svc.chat.streamUser(actor) });
+  });
+  app.addHook('preClose', async () => hub.closeAll());
+
+  // MCP over streamable HTTP, stateless: each request gets a fresh server whose tools call this API as the same caller.
+  const mcpHandler = async (req: FastifyRequest, reply: any) => {
+    const token = bearer(req);
+    await authenticate(token, req, reply); // fail fast with 401 before speaking MCP
+    const call: Caller = async (method, url, body, headers) => {
+      const res = await app.inject({
+        method: method as any,
+        url,
+        payload: body === undefined ? undefined : (body as any),
+        headers: { authorization: `Bearer ${token}`, 'x-dragonfly-internal': INTERNAL, ...(headers ?? {}) },
+      });
+      return { status: res.statusCode, json: res.body ? JSON.parse(res.body) : null };
+    };
+    const server = buildMcpServer(call);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    reply.hijack();
+    reply.raw.on('close', () => {
+      void transport.close();
+      void server.close();
+    });
+    await server.connect(transport);
+    await transport.handleRequest(req.raw, reply.raw, req.body);
+  };
+  app.post('/mcp', mcpHandler);
+  app.get('/mcp', async (_req, reply) =>
+    reply.status(405).send(new DfError(405, 'METHOD_NOT_ALLOWED', 'This MCP endpoint is stateless', 'POST JSON-RPC messages to /mcp.').toJSON()),
+  );
+
+  return app;
+}

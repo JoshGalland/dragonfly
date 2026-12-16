@@ -1,0 +1,9 @@
+{
+  "name": "dragonfly-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Browser tests for the Dragonfly web UI. Run with ./run.sh from the repo root (needs Docker only).",
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}

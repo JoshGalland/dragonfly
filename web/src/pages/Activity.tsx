@@ -1,0 +1,202 @@
+import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { A } from '@solidjs/router';
+import { Activity, RefreshCw } from 'lucide-solid';
+import { api, type DfEvent } from '../lib/api';
+import { ago, dateTime, dayLabel, label } from '../lib/format';
+import { isAgent, now, store } from '../lib/store';
+import { Avatar, Button, EmptyState, ErrorBox, Group, PageHeader, SelectChip, Skeleton, Spinner } from '../components/ui';
+import { testEventText } from '../components/IssueTests';
+
+interface Page {
+  events: DfEvent[];
+  next_after: number;
+  next_before: number | null;
+}
+const PAGE = 50;
+const POLL_MS = 20_000;
+
+function sentence(e: DfEvent): string {
+  switch (e.type) {
+    case 'created':
+      return `reported${e.data?.summary ? ` “${e.data.summary}”` : ''}`;
+    case 'status_changed':
+      return `moved it from ${label(e.old)} to ${label(e.new)}${e.data?.reason === 'regression' ? ' (regression)' : ''}`;
+    case 'updated':
+      return `changed ${label(e.field).toLowerCase()}${e.new && (e.new as string).length < 40 ? ` to ${e.new}` : ''}`;
+    case 'note_added':
+      return `added ${e.data?.visibility === 'private' ? 'a private ' : 'a '}${e.data?.kind ?? 'comment'} note`;
+    case 'occurrence':
+      return `reported another occurrence (#${e.new})`;
+    case 'claimed':
+      return 'claimed it';
+    case 'claim_renewed':
+      return 'renewed their claim';
+    case 'claim_released':
+      return 'released the claim';
+    case 'tag_added':
+      return `tagged it #${e.new}`;
+    case 'tag_removed':
+      return `removed tag #${e.old}`;
+    case 'linked':
+      return `linked it: ${String(e.new).replace(/_/g, ' ')}`;
+    case 'member_set':
+      return `set ${e.data?.username ?? 'a member'}'s role to ${e.new}`;
+    default:
+      return testEventText(e) ?? label(e.type).toLowerCase();
+  }
+}
+
+export function ActivityFeed() {
+  const [project, setProject] = createSignal('');
+  const [events, setEvents] = createSignal<DfEvent[]>([]);
+  const [after, setAfter] = createSignal(0);
+  const [before, setBefore] = createSignal<number | null>(null);
+  const [loaded, setLoaded] = createSignal(false);
+  const [loading, setLoading] = createSignal(false);
+  const [error, setError] = createSignal<unknown>(null);
+
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const r = await api.get<Page>('/events', { order: 'desc', limit: PAGE, project: project() || undefined });
+      setEvents(r.events);
+      setAfter(r.next_after);
+      setBefore(r.next_before);
+      setLoaded(true);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setLoading(false);
+    }
+  };
+  const older = async () => {
+    const b = before();
+    if (b == null) return;
+    setLoading(true);
+    try {
+      const r = await api.get<Page>('/events', { order: 'desc', limit: PAGE, before: b, project: project() || undefined });
+      setEvents((x) => [...x, ...r.events]);
+      setBefore(r.next_before);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setLoading(false);
+    }
+  };
+  const poll = async () => {
+    if (document.visibilityState !== 'visible' || !loaded()) return;
+    try {
+      const r = await api.get<Page>('/events', { order: 'desc', limit: 200, after: after(), project: project() || undefined });
+      if (r.events.length) {
+        setEvents((x) => [...r.events, ...x]);
+        setAfter(r.next_after);
+      }
+    } catch {
+      // keep the feed as it is; the next poll retries
+    }
+  };
+
+  onMount(() => {
+    void load();
+    const t = setInterval(poll, POLL_MS);
+    const vis = () => document.visibilityState === 'visible' && void poll();
+    document.addEventListener('visibilitychange', vis);
+    onCleanup(() => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', vis);
+    });
+  });
+
+  const days = createMemo(() => {
+    const out: { day: string; items: DfEvent[] }[] = [];
+    for (const e of events()) {
+      const d = dayLabel(e.at);
+      const last = out[out.length - 1];
+      if (last?.day === d) last.items.push(e);
+      else out.push({ day: d, items: [e] });
+    }
+    return out;
+  });
+
+  return (
+    <div class="animate-page">
+      <PageHeader
+        title="Activity"
+        subtitle="What people and agents did, newest first. Updates every 20 seconds."
+        actions={
+          <Button size="sm" onClick={load} busy={loading() && loaded()} icon={<RefreshCw class="size-3.5" aria-hidden="true" />} aria-label="Refresh">
+            <span class="hidden sm:inline">Refresh</span>
+          </Button>
+        }
+      >
+        <div class="mt-3">
+          <SelectChip
+            label="Project"
+            value={project()}
+            options={[{ value: '', label: 'All projects' }, ...(store.projects() ?? []).map((p) => ({ value: p.key, label: `${p.key} · ${p.name}` }))]}
+            onChange={(v) => {
+              setProject(v);
+              void load();
+            }}
+          />
+        </div>
+      </PageHeader>
+      <div class="mt-5 flex flex-col gap-6">
+        <Show when={error()}>
+          <ErrorBox error={error()} />
+        </Show>
+        <Show when={loaded()} fallback={<Show when={!error()}><Skeleton rows={6} /></Show>}>
+          <For
+            each={days()}
+            fallback={
+              <Group>
+                <EmptyState icon={<Activity class="size-7" aria-hidden="true" />} title="No activity yet" body="Reports, status changes, notes and claims show up here as they happen." />
+              </Group>
+            }
+          >
+            {(d) => (
+              <Group title={d.day}>
+                <For each={d.items}>
+                  {(e) => (
+                    <div class="flex gap-3 px-4 py-3">
+                      <Avatar name={e.actor} agent={isAgent(e.actor)} />
+                      <p class="min-w-0 flex-1 text-[15px] leading-snug">
+                        <span class="font-semibold">{e.actor}</span> <span class="text-ink-2">{sentence(e)}</span>
+                        <Show when={e.issue}>
+                          {' '}
+                          <A href={`/issues/${e.issue}`} class="font-mono text-[13px] font-medium whitespace-nowrap text-accent-text hover:underline">
+                            {e.issue}
+                          </A>
+                        </Show>
+                        <Show when={!e.issue && e.project}>
+                          {' '}
+                          <A href={`/projects/${e.project}`} class="font-mono text-[13px] font-medium text-accent-text hover:underline">
+                            {e.project}
+                          </A>
+                        </Show>
+                      </p>
+                      <span class="shrink-0 pt-0.5 text-xs text-ink-3" title={dateTime(e.at)}>
+                        {ago(e.at, now())}
+                      </span>
+                    </div>
+                  )}
+                </For>
+              </Group>
+            )}
+          </For>
+          <Show when={before() != null}>
+            <div class="flex justify-center">
+              <Button onClick={older} busy={loading()}>
+                Load older
+              </Button>
+            </div>
+          </Show>
+          <Show when={loading() && !loaded()}>
+            <Spinner />
+          </Show>
+        </Show>
+      </div>
+    </div>
+  );
+}

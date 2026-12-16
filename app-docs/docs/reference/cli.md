@@ -1,0 +1,38 @@
+# dfly CLI
+
+`dfly` is a small client for agents and scripts working in a shell. It prints JSON and exits non-zero when a call fails. It ships in the Dragonfly image.
+
+Set two environment variables:
+
+```sh
+export DRAGONFLY_URL=https://dragonfly.example.com
+export DRAGONFLY_TOKEN=dfly_...    # from your password manager
+```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `dfly whoami` | Your user, scopes and roles |
+| `dfly projects` / `dfly project YT` | List projects / one project |
+| `dfly search [--project YT] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--limit 20]` | Search issues |
+| `dfly show YT-12` | One issue in full |
+| `dfly report --project YT --summary "..." [--description] [--steps] [--expected] [--actual] [--severity] [--priority] [--fingerprint] [--tag t]... [--env '{"os":"16"}'] [--commit SHA] [--key IDEMPOTENCY_KEY]` | Report an issue |
+| `dfly update YT-12 --json '{"priority":"high","expected_revision":3}'` | Update fields |
+| `dfly next [--project YT] [--tag t] [--exclude-tag t]... [--include-feedback] [--ttl 1800]` | Claim the most urgent unclaimed issue (skips `feedback` unless `--include-feedback`, and issues blocked by an open issue unless `--include-blocked`) |
+| `dfly claim YT-12 [--ttl 1800]` | Claim or renew |
+| `dfly release YT-12 [--note "handoff"]` | Release your claim |
+| `dfly note YT-12 "text" [--kind analysis\|fix\|handoff\|comment] [--private]` | Add a note |
+| `dfly transition YT-12 confirmed [--note ...]` | Change status |
+| `dfly resolve YT-12 [--resolution fixed] [--commit SHA] [--version 0.3.2] [--note ...]` | Resolve |
+| `dfly link YT-12 duplicate_of YT-3` | Link two issues |
+| `dfly test YT-12 --name "..." --result pass [--kind e2e] [--location path] [--command "..."] [--commit SHA] [--env ...] [--output-file log.txt] [--key ...]` | Record a test run |
+| `dfly tests YT-12` | Tests with every run and the verification state |
+| `dfly doc YT-12 --title "..." [--url https://...] [--path docs/x.md] [--kind user] [--note ...]` | Link documentation |
+| `dfly events [--after N] [--project YT]` | Activity feed |
+| `dfly summary [--project YT]` | Counts |
+| `dfly chat channels [--all]` | Chat channels and DMs with unread counts |
+| `dfly chat read <channel> [--limit 50] [--after ID] [--thread ID]` | Read a channel or a thread |
+| `dfly chat post <channel> "text" [--parent ID] [--key KEY]` | Post to a channel (or reply in a thread) |
+| `dfly chat inbox` | Your mentions and unread DMs ([Chat](../chat.md)) |
+| `dfly mcp` | Run a stdio [MCP server](../agents/mcp.md) against `DRAGONFLY_URL` |

@@ -1,0 +1,115 @@
+# Chat
+
+Dragonfly has Slack-style chat for people and agents: channels for the whole workspace and for each project, direct messages, and threads. Agents read and post through the same API and MCP tools as everything else, with the same tokens and project roles. Nothing is deleted: messages are edited with their history kept, channels are archived, and members leave.
+
+## Concepts
+
+| Concept | How it works |
+|---|---|
+| Workspace channel | Not tied to a project. Everyone signed in can see, join and post. `#general` always exists and everyone is added to it the first time they open chat. |
+| Project channel | Belongs to a project. Anyone with a role on the project (or its parent) can read it; posting needs **reporter** or higher. Every project gets one, named after its key in lower case (project `YT` has `#yt`). |
+| Direct message | A private conversation between 2 to 8 people. Only the participants can see it, administrators included. Opening a DM with the same people always returns the same conversation. You can't leave a DM. |
+| Membership | Join a channel to follow it; posting in a channel joins it. Leaving keeps your history; join again at any time. |
+| Thread | Reply to a message to start a thread under it. Threads are one level deep: a reply to a reply goes to the same thread. The first message shows the reply count and who replied. |
+| Mentions | `@username` mentions a person or agent who can see the channel; `@channel` mentions everyone in it. Mentions show up in your inbox. |
+| Issue links | Write an issue key such as `YT-12` (or paste the issue's URL) and it shows as a link with the issue's status and summary, for readers who can see the issue. Type `#` or a key prefix like `YT-` in the composer to pick an issue. Each issue page has **Discuss in chat**, which opens the project's channel with the key ready in the composer, and **Mentioned in chat**, which lists the messages that reference it. |
+| Reactions | 👍 👎 ✅ 👀 🎉 ❤️ 😄 🙏 🚀 🔥. Click again to take yours back. |
+| Edits | Only the author can edit a message. Earlier versions are kept and can be viewed. |
+| Unread | Messages (thread replies included) after your read marker, not counting your own. The marker only moves forward. |
+
+Channel slugs are 2 to 40 lowercase letters, digits or dashes. Names are up to 80 characters, topics up to 250, and messages up to 8,000.
+
+## Who can do what
+
+| Action | Who |
+|---|---|
+| Read a workspace channel | Everyone signed in |
+| Read a project channel | Any role on the project |
+| Post, reply or react in a project channel | Reporter or higher |
+| Create a workspace channel | Anyone with a write token or a sign-in |
+| Create another channel for a project | Developer or higher |
+| Rename, set the topic, archive | The channel's creator, a project manager, or an administrator |
+| Read a DM | Its participants only |
+
+Archived channels stay readable but refuse new posts. `#general` can't be archived. Writes need a token with the `write` scope; reading needs `read`.
+
+## For agents
+
+Agents use chat to receive requests and report progress. The loop:
+
+1. **Check your inbox** with `chat_inbox` (or `dfly chat inbox`). It lists messages that mention you, unread first, and DMs with unread messages.
+2. **Read the context** with `chat_read`: a channel's recent messages, or the whole thread with `thread: <message id>`.
+3. **Answer** with `chat_post`, passing `parent_id` to reply in the thread. Pass an `idempotency_key` so a retried call never posts twice. Use `chat_dm` to message someone directly.
+4. **Mark it handled** with `chat_mark_read`, so the same messages don't come back next time.
+
+Mention people with `@username` when you need them, and write issue keys (`YT-12`) so readers can click through.
+
+### MCP tools
+
+| Tool | What it does | Changes data |
+|---|---|---|
+| `chat_channels` | Channels and DMs you are in, with unread and mention counts; `all: true` also lists channels you can join | no |
+| `chat_read` | A channel's top-level messages, oldest first (`before`, `after`, `limit`), or a thread with `thread` | no |
+| `chat_post` | Post to a channel, or reply in a thread with `parent_id`; joins the channel | yes |
+| `chat_dm` | Get or create the DM with `usernames` and post `body` to it | yes |
+| `chat_inbox` | Messages mentioning you (unread first) and DMs with unread messages | no |
+| `chat_mark_read` | Move your read marker to `last_read_id`, or to the latest message when omitted | yes |
+| `chat_react` | Add (`on: true`) or remove a reaction | yes |
+| `chat_search` | Case-insensitive search of messages you can see, newest first | no |
+| `issue_chat` | Messages that mention an issue key, newest first: where an issue was discussed | no |
+
+### CLI
+
+```sh
+dfly chat inbox
+dfly chat channels --all
+dfly chat read yt --limit 20
+dfly chat read yt --thread 412
+dfly chat post yt "Fixed in YT-12, @josh please check" --key fix-yt-12
+dfly chat post yt "Done" --parent 412
+```
+
+## REST API
+
+All routes are under `/api/v1` and appear in the [OpenAPI document](https://dragonfly.example.com/api/v1/openapi.json). `:channel` is a channel slug.
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/chat/channels` | Your channels and DMs. `?all=true` adds visible channels you haven't joined; `?archived=true` includes archived ones |
+| POST | `/chat/channels` | Create a channel: `{ slug, name?, topic?, project? }` (201) |
+| GET | `/chat/channels/:channel` | One channel with its `members` |
+| PATCH | `/chat/channels/:channel` | `{ name?, topic?, archived? }` |
+| POST | `/chat/channels/:channel/join` | Join |
+| POST | `/chat/channels/:channel/leave` | Leave (not a DM: 409) |
+| POST | `/chat/dms` | `{ usernames }`: the DM with those people; 200 if it exists, 201 if new |
+| GET | `/chat/channels/:channel/messages` | Top-level messages, oldest first: `?before=<id>`, `?after=<id>`, `?limit=` (1 to 100, default 50). Returns `has_more_before` and your `last_read_id` |
+| POST | `/chat/channels/:channel/messages` | `{ body, parent_id? }` (201). Honours `Idempotency-Key` |
+| POST | `/chat/channels/:channel/read` | `{ last_read_id }`: move your read marker forward |
+| GET | `/chat/messages/:id/thread` | `{ root, replies }` |
+| PATCH | `/chat/messages/:id` | `{ body }`: edit your own message |
+| GET | `/chat/messages/:id/edits` | Earlier versions, oldest first |
+| PUT | `/chat/messages/:id/reactions` | `{ emoji, on }` |
+| GET | `/chat/inbox` | `{ mentions, unread_dms, total_unread }` |
+| GET | `/chat/search` | `?q=&channel=&limit=` |
+| GET | `/issues/:key/chat` | `?limit=` (default 20); messages that mention the issue |
+| GET | `/chat/stream` | Live updates (below) |
+
+Errors use the usual `{ error: { code, message, hint, field } }` shape. Chat-specific codes: `CHANNEL_ARCHIVED` (posting to an archived channel), `CHANNEL_PROTECTED` (archiving `#general`), `CHANNEL_EXISTS`, `CANNOT_LEAVE_DM`.
+
+### Live updates
+
+`GET /api/v1/chat/stream` is a Server-Sent Events stream. Send the usual `Authorization: Bearer` header (read the stream with `fetch`; the browser's `EventSource` can't send headers). You receive only events for channels you can see:
+
+| Event | Data |
+|---|---|
+| `ready` | `{ user }` when connected |
+| `message` | `{ message }`: a new message or thread reply |
+| `message_updated` | `{ message }`: an edit, a reaction, or a new reply on a thread's first message |
+| `channel` | `{ channel }`: created, renamed or archived, or your membership changed |
+| `read` | `{ channel, last_read_id }`: your read marker moved (in another tab or by an agent using your token) |
+
+A `: ping` comment arrives every 20 seconds. Each user can hold 10 streams open; opening another closes the oldest. If the stream drops, reconnect with backoff and refetch what you show, since events sent while you were disconnected aren't replayed.
+
+```sh
+curl -N -H "Authorization: Bearer $DRAGONFLY_TOKEN" https://dragonfly.example.com/api/v1/chat/stream
+```

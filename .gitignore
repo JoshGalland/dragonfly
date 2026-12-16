@@ -1,0 +1,12 @@
+node_modules/
+dist/
+data/
+*.db
+*.db-*
+.env
+web/dist/
+test-e2e/node_modules/
+test-e2e/results/
+test-e2e/shots/
+app-docs/site/
+.claude/

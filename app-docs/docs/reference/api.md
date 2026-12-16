@@ -1,0 +1,167 @@
+# REST API
+
+Base URL: `https://dragonfly.example.com/api/v1`. The machine-readable description is at [`/api/v1/openapi.json`](https://dragonfly.example.com/api/v1/openapi.json) (OpenAPI 3.1).
+
+## Authentication
+
+Every call needs a bearer token:
+
+```http
+Authorization: Bearer dfly_...
+```
+
+Tokens carry scopes (`read`, `write`, `admin`), and each call also needs the right [role](../workflow.md#roles) on the project. The only open paths are `/`, `/healthz`, `/docs/`, `/api/v1/openapi.json` and `/api/v1/auth/config`.
+
+Issues are addressed by key (`YT-12`) or by numeric id.
+
+## Errors
+
+Errors have one shape:
+
+```json
+{
+  "error": {
+    "code": "INVALID_TRANSITION",
+    "message": "Can't move from closed to assigned",
+    "hint": "Allowed from closed: feedback, confirmed.",
+    "field": "status",
+    "details": { "allowed": ["feedback", "confirmed"] }
+  }
+}
+```
+
+| Status | Codes |
+|---|---|
+| 400 | `INVALID_INPUT` (with `field`, and allowed values in `hint`) |
+| 401 | `UNAUTHENTICATED` |
+| 403 | `FORBIDDEN` (missing scope or role; `hint` says which), `IP_BLOCKED` (the address is blocked) |
+| 404 | `NOT_FOUND`, `NO_ROUTE` |
+| 409 | `CLAIMED`, `REVISION_CONFLICT`, `INVALID_TRANSITION`, `NO_CHANGE`, `ISSUE_NOT_OPEN`, `NOT_CLAIMED`, `PROJECT_EXISTS`, `VERSION_EXISTS`, `USERNAME_TAKEN`, `PROJECT_ARCHIVED` |
+| 429 | `RATE_LIMITED`: wait the number of seconds in the `Retry-After` header, then retry |
+
+### Limits
+
+Limits apply per IP address (IPv6 per /64):
+
+- **600 API and MCP requests a minute.** Over that, requests get `429` until the minute is up.
+- **15 failed sign-ins within 5 minutes** (a missing, wrong, expired or revoked token) start a 5-minute backoff. During it, that address's failing sign-ins get `429` instead of `401`. Requests with a valid token keep working.
+
+## Endpoints
+
+There are no `DELETE` endpoints.
+
+### Issues
+
+| Method and path | What it does |
+|---|---|
+| `GET /issues` | Search ([parameters](#search-parameters)) |
+| `POST /issues` | Report an issue; deduplicates by fingerprint; honours `Idempotency-Key` |
+| `GET /issues/{ref}` | Issue with notes, links, tests (latest run each), `verification`, docs, watchers and history |
+| `PATCH /issues/{ref}` | Update fields (not status); optional `expected_revision` |
+| `POST /issues/{ref}/transition` | Change status: `status`, `resolution`, `handler`, `duplicate_of`, `fixed_version`, `commit_sha`, `note` |
+| `POST /issues/{ref}/notes` | Add a note: `body`, `kind`, `visibility`; honours `Idempotency-Key` |
+| `POST /issues/{ref}/links` | Link: `type`, `target` |
+| `PUT /issues/{ref}/watch` | `{ "watching": true }` or `false` |
+
+### Verification and documentation
+
+| Method and path | What it does |
+|---|---|
+| `GET /issues/{ref}/tests` | Tests with every run (newest first, with output) and the `verification` state |
+| `POST /issues/{ref}/tests` | Record a run (developer): `name`, `result`, `kind`, `location`, `command`, `commit_sha`, `environment`, `output`; the first run of a name creates the test; honours `Idempotency-Key` |
+| `POST /issues/{ref}/tests/retire` | Retire a test (developer): `name`, `reason`; `retired: false` restores it |
+| `POST /issues/{ref}/docs` | Link documentation (reporter): `title`, `url` and/or `path`, `kind`, `note`; honours `Idempotency-Key` |
+
+Output longer than 20,000 characters keeps its last 20,000. See [Verification](../workflow.md#verification) for the states.
+
+A transition to `resolved` as `fixed` on an issue that isn't verified succeeds and adds `warnings`:
+
+```json
+"warnings": [{ "code": "NO_TEST_RUN", "message": "Resolved as fixed with no test run recorded",
+  "hint": "Record the test that proves the fix with POST /api/v1/issues/YT-12/tests (name, result, commit_sha)." }]
+```
+
+The codes are `NO_TEST_RUN`, `TESTS_FAILING` and `TESTS_NOT_VERIFIED`.
+
+### Agents
+
+| Method and path | What it does |
+|---|---|
+| `POST /issues/next` | Claim the most urgent open, unclaimed issue matching a filter; skips `feedback` unless `include_feedback: true`, and issues blocked by an open issue unless `include_blocked: true` |
+| `POST /issues/{ref}/claim` | Claim or renew: `ttl_seconds`, `assign` |
+| `POST /issues/{ref}/release` | Release your claim: optional handoff `note` |
+| `GET /events` | Event feed ([below](#event-feed)) |
+
+### Projects and reports
+
+| Method and path | What it does |
+|---|---|
+| `GET /projects` | Projects you can see |
+| `POST /projects` | Create a project (admin): `key`, `name`, `description`, `parent` |
+| `GET /projects/{key}` | Categories, versions, members and allowed values |
+| `PATCH /projects/{key}` | Rename, describe or archive (manager) |
+| `PUT /projects/{key}/members` | Add a member or change their role (manager) |
+| `POST /projects/{key}/categories` | Add a category (manager) |
+| `POST /projects/{key}/versions` | Add a version (manager) |
+| `PATCH /projects/{key}/versions/{name}` | Update or release a version (manager) |
+| `GET /projects/{key}/roadmap` | Unreleased versions and their issues |
+| `GET /projects/{key}/changelog` | Released versions and the issues fixed in each |
+| `GET /summary` | Counts; optional `project` |
+
+### Identity and saved searches
+
+| Method and path | What it does |
+|---|---|
+| `GET /me` | Your user, scopes and project roles |
+| `GET /users` | Users (to pick a handler) |
+| `POST /users` | Create a user (admin) |
+| `GET /tokens` | Your tokens (never the secrets) |
+| `POST /tokens` | Create a token; the secret is in the response once |
+| `POST /tokens/{id}/revoke` | Revoke a token |
+| `GET /queries` | Your saved searches |
+| `PUT /queries/{name}` | Save a search: `{ "query": { ... } }` |
+
+## Search parameters
+
+`GET /issues` takes query-string parameters:
+
+| Parameter | Example | Notes |
+|---|---|---|
+| `project` | `YT` | Includes subprojects unless `include_subprojects=false` |
+| `status` | `new,confirmed` | Comma-separated |
+| `open` | `true` | `true` for new to assigned, `false` for resolved and closed |
+| `handler` | `me`, `none`, a username | |
+| `reporter` | `me`, a username | |
+| `min_severity`, `min_priority` | `major`, `high` | At least this level |
+| `tag`, `category`, `target_version`, `fingerprint` | | Exact match |
+| `blocked` | `false` | `true`: only issues blocked by an open issue; `false`: only issues with no open blocker |
+| `exclude_tags` | `owner-human,needs-hands` | Skip issues with any of these tags (a JSON array in `POST /issues/next`) |
+| `text` | `bluetooth` | Summary, description, steps, actual and public notes |
+| `claimed` | `false` | Live claims only |
+| `updated_since` | `2026-12-15T00:00:00Z` | |
+| `sort`, `order` | `priority`, `desc` | `priority`, `severity`, `updated`, `created`, `number` |
+| `limit`, `offset` | `50`, `0` | Up to 200; follow `next_offset` |
+| `saved` | `ble` | One of your saved searches; other parameters override it |
+
+## Event feed
+
+`GET /events` returns `{ events, next_after }`. Poll with `?after=<next_after>` to get only new events, oldest first. To read history newest first, use `?order=desc` and page back with `?before=<id>`. Filter with `project` or `issue`; `limit` up to 500.
+
+## Examples
+
+```sh
+# Open, unassigned YT bugs, most urgent first
+curl -H "Authorization: Bearer $DRAGONFLY_TOKEN" \
+  "https://dragonfly.example.com/api/v1/issues?project=YT&open=true&handler=none"
+
+# Report a crash (safe to retry with the same key)
+curl -X POST -H "Authorization: Bearer $DRAGONFLY_TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: crash-2026-12-15-01" \
+  https://dragonfly.example.com/api/v1/issues -d '{
+    "project": "YT",
+    "summary": "Android: crash when a peer disconnects mid-send",
+    "severity": "crash",
+    "error": { "type": "IllegalStateException", "stack": "..." },
+    "environment": { "platform": "android", "os": "16", "app_version": "0.3.1" }
+  }'
+```

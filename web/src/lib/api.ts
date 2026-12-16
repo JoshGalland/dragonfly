@@ -1,0 +1,284 @@
+// Typed client for the Dragonfly REST API (/api/v1). Every call carries the current session's bearer token.
+import { currentToken, handleUnauthorized } from './auth';
+
+export const STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'resolved', 'closed'] as const;
+export const OPEN_STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned'] as const;
+export const BOARD_STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'resolved'] as const;
+export const SEVERITIES = ['feature', 'trivial', 'text', 'tweak', 'minor', 'major', 'crash', 'block'] as const;
+export const PRIORITIES = ['none', 'low', 'normal', 'high', 'urgent', 'immediate'] as const;
+export const REPRODUCIBILITY = ['always', 'sometimes', 'random', 'have_not_tried', 'unable_to_duplicate', 'not_applicable'] as const;
+export const RESOLUTIONS = ['fixed', 'duplicate', 'not_a_bug', 'wont_fix', 'unable_to_duplicate', 'not_fixable', 'suspended'] as const;
+export const NOTE_KINDS = ['comment', 'analysis', 'fix', 'handoff'] as const;
+export const LINK_TYPES = ['related_to', 'duplicate_of', 'has_duplicate', 'parent_of', 'child_of', 'blocks', 'blocked_by'] as const;
+export const ROLE_NAMES = ['viewer', 'reporter', 'updater', 'developer', 'manager'] as const;
+export const SCOPES = ['read', 'write', 'admin'] as const;
+
+export type Status = (typeof STATUSES)[number];
+export type Severity = (typeof SEVERITIES)[number];
+export type Priority = (typeof PRIORITIES)[number];
+export type RoleName = (typeof ROLE_NAMES)[number] | 'admin';
+export const ROLE_LEVEL: Record<RoleName, number> = { viewer: 10, reporter: 25, updater: 40, developer: 55, manager: 70, admin: 90 };
+
+export interface Me {
+  username: string;
+  display_name: string;
+  kind: 'human' | 'agent';
+  is_admin: boolean;
+  scopes: string[];
+  projects: { key: string; role: RoleName }[];
+}
+export interface User {
+  username: string;
+  display_name: string;
+  kind: 'human' | 'agent';
+  is_admin: boolean;
+}
+export interface Issue {
+  key: string;
+  id: number;
+  project: string;
+  summary: string;
+  description: string;
+  steps: string;
+  expected: string;
+  actual: string;
+  environment: Record<string, unknown> | null;
+  status: Status;
+  resolution: string;
+  severity: Severity;
+  priority: Priority;
+  reproducibility: string;
+  reporter: string;
+  handler: string | null;
+  category: string | null;
+  target_version: string | null;
+  fixed_version: string | null;
+  tags: string[];
+  fingerprint: string | null;
+  occurrences: number;
+  last_seen_at: string;
+  commit_sha: string | null;
+  branch: string | null;
+  claim: { holder: string; expires_at: string } | null;
+  revision: number;
+  verification: Verification;
+  allowed_transitions: Status[];
+  created_at: string;
+  updated_at: string;
+}
+export interface Note {
+  id: number;
+  author: string;
+  author_kind: 'human' | 'agent';
+  kind: string;
+  visibility: 'public' | 'private';
+  body: string;
+  created_at: string;
+}
+export interface IssueLink {
+  id: number;
+  type: string;
+  issue: string;
+  summary: string;
+  status: Status;
+}
+export interface DfEvent {
+  id: number;
+  type: string;
+  issue?: string;
+  project?: string;
+  actor: string;
+  field?: string;
+  old?: string;
+  new?: string;
+  data?: Record<string, any>;
+  at: string;
+}
+export type VerificationState = 'untested' | 'failing' | 'pending' | 'verified';
+export interface Verification {
+  state: VerificationState;
+  detail: string;
+  tests: number;
+  passing: number;
+  failing: number;
+  last_run_at: string | null;
+  reopened_at: string | null;
+}
+export type TestResult = 'pass' | 'fail' | 'skipped';
+export interface IssueTest {
+  name: string;
+  kind: 'unit' | 'integration' | 'e2e' | 'manual';
+  location: string | null;
+  command: string | null;
+  retired: { at: string; reason: string } | null;
+  latest: { result: TestResult; commit_sha: string | null; run_by: string; run_at: string } | null;
+  run_count: number;
+  created_at: string;
+}
+export interface TestRun {
+  id: number;
+  result: TestResult;
+  commit_sha: string | null;
+  environment: string | Record<string, unknown> | null;
+  output: string | null;
+  run_by: string;
+  run_at: string;
+}
+export interface TestHistory {
+  issue: string;
+  verification: Verification;
+  tests: (IssueTest & { runs: TestRun[] })[];
+}
+export interface IssueDoc {
+  id: number;
+  title: string;
+  url: string | null;
+  path: string | null;
+  kind: 'user' | 'api' | 'runbook' | 'changelog' | 'design' | 'other';
+  note: string;
+  added_by: string;
+  added_at: string;
+}
+export interface IssueDetail extends Issue {
+  /** Present on a transition response when the change went through but deserves attention, e.g. resolved without a passing test. */
+  warnings?: { code: string; message: string; hint: string }[];
+  notes: Note[];
+  links: IssueLink[];
+  watchers: string[];
+  history: DfEvent[];
+  tests: IssueTest[];
+  docs: IssueDoc[];
+}
+export interface SearchResult {
+  issues: Issue[];
+  total: number;
+  next_offset: number | null;
+}
+export interface ProjectSummary {
+  key: string;
+  name: string;
+  description: string;
+  parent: string | null;
+  archived: boolean;
+  open_issues: number;
+  your_role: RoleName;
+}
+export interface Version {
+  name: string;
+  description: string;
+  released: boolean;
+  released_at: string | null;
+}
+export interface Project {
+  key: string;
+  name: string;
+  description: string;
+  archived: boolean;
+  parent: string | null;
+  subprojects: string[];
+  your_role: RoleName;
+  categories: string[];
+  versions: Version[];
+  members: { username: string; kind: 'human' | 'agent'; role: RoleName }[];
+}
+export interface VersionReport {
+  project: string;
+  versions: {
+    name: string;
+    description: string;
+    released_at: string | null;
+    total: number;
+    done: number;
+    issues: { key: string; summary: string; status: Status; resolution: string; severity: Severity }[];
+  }[];
+}
+export interface Summary {
+  by_status: Record<string, number>;
+  open_by_severity: Record<string, number>;
+  open_by_handler: Record<string, number>;
+  open_by_project: Record<string, number>;
+  unclaimed_open: number;
+}
+export interface Token {
+  id: number;
+  name: string;
+  scopes: string[];
+  expires_at: string | null;
+  revoked_at: string | null;
+  last_used_at: string | null;
+  created_at: string;
+}
+export interface ReportResult {
+  issue: Issue;
+  created: boolean;
+  deduplicated: boolean;
+  regression: boolean;
+}
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+    public hint?: string,
+    public field?: string,
+    public details?: any,
+  ) {
+    super(message);
+  }
+}
+
+type Query = Record<string, string | number | boolean | undefined | null | string[]>;
+
+export function qs(q: Query): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) {
+    if (v === undefined || v === null || v === '') continue;
+    p.set(k, Array.isArray(v) ? v.join(',') : String(v));
+  }
+  const s = p.toString();
+  return s ? `?${s}` : '';
+}
+
+export async function request<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}, retried = false): Promise<T> {
+  const token = await currentToken();
+  let res: Response;
+  try {
+    res = await fetch('/api/v1' + path, {
+      method,
+      headers: {
+        Accept: 'application/json',
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...headers,
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK', "Couldn't reach Dragonfly", 'Check your connection and try again.');
+  }
+  const text = await res.text();
+  let json: any = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    // non-JSON error page
+  }
+  if (res.status === 401 && token && !retried) {
+    if (await handleUnauthorized()) return request<T>(method, path, body, headers, true);
+  }
+  if (!res.ok) {
+    const e = json?.error ?? {};
+    throw new ApiError(res.status, e.code ?? 'HTTP_' + res.status, e.message ?? `Request failed (${res.status})`, e.hint, e.field, e.details);
+  }
+  return json as T;
+}
+
+export const api = {
+  get: <T>(path: string, q: Query = {}) => request<T>('GET', path + qs(q)),
+  post: <T>(path: string, body: unknown = {}, headers?: Record<string, string>) => request<T>('POST', path, body, headers),
+  patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, body),
+  put: <T>(path: string, body: unknown) => request<T>('PUT', path, body),
+};
+
+export const enc = encodeURIComponent;

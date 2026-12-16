@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Run a command in the Node toolchain container with the repo mounted (the host needs only Docker).
+# Usage: bin/dx npm install | bin/dx npm test | bin/dx node -v
+# DX_PORTS publishes one port mapping, e.g. DX_PORTS=127.0.0.1:18090:8080 bin/dx npm start
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+IMAGE="${DX_IMAGE:-node:22-bookworm}"
+CACHE="${DX_CACHE:-$HOME/.cache/dragonfly-dx}"; mkdir -p "$CACHE"
+TTY=(); [ -t 0 ] && TTY=(-it)
+exec docker run --rm "${TTY[@]}" -i \
+  -u "$(id -u):$(id -g)" \
+  -e HOME=/dxcache -e npm_config_cache=/dxcache/npm \
+  ${DRAGONFLY_URL:+-e DRAGONFLY_URL} ${DRAGONFLY_TOKEN:+-e DRAGONFLY_TOKEN} ${DRAGONFLY_DB:+-e DRAGONFLY_DB} \
+  ${DX_PORTS:+-p "$DX_PORTS"} \
+  -v "$CACHE:/dxcache" -v "$ROOT:/app" -w /app \
+  "$IMAGE" "$@"

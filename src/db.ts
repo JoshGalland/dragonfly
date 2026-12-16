@@ -1,0 +1,338 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+export type DB = DatabaseSync;
+
+const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE users (
+    id INTEGER PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    display_name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('human','agent')),
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    disabled INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE api_tokens (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    name TEXT NOT NULL,
+    hash TEXT NOT NULL UNIQUE,
+    scopes TEXT NOT NULL,
+    expires_at TEXT,
+    revoked_at TEXT,
+    last_used_at TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE projects (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    parent_id INTEGER REFERENCES projects(id),
+    archived INTEGER NOT NULL DEFAULT 0,
+    next_number INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE memberships (
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    role INTEGER NOT NULL,
+    PRIMARY KEY (project_id, user_id)
+  );
+  CREATE TABLE categories (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    name TEXT NOT NULL COLLATE NOCASE,
+    UNIQUE (project_id, name)
+  );
+  CREATE TABLE versions (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    released INTEGER NOT NULL DEFAULT 0,
+    released_at TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (project_id, name)
+  );
+  CREATE TABLE issues (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    number INTEGER NOT NULL,
+    summary TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    steps TEXT NOT NULL DEFAULT '',
+    expected TEXT NOT NULL DEFAULT '',
+    actual TEXT NOT NULL DEFAULT '',
+    environment TEXT,
+    status TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    priority TEXT NOT NULL,
+    reproducibility TEXT NOT NULL,
+    resolution TEXT NOT NULL,
+    reporter_id INTEGER NOT NULL REFERENCES users(id),
+    handler_id INTEGER REFERENCES users(id),
+    category_id INTEGER REFERENCES categories(id),
+    target_version_id INTEGER REFERENCES versions(id),
+    fixed_version_id INTEGER REFERENCES versions(id),
+    fingerprint TEXT,
+    occurrences INTEGER NOT NULL DEFAULT 1,
+    last_seen_at TEXT NOT NULL,
+    commit_sha TEXT,
+    branch TEXT,
+    revision INTEGER NOT NULL DEFAULT 1,
+    claim_user_id INTEGER REFERENCES users(id),
+    claim_expires_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (project_id, number)
+  );
+  CREATE INDEX issues_status ON issues(status);
+  CREATE INDEX issues_fingerprint ON issues(project_id, fingerprint);
+  CREATE INDEX issues_updated ON issues(updated_at);
+  CREATE TABLE notes (
+    id INTEGER PRIMARY KEY,
+    issue_id INTEGER NOT NULL REFERENCES issues(id),
+    author_id INTEGER NOT NULL REFERENCES users(id),
+    kind TEXT NOT NULL,
+    visibility TEXT NOT NULL CHECK (visibility IN ('public','private')),
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX notes_issue ON notes(issue_id);
+  CREATE TABLE relationships (
+    id INTEGER PRIMARY KEY,
+    source_id INTEGER NOT NULL REFERENCES issues(id),
+    target_id INTEGER NOT NULL REFERENCES issues(id),
+    type TEXT NOT NULL,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    UNIQUE (source_id, target_id, type)
+  );
+  CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE);
+  CREATE TABLE issue_tags (
+    issue_id INTEGER NOT NULL REFERENCES issues(id),
+    tag_id INTEGER NOT NULL REFERENCES tags(id),
+    PRIMARY KEY (issue_id, tag_id)
+  );
+  CREATE TABLE monitors (
+    issue_id INTEGER NOT NULL REFERENCES issues(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    PRIMARY KEY (issue_id, user_id)
+  );
+  CREATE TABLE events (
+    id INTEGER PRIMARY KEY,
+    issue_id INTEGER REFERENCES issues(id),
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    actor_id INTEGER NOT NULL REFERENCES users(id),
+    type TEXT NOT NULL,
+    field TEXT,
+    old_value TEXT,
+    new_value TEXT,
+    data TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX events_project ON events(project_id, id);
+  CREATE INDEX events_issue ON events(issue_id, id);
+  CREATE TABLE idempotency (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    key TEXT NOT NULL,
+    response TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, key)
+  );
+  CREATE TABLE saved_queries (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    name TEXT NOT NULL,
+    query TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (user_id, name)
+  );
+  `,
+  `
+  CREATE TABLE user_identities (
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    email TEXT,
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    PRIMARY KEY (issuer, subject)
+  );
+  `,
+  // Every token expires: tokens made without an expiry get one 12 months after they were created.
+  `
+  UPDATE api_tokens SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '+365 days') WHERE expires_at IS NULL;
+  `,
+  // IP blocks (dragonfly block-ip). Lifting a block sets lifted_at; rows are kept as the record.
+  `
+  CREATE TABLE ip_blocks (
+    id INTEGER PRIMARY KEY,
+    cidr TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    until TEXT,
+    created_at TEXT NOT NULL,
+    lifted_at TEXT
+  );
+  CREATE INDEX ip_blocks_active ON ip_blocks (lifted_at, until);
+  `,
+  // Verification and documentation per issue. Tests are retired, never removed; runs and doc entries are append-only.
+  `
+  CREATE TABLE issue_tests (
+    id INTEGER PRIMARY KEY,
+    issue_id INTEGER NOT NULL REFERENCES issues(id),
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('unit','integration','e2e','manual')),
+    location TEXT,
+    command TEXT,
+    retired_at TEXT,
+    retired_reason TEXT,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    UNIQUE (issue_id, name)
+  );
+  CREATE TABLE test_runs (
+    id INTEGER PRIMARY KEY,
+    test_id INTEGER NOT NULL REFERENCES issue_tests(id),
+    result TEXT NOT NULL CHECK (result IN ('pass','fail','skipped')),
+    commit_sha TEXT,
+    environment TEXT,
+    output TEXT,
+    run_by INTEGER NOT NULL REFERENCES users(id),
+    run_at TEXT NOT NULL
+  );
+  CREATE INDEX test_runs_test ON test_runs (test_id, id);
+  CREATE TABLE issue_docs (
+    id INTEGER PRIMARY KEY,
+    issue_id INTEGER NOT NULL REFERENCES issues(id),
+    title TEXT NOT NULL,
+    url TEXT,
+    path TEXT,
+    kind TEXT NOT NULL CHECK (kind IN ('user','api','runbook','changelog','design','other')),
+    note TEXT NOT NULL DEFAULT '',
+    added_by INTEGER NOT NULL REFERENCES users(id),
+    added_at TEXT NOT NULL,
+    CHECK (url IS NOT NULL OR path IS NOT NULL)
+  );
+  CREATE INDEX issue_docs_issue ON issue_docs (issue_id, id);
+  `,
+  // Chat (CHAT.md): channels, DMs, threads, reactions, mentions. Messages are edited with history kept, never deleted.
+  `
+  CREATE TABLE chat_channels (
+    id INTEGER PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name TEXT NOT NULL,
+    topic TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL CHECK (kind IN ('channel','dm')),
+    project_id INTEGER REFERENCES projects(id),
+    archived_at TEXT,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE chat_members (
+    channel_id INTEGER NOT NULL REFERENCES chat_channels(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    joined_at TEXT NOT NULL,
+    left_at TEXT,
+    last_read_id INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (channel_id, user_id)
+  );
+  CREATE TABLE chat_messages (
+    id INTEGER PRIMARY KEY,
+    channel_id INTEGER NOT NULL REFERENCES chat_channels(id),
+    author_id INTEGER NOT NULL REFERENCES users(id),
+    parent_id INTEGER REFERENCES chat_messages(id),
+    body TEXT NOT NULL,
+    reply_count INTEGER NOT NULL DEFAULT 0,
+    last_reply_at TEXT,
+    edited_at TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX chat_messages_channel ON chat_messages (channel_id, parent_id, id);
+  CREATE INDEX chat_messages_parent ON chat_messages (parent_id, id);
+  CREATE TABLE chat_message_edits (
+    id INTEGER PRIMARY KEY,
+    message_id INTEGER NOT NULL REFERENCES chat_messages(id),
+    body TEXT NOT NULL,
+    edited_by INTEGER NOT NULL REFERENCES users(id),
+    edited_at TEXT NOT NULL
+  );
+  CREATE TABLE chat_reactions (
+    message_id INTEGER NOT NULL REFERENCES chat_messages(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    emoji TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (message_id, user_id, emoji)
+  );
+  CREATE TABLE chat_mentions (
+    message_id INTEGER NOT NULL REFERENCES chat_messages(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    PRIMARY KEY (message_id, user_id)
+  );
+  CREATE INDEX chat_mentions_user ON chat_mentions (user_id, message_id);
+  INSERT INTO chat_channels (slug, name, topic, kind, project_id, created_at)
+    VALUES ('general', 'general', 'Everyone, every project', 'channel', NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+  INSERT INTO chat_channels (slug, name, topic, kind, project_id, created_at)
+    SELECT CASE WHEN lower(key) = 'general' THEN 'general-project' ELSE lower(key) END, substr(name, 1, 80), '', 'channel', id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    FROM projects ORDER BY id;
+  `,
+  // Chat: which issues each message references (issue keys in the body), so an issue can list where it was discussed.
+  // An index, rebuilt for a message when it is edited.
+  `
+  CREATE TABLE chat_issue_refs (
+    message_id INTEGER NOT NULL REFERENCES chat_messages(id),
+    issue_id INTEGER NOT NULL REFERENCES issues(id),
+    PRIMARY KEY (message_id, issue_id)
+  );
+  CREATE INDEX chat_issue_refs_issue ON chat_issue_refs (issue_id, message_id);
+  `,
+  // Chat: people mentioned in a channel they never joined become members (as posting now does), read up to just
+  // before their first mention there.
+  `
+  INSERT OR IGNORE INTO chat_members (channel_id, user_id, joined_at, last_read_id)
+  SELECT m.channel_id, x.user_id, MIN(m.created_at),
+         COALESCE((SELECT MAX(p.id) FROM chat_messages p WHERE p.channel_id = m.channel_id AND p.id < MIN(m.id)), 0)
+  FROM chat_mentions x JOIN chat_messages m ON m.id = x.message_id
+  GROUP BY m.channel_id, x.user_id;
+  `,
+];
+
+export function openDb(path: string): DB {
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  migrate(db);
+  return db;
+}
+
+export function migrate(db: DB) {
+  const row = db.prepare('PRAGMA user_version').get() as { user_version: number };
+  for (let v = row.user_version; v < MIGRATIONS.length; v++) {
+    tx(db, () => {
+      db.exec(MIGRATIONS[v]!);
+      db.exec(`PRAGMA user_version = ${v + 1}`);
+    });
+  }
+}
+
+let depth = 0;
+/** Run fn in one transaction; nested calls join the outer one. */
+export function tx<T>(db: DB, fn: () => T): T {
+  if (depth > 0) return fn();
+  db.exec('BEGIN IMMEDIATE');
+  depth++;
+  try {
+    const out = fn();
+    db.exec('COMMIT');
+    return out;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  } finally {
+    depth--;
+  }
+}

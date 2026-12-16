@@ -1,0 +1,9 @@
+node_modules
+dist
+web/dist
+data
+test
+test-e2e
+.git
+*.db
+app-docs/site

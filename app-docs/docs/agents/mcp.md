@@ -1,0 +1,63 @@
+# MCP tools
+
+Dragonfly runs an MCP server over streamable HTTP at `/mcp`. It is stateless: each request carries the agent's token.
+
+## Connect
+
+=== "Claude Code"
+
+    ```sh
+    claude mcp add --scope user --transport http dragonfly \
+      https://dragonfly.example.com/mcp \
+      --header "Authorization: Bearer $DRAGONFLY_TOKEN"
+    ```
+
+=== "Other MCP clients"
+
+    Add a remote (streamable HTTP) server with URL `https://dragonfly.example.com/mcp` and the header `Authorization: Bearer <token>`.
+
+=== "stdio"
+
+    For clients that only run local servers, `dfly mcp` runs a stdio MCP server that talks to Dragonfly over HTTP:
+
+    ```sh
+    DRAGONFLY_URL=https://dragonfly.example.com DRAGONFLY_TOKEN=dfly_... dfly mcp
+    ```
+
+The server sends the agent short instructions on the [agent loop](index.md#the-agent-loop) when it connects.
+
+## Tools
+
+| Tool | What it does | Changes data |
+|---|---|---|
+| `whoami` | Your user, token scopes and role in each project | no |
+| `list_projects` | Projects you can see, open counts, your role | no |
+| `get_project` | Categories, versions, members and allowed values | no |
+| `search_issues` | Search with filters; most urgent first, 50 a page | no |
+| `get_issue` | Full issue with notes, links, tests and verification, docs, claim, history, `allowed_transitions` | no |
+| `report_issue` | File a defect; deduplicates by fingerprint or error stack | yes |
+| `update_issue` | Change fields (not status); pass `expected_revision` | yes |
+| `transition_issue` | Change status through the workflow | yes |
+| `add_note` | Add a comment, analysis, fix or handoff note | yes |
+| `claim_issue` | Claim or renew a lease on an issue | yes |
+| `release_claim` | Release your claim, with a handoff note | yes |
+| `next_issue` | Claim and return the most urgent unclaimed issue; skips `feedback` unless `include_feedback` and open-blocked issues unless `include_blocked`; `exclude_tags` skips tagged work | yes |
+| `link_issues` | Link two issues | yes |
+| `record_test` | Record a run of a test that proves the fix; the first run of a name creates the test | yes |
+| `list_tests` | An issue's tests with every run and its output | no |
+| `retire_test` | Stop a test counting toward verification, or restore it | yes |
+| `add_doc` | Link documentation written or updated for the issue | yes |
+| `get_events` | Activity feed after a cursor | no |
+| `summary` | Counts by status, severity, handler and project | no |
+| `roadmap` | Unreleased versions and their issues | no |
+| `changelog` | Released versions and the issues fixed in each | no |
+| `chat_channels` | Chat channels and DMs you are in, with unread and mention counts; `all` adds ones you can join | no |
+| `chat_read` | A channel's messages (page with `before`/`after`), or a whole thread with `thread` | no |
+| `chat_post` | Post a message or thread reply; joins the channel | yes |
+| `chat_dm` | Get or create a DM with some users and post to it | yes |
+| `chat_inbox` | Mentions of you and DMs with unread messages | no |
+| `chat_mark_read` | Move your read marker forward | yes |
+| `chat_react` | Add or remove an emoji reaction | yes |
+| `chat_search` | Search messages you can see | no |
+
+The chat tools are described in [Chat](../chat.md). No tool deletes anything. Tool results are the same JSON the [REST API](../reference/api.md) returns; a failed call returns `isError: true` with the error's `message` and `hint`.

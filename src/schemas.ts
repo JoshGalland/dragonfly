@@ -1,0 +1,269 @@
+import { z } from 'zod';
+import {
+  DOC_KINDS, LINK_TYPES, NOTE_KINDS, TEST_KINDS, TEST_RESULTS, PRIORITIES, REPRODUCIBILITY, RESOLUTIONS, ROLE_NAMES, SCOPES, SEVERITIES, STATUSES, USER_KINDS,
+} from './enums.js';
+
+const text = (max: number) => z.string().max(max);
+const name = z.string().trim().min(1).max(100);
+const username = z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/, 'letters, digits, dot, dash, underscore; 2-64 chars');
+const sha = z.string().trim().regex(/^[0-9a-f]{7,64}$/i, 'a hex commit SHA');
+const bool = z.boolean();
+
+export const CreateUser = z.object({
+  username,
+  display_name: name.optional(),
+  kind: z.enum(USER_KINDS).default('agent'),
+  is_admin: z.boolean().default(false),
+});
+
+/** Every API token expires: 12 months at most. */
+export const TOKEN_MAX_DAYS = 365;
+
+export const CreateToken = z.object({
+  username: username.optional().describe('Token owner; defaults to you. Admins only for other users.'),
+  name: name.describe('What the token is for, e.g. "triage-agent"'),
+  scopes: z.array(z.enum(SCOPES)).min(1).default(['read', 'write']),
+  expires_in_days: z
+    .number().int().min(1).max(TOKEN_MAX_DAYS)
+    .default(TOKEN_MAX_DAYS)
+    .describe(`Days until the token expires; at most ${TOKEN_MAX_DAYS}, which is also the default`),
+});
+
+export const CreateProject = z.object({
+  key: z.string().trim().regex(/^[A-Z][A-Z0-9]{1,9}$/, '2-10 capitals/digits, starting with a letter, e.g. YT'),
+  name,
+  description: text(5000).default(''),
+  parent: z.string().optional().describe('Parent project key'),
+});
+
+export const UpdateProject = z.object({
+  name: name.optional(),
+  description: text(5000).optional(),
+  archived: z.boolean().optional(),
+});
+
+export const SetMember = z.object({ username, role: z.enum(ROLE_NAMES) });
+export const AddCategory = z.object({ name });
+export const AddVersion = z.object({ name, description: text(5000).default(''), released: z.boolean().default(false) });
+export const UpdateVersion = z.object({ description: text(5000).optional(), released: z.boolean().optional() });
+
+export const ErrorInfo = z.object({
+  type: text(200).describe('Error class or code, e.g. "NullPointerException"'),
+  message: text(2000).optional(),
+  stack: text(50000).optional().describe('Raw stack trace; frames are normalised to build the fingerprint'),
+});
+
+export const ReportIssue = z.object({
+  project: z.string().describe('Project key, e.g. YT'),
+  summary: z.string().trim().min(3).max(255),
+  description: text(50000).default(''),
+  steps: text(20000).default('').describe('Steps to reproduce'),
+  expected: text(10000).default(''),
+  actual: text(10000).default(''),
+  environment: z.record(z.string(), z.unknown()).optional().describe('e.g. {"platform":"android","os":"16","app_version":"0.3.1","device":"Nothing Phone (2a)"}'),
+  severity: z.enum(SEVERITIES).default('minor'),
+  priority: z.enum(PRIORITIES).default('normal'),
+  reproducibility: z.enum(REPRODUCIBILITY).default('have_not_tried'),
+  category: name.optional(),
+  target_version: name.optional(),
+  tags: z.array(name).max(20).default([]),
+  fingerprint: z.string().trim().min(1).max(200).optional().describe('Stable identity of this defect; a repeat report adds an occurrence instead of a new issue'),
+  error: ErrorInfo.optional().describe('Crash details; used to derive a fingerprint when none is given'),
+  commit_sha: sha.optional(),
+  branch: text(200).optional(),
+  handler: username.optional(),
+});
+
+export const UpdateIssue = z.object({
+  expected_revision: z.number().int().optional().describe('Fail with 409 if the issue changed since this revision'),
+  summary: z.string().trim().min(3).max(255).optional(),
+  description: text(50000).optional(),
+  steps: text(20000).optional(),
+  expected: text(10000).optional(),
+  actual: text(10000).optional(),
+  environment: z.record(z.string(), z.unknown()).nullable().optional(),
+  severity: z.enum(SEVERITIES).optional(),
+  priority: z.enum(PRIORITIES).optional(),
+  reproducibility: z.enum(REPRODUCIBILITY).optional(),
+  category: name.nullable().optional(),
+  target_version: name.nullable().optional(),
+  handler: username.nullable().optional(),
+  commit_sha: sha.nullable().optional(),
+  branch: text(200).nullable().optional(),
+  tags: z.array(name).max(20).optional().describe('Replaces the tag set'),
+}).strict();
+
+export const Transition = z.object({
+  status: z.enum(STATUSES),
+  resolution: z.enum(RESOLUTIONS).optional().describe('For resolved/closed; defaults to "fixed"'),
+  handler: username.optional().describe('For assigned; defaults to the current handler, then you'),
+  duplicate_of: z.string().optional().describe('Issue key; required when resolution is "duplicate"'),
+  fixed_version: name.optional(),
+  commit_sha: sha.optional(),
+  note: text(50000).optional(),
+  expected_revision: z.number().int().optional(),
+});
+
+export const AddNote = z.object({
+  body: z.string().trim().min(1).max(50000),
+  kind: z.enum(NOTE_KINDS).default('comment'),
+  visibility: z.enum(['public', 'private']).default('public'),
+});
+
+/** Test output kept per run: the last this many characters (the end of a test log is where failures show). */
+export const TEST_OUTPUT_KEEP = 20_000;
+const testName = z.string().trim().min(1).max(200);
+
+export const RecordTest = z.object({
+  name: testName.describe('Names the test within this issue, e.g. "drops call after 30s keepalive". Reuse the same name to record another run.'),
+  result: z.enum(TEST_RESULTS).describe('pass, fail or skipped'),
+  kind: z.enum(TEST_KINDS).optional().describe('unit, integration, e2e or manual. A new test defaults to unit; given for an existing test, it updates it.'),
+  location: z.string().trim().min(1).max(500).optional().describe('File path or test id, e.g. "test/call.test.ts > keepalive"'),
+  command: z.string().trim().min(1).max(2000).optional().describe('Command that runs the test, e.g. "npm test -- -t keepalive"'),
+  commit_sha: sha.optional().describe('Commit the test ran against'),
+  environment: z
+    .union([z.string().trim().min(1).max(500), z.record(z.string(), z.unknown())])
+    .refine((v) => JSON.stringify(v).length <= 5000, 'at most 5000 characters as JSON')
+    .optional()
+    .describe('Where it ran: short text ("CI, node 22") or JSON like an issue environment'),
+  output: z.string().max(200_000).optional().describe(`Test output; the last ${TEST_OUTPUT_KEEP.toLocaleString('en')} characters are kept`),
+});
+
+export const RetireTest = z.object({
+  name: testName.describe('The test to retire (or restore)'),
+  retired: z.boolean().default(true).describe('false restores a retired test'),
+  reason: text(2000).optional().describe('Why it no longer counts, e.g. "replaced by the e2e test"'),
+});
+
+export const AddDoc = z
+  .object({
+    title: z.string().trim().min(1).max(200).describe('e.g. "Keepalive settings" or "Changelog 0.3.2"'),
+    url: z.url({ protocol: /^https?$/, error: 'an http(s) URL' }).max(2000).optional().describe('Link to the published page'),
+    path: z.string().trim().min(1).max(500).optional().describe('Path in the repository, e.g. "docs/calls.md" or "CHANGELOG.md#0.3.2"'),
+    kind: z.enum(DOC_KINDS).default('other').describe('user, api, runbook, changelog, design or other'),
+    note: text(2000).default('').describe('What was written or changed'),
+  })
+  .refine((d) => d.url || d.path, { message: 'Give a url, a repo path, or both', path: ['url'] });
+
+export const Claim = z.object({
+  ttl_seconds: z.number().int().min(60).max(86400).default(1800),
+  assign: z.boolean().default(true).describe('Also make you the handler and move the issue to "assigned"'),
+});
+
+export const Release = z.object({ note: text(50000).optional().describe('Handoff note for whoever picks it up next') });
+
+export const Link = z.object({ type: z.enum(LINK_TYPES), target: z.string().describe('Issue key, e.g. YT-12') });
+
+export const SearchQuery = z.object({
+  project: z.string().optional(),
+  include_subprojects: bool.default(true),
+  status: z.array(z.enum(STATUSES)).optional(),
+  open: bool.optional().describe('true = new..assigned, false = resolved/closed'),
+  handler: z.string().optional().describe('username, "me" or "none"'),
+  reporter: z.string().optional().describe('username or "me"'),
+  min_severity: z.enum(SEVERITIES).optional(),
+  min_priority: z.enum(PRIORITIES).optional(),
+  tag: z.string().optional(),
+  exclude_tags: z.array(z.string()).optional().describe('Skip issues carrying any of these tags, e.g. ["owner-human","needs-hands"]'),
+  category: z.string().optional(),
+  target_version: z.string().optional(),
+  text: z.string().max(200).optional().describe('Matches summary, description, steps, actual and notes'),
+  claimed: bool.optional(),
+  blocked: bool.optional().describe('true = only issues blocked by an open issue (a blocked_by link to one not resolved or closed), false = only issues with no such blocker'),
+  fingerprint: z.string().optional(),
+  updated_since: z.string().datetime({ offset: true }).optional(),
+  sort: z.enum(['priority', 'severity', 'updated', 'created', 'number']).default('priority'),
+  order: z.enum(['asc', 'desc']).default('desc'),
+  limit: z.number().int().min(1).max(200).default(50),
+  offset: z.number().int().min(0).default(0),
+  saved: z.string().optional().describe('Name of one of your saved queries; other parameters override it'),
+});
+export type SearchQueryT = z.infer<typeof SearchQuery>;
+
+export const NextIssue = SearchQuery.pick({
+  project: true, include_subprojects: true, min_severity: true, min_priority: true, tag: true, exclude_tags: true, category: true, text: true,
+}).extend({
+  include_feedback: bool.default(false).describe('Also hand out issues in "feedback" (waiting on someone outside the agent loop); skipped by default'),
+  include_blocked: bool.default(false).describe('Also hand out issues blocked by an open issue (blocked_by link); skipped by default'),
+  ttl_seconds: z.number().int().min(60).max(86400).default(1800),
+});
+
+export const EventsQuery = z.object({
+  after: z.number().int().min(0).default(0).describe('Cursor: last event id you saw'),
+  before: z.number().int().min(1).optional().describe('Only events older than this id (with order=desc, to page back through history)'),
+  order: z.enum(['asc', 'desc']).default('asc').describe('asc (default) for polling; desc for newest first'),
+  project: z.string().optional(),
+  issue: z.string().optional(),
+  limit: z.number().int().min(1).max(500).default(100),
+});
+
+export const SaveQuery = z.object({ query: z.record(z.string(), z.unknown()) });
+export const SummaryQuery = z.object({ project: z.string().optional() });
+
+// ---------------------------------------------------------------- chat (CHAT.md)
+
+/** The fixed reaction set. */
+export const CHAT_EMOJI = ['👍', '👎', '✅', '👀', '🎉', '❤️', '😄', '🙏', '🚀', '🔥'] as const;
+const channelSlug = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z0-9][a-z0-9-]{1,39}$/, '2-40 lowercase letters, digits or dashes, starting with a letter or digit, e.g. "release-notes"');
+const channelName = z.string().trim().min(1).max(80);
+const channelTopic = z.string().trim().max(250);
+const messageBody = z.string().trim().min(1, 'a message needs some text').max(8000);
+const messageId = z.number().int().min(1);
+
+export const ChatChannelsQuery = z.object({
+  all: bool.default(false).describe('Also list visible channels you have not joined'),
+  archived: bool.default(false).describe('Include archived channels'),
+});
+
+export const CreateChannel = z.object({
+  slug: channelSlug.describe('Channel id used in URLs, e.g. "release-notes"'),
+  name: channelName.optional().describe('Display name; defaults to the slug'),
+  topic: channelTopic.default(''),
+  project: z.string().optional().describe('Project key for a project channel (developer or higher); omit for a workspace channel'),
+});
+
+export const UpdateChannel = z.object({
+  name: channelName.optional(),
+  topic: channelTopic.optional(),
+  archived: z.boolean().optional().describe('Archived channels refuse new posts; #general cannot be archived'),
+}).strict();
+
+export const OpenDm = z.object({
+  usernames: z.array(username).min(1).max(7).describe('The other participants (1-7); you are added'),
+});
+
+export const ChatMessagesQuery = z.object({
+  before: messageId.optional().describe('Only messages older than this id (page back)'),
+  after: messageId.optional().describe('Only messages newer than this id (poll for new ones)'),
+  limit: z.number().int().min(1).max(100).default(50),
+});
+
+export const PostMessage = z.object({
+  body: messageBody.describe('Markdown. @username mentions a person or agent, @channel everyone in the channel; issue keys like YT-12 are linked'),
+  parent_id: messageId.optional().describe('Reply in the thread of this message (a reply to a reply goes to its root)'),
+});
+
+export const EditMessage = z.object({ body: messageBody });
+
+export const React = z.object({
+  emoji: z.enum(CHAT_EMOJI).describe(`One of ${CHAT_EMOJI.join(' ')}`),
+  on: z.boolean().describe('true adds your reaction, false removes it'),
+});
+
+export const MarkRead = z.object({
+  last_read_id: z.number().int().min(0).describe('Id of the newest message you have read; the marker never moves backwards'),
+});
+
+export const ChatInboxQuery = z.object({ limit: z.number().int().min(1).max(100).default(20) });
+
+export const ChatSearchQuery = z.object({
+  q: z.string().trim().min(1).max(200).describe('Text to find (case-insensitive)'),
+  channel: z.string().optional().describe('Limit to one channel slug'),
+  limit: z.number().int().min(1).max(100).default(20),
+});
+
+export const IssueChatQuery = z.object({ limit: z.number().int().min(1).max(100).default(20).describe('Most messages to return (newest first)') });
