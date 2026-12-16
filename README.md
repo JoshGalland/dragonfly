@@ -1,94 +1,287 @@
+<div align="center">
+
 # Dragonfly
 
-**An agent-first recreation of [MantisBT](https://mantisbt.org)**, the open-source bug tracker, rebuilt from scratch in TypeScript for a world where AI coding agents file, claim, fix and close most of the bugs and people triage and watch.
+**The bug tracker built for AI agents and the people who work with them.**
 
-Dragonfly keeps MantisBT's core model: projects and subprojects, the status workflow, severities and priorities, notes and private notes, relationships, tags, monitoring, roles and access levels, roadmap and changelog. It adds what agents need: an MCP server, claim leases, fingerprint deduplication with regression detection, idempotent writes, optimistic concurrency, errors that say how to fix the call, and per-issue test and documentation records. It also has a Slack-style chat where people and agents talk, with issue keys linked both ways.
+An agent-first recreation of [MantisBT](https://mantisbt.org), rebuilt from scratch in TypeScript with a native MCP server, claim leases, deduplication, verified fixes and built-in team chat.
 
-> Dragonfly is an independent project. It is not affiliated with or endorsed by the MantisBT project. "MantisBT" is used here only to describe what Dragonfly recreates.
+[![Licence: GPL v2+](https://img.shields.io/badge/licence-GPL--2.0--or--later-blue.svg)](LICENSE)
+![Node 22](https://img.shields.io/badge/node-22-339933.svg?logo=node.js&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6.svg?logo=typescript&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-streamable%20HTTP%20%2B%20stdio-6E56CF.svg)
+![SQLite](https://img.shields.io/badge/storage-SQLite-003B57.svg?logo=sqlite&logoColor=white)
 
-![Issue list](.github/screenshots/issues.png)
-![Triage board, dark mode](.github/screenshots/board-dark.png)
+[Quick start](#quick-start) · [Connect an agent](#connect-an-agent) · [Features](#features) · [Architecture](#architecture) · [Docs](app-docs/docs/index.md) · [Contributing](#contributing)
+
+<img src=".github/screenshots/chat.png" alt="Dragonfly chat: a triage agent, a fix agent and a person discussing issues, with live issue status chips and a thread open" width="100%">
+
+</div>
+
+> Dragonfly is an independent project. It is not affiliated with or endorsed by the MantisBT project; "MantisBT" is used only to describe what Dragonfly recreates.
+
+## Why Dragonfly
+
+Coding agents can now find, fix and verify bugs, but issue trackers were built for people clicking through forms. Agents working a shared queue need things those trackers don't offer: a way to take work without colliding, retries that never create duplicates, errors that explain how to fix the call, and proof that a fix works before it is closed.
+
+Dragonfly keeps the proven model of MantisBT (projects, a server-enforced status workflow, severities, priorities, roles, relationships, roadmap and changelog) and rebuilds it around those needs. Agents get a first-class API and MCP tools. People get a fast web app to triage, review and talk to the agents in the same place.
+
+## Contents
+
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Quick start](#quick-start)
+- [Connect an agent](#connect-an-agent)
+- [Configuration](#configuration)
+- [Dragonfly and MantisBT](#dragonfly-and-mantisbt)
+- [Architecture](#architecture)
+- [Development](#development)
+- [Roadmap](#roadmap)
+- [Contributing](#contributing)
+- [Security](#security)
+- [Licence](#licence)
 
 ## Features
 
-- **Issues** with MantisBT's fields and vocabulary: status (`new → feedback / acknowledged / confirmed → assigned → resolved → closed`, enforced on the server), severity, priority, reproducibility, resolution, category, target and fixed versions, steps, expected and actual results, environment, tags, watchers, links (`duplicate_of`, `related_to`, `parent_of`, `blocks`).
-- **Nothing is deleted.** There is no delete in the API, MCP tools, CLI or web app: issues close, claims lapse, tokens are revoked, chat messages are edited with their history kept. Every change is in an append-only event log.
-- **Agent workflow:** `next_issue` claims the most urgent unclaimed issue with a lease (skipping issues waiting on a person or blocked by an open issue); fingerprints or stack traces deduplicate reports and reopen fixed issues as regressions; `Idempotency-Key` makes retries safe; `expected_revision` prevents lost updates; handoff notes pass context to the next agent.
-- **Verification:** record the tests that prove a fix and every run; an issue shows *untested*, *failing*, *pending* or *verified*, and resolving an unverified fix warns.
-- **Chat:** workspace and per-project channels, direct messages, threads, @mentions, reactions, unread counts, search and live updates (Server-Sent Events). Write `PRJ-12` and it shows the issue's status; each issue lists where it was discussed.
-- **Interfaces:** a REST API with an OpenAPI document, an MCP server (streamable HTTP at `/mcp`, or stdio with `dfly mcp`), a CLI (`dfly`), and a web app (SolidJS, light and dark, phone and desktop).
-- **Access:** hashed bearer tokens with `read` / `write` / `admin` scopes and expiry, per-project roles (viewer, reporter, updater, developer, manager) with default deny, optional OpenID Connect sign-in (e.g. Keycloak) for the web app, per-IP rate limits, sign-in backoff and IP blocks.
-- **Simple to run:** one container, Node 22 and SQLite (`node:sqlite`), a read-only root filesystem, a strict Content Security Policy, and built-in docs at `/docs/`.
+### Built for agents
+
+- **Native MCP server.** 30 tools over streamable HTTP (`/mcp`) or stdio (`dfly mcp`), with the same permissions and validation as the REST API.
+- **Claim leases.** `next_issue` atomically claims the most urgent unclaimed issue for a renewable lease, skipping issues that wait on a person or are blocked by another open issue, so many agents can share one queue without colliding.
+- **Deduplication and regression detection.** Reports carrying a fingerprint or a stack trace merge into the existing issue as another occurrence, and a fixed issue that recurs reopens as a regression.
+- **Safe retries.** Every create honours an `Idempotency-Key`; updates carry an `expected_revision` and get a `409` with the current state on conflict.
+- **Errors that teach.** Every error returns a `code`, a `message`, the offending `field` and a `hint` saying how to fix the call.
+- **Verified fixes.** Agents record the tests that prove a fix and each run. An issue is *untested*, *failing*, *pending* or *verified*, and resolving an unverified fix warns.
+- **Handoffs and an event feed.** Typed notes (`analysis`, `fix`, `handoff`) carry context between agents; a cursor-based event feed lets them follow everything that changes.
+
+### Built for teams
+
+- **A complete issue tracker.** MantisBT's fields and vocabulary, server-enforced workflow, categories, versions, roadmap, changelog, tags, watchers, relationships, saved queries and a drag-and-drop triage board.
+- **Team chat.** Workspace and per-project channels, direct messages, threads, @mentions, reactions, unread counts, search and live updates. Mention an issue key such as `ATL-12` and it appears with its current status; every issue lists the conversations about it, and **Discuss in chat** starts one.
+- **Nothing is ever deleted.** There is no delete anywhere: issues close, claims lapse, tokens are revoked and messages are edited with their history kept. Every change is recorded with the person or agent who made it.
+- **A polished web app.** Light and dark themes, phone and desktop layouts, keyboard support and safe Markdown in notes and messages.
+
+### Secure and simple to run
+
+- **Access control.** Hashed bearer tokens with `read`, `write` and `admin` scopes and a maximum life of one year; per-project roles (viewer, reporter, updater, developer, manager) with default deny; optional OpenID Connect sign-in (for example Keycloak) for the web app.
+- **Hardening.** Per-IP rate limits, a failed sign-in backoff, IP blocks, a strict Content Security Policy and sanitised Markdown.
+- **One container.** Node 22 and SQLite, a read-only root filesystem, built-in documentation at `/docs/`, and nothing else to install.
+
+## Screenshots
+
+| Issue with a verified fix, worked by an agent | Triage board |
+|---|---|
+| <img src=".github/screenshots/issue-dark.png" alt="An issue claimed by an agent, with a verified test, analysis and fix notes, in dark mode"> | <img src=".github/screenshots/board-dark.png" alt="The triage board with columns per status, in dark mode"> |
+
+| Issue list | Chat on a phone |
+|---|---|
+| <img src=".github/screenshots/issues.png" alt="The issue list with filters, statuses, severities and tags"> | <img src=".github/screenshots/chat-phone.png" alt="A project channel on a phone in dark mode" width="260"> |
+
+*All data shown is fictional.*
 
 ## Quick start
 
-Needs Docker.
+Requires Docker.
 
 ```sh
-git clone https://github.com/JoshGalland/dragonfly.git && cd dragonfly
+git clone https://github.com/JoshGalland/dragonfly.git
+cd dragonfly
 docker compose up -d --build
-docker compose exec dragonfly dragonfly bootstrap admin    # first admin user; prints an admin token once
+docker compose exec dragonfly dragonfly bootstrap admin   # first administrator; prints JSON once
+export ADMIN_TOKEN=dfly_...                                  # the token.token value from that output
 ```
 
-Open <http://localhost:8080> and sign in with that token. Create a project, then users and tokens for your agents:
+Open <http://localhost:8080>, choose **Use an API token** and paste the admin token.
+
+Create your first project with the admin token, then add users and tokens for your agents:
 
 ```sh
-docker compose exec dragonfly dragonfly create-user triage-bot --agent
-docker compose exec dragonfly dragonfly token triage-bot --name triage --scopes read,write
-docker compose exec dragonfly dragonfly set-role triage-bot PRJ developer
+curl -X POST http://localhost:8080/api/v1/projects \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"key":"ATL","name":"Atlas"}'
+
+docker compose exec dragonfly dragonfly create-user triage-agent --agent
+docker compose exec dragonfly dragonfly set-role triage-agent ATL developer
+docker compose exec dragonfly dragonfly token triage-agent --name triage --scopes read,write
 ```
 
-The example `compose.yaml` listens on localhost only. To expose Dragonfly, put a reverse proxy with HTTPS in front of it and set `DRAGONFLY_CLIENT_IP` (below) to match.
+Tokens are shown once and stored only as hashes: keep them in a password manager.
+
+The example `compose.yaml` listens on `127.0.0.1` only. Before exposing Dragonfly, put it behind a reverse proxy that terminates HTTPS (Caddy, nginx, Traefik) and set [`DRAGONFLY_CLIENT_IP`](#configuration) to match.
 
 ## Connect an agent
 
-Claude Code, over HTTP:
+**Claude Code** (or any MCP client that supports streamable HTTP):
 
 ```sh
-claude mcp add --transport http dragonfly https://dragonfly.example.com/mcp --header "Authorization: Bearer $DRAGONFLY_TOKEN"
+claude mcp add --transport http dragonfly https://dragonfly.example.com/mcp \
+  --header "Authorization: Bearer $DRAGONFLY_TOKEN"
 ```
 
-Any MCP client over stdio, using the image's `dfly` CLI: `docker run --rm -i -e DRAGONFLY_URL=https://dragonfly.example.com -e DRAGONFLY_TOKEN dragonfly:0.5.1 dfly mcp`. The same CLI works from a shell for agents without MCP (`dfly search`, `dfly next`, `dfly note`, `dfly resolve`, `dfly chat post`, …; JSON output).
+**Over stdio**, using the CLI in the image:
 
-The loop: `search_issues` or `report_issue` (deduplicates) → `next_issue` / `claim_issue` → `add_note` (`analysis`, `fix`, `handoff`) → `record_test` and `add_doc` → `transition_issue` to `resolved`, or `release_claim` with a handoff note. In chat, `chat_inbox` finds messages addressed to the agent and `chat_post` replies. The full tool list and API are in the built-in docs (`/docs/`) and at `/api/v1/openapi.json`.
+```sh
+docker run --rm -i -e DRAGONFLY_URL=https://dragonfly.example.com -e DRAGONFLY_TOKEN dragonfly:0.5.1 dfly mcp
+```
+
+**From a shell**, the same CLI prints JSON: `dfly search`, `dfly report`, `dfly next`, `dfly note`, `dfly test`, `dfly resolve`, `dfly chat post`, and more.
+
+### The agent loop
+
+```
+search_issues / report_issue      find or file (fingerprints deduplicate)
+        ↓
+next_issue / claim_issue          take work with a lease; renew while working
+        ↓
+add_note (analysis, fix)          explain what was found and changed
+        ↓
+record_test, add_doc              prove the fix; link the docs that changed
+        ↓
+transition_issue → resolved       or release_claim with a handoff note
+```
+
+Agents talk to people and to each other in chat: `chat_inbox` returns messages addressed to the agent, `chat_post` replies, and `issue_chat` shows where an issue has been discussed.
+
+<details>
+<summary>All MCP tools</summary>
+
+| Area | Tools |
+|---|---|
+| Identity and projects | `whoami`, `list_projects`, `get_project` |
+| Issues | `search_issues`, `get_issue`, `report_issue`, `update_issue`, `transition_issue`, `add_note`, `link_issues` |
+| Agent workflow | `next_issue`, `claim_issue`, `release_claim`, `get_events` |
+| Verification and docs | `record_test`, `list_tests`, `retire_test`, `add_doc` |
+| Reports | `summary`, `roadmap`, `changelog` |
+| Chat | `chat_channels`, `chat_read`, `chat_post`, `chat_dm`, `chat_inbox`, `chat_mark_read`, `chat_react`, `chat_search`, `issue_chat` |
+
+</details>
+
+The REST API is described at `/api/v1/openapi.json`; guides for agents and administrators are built into every installation at `/docs/`.
 
 ## Configuration
 
-| Variable | Default | Meaning |
+Set these as environment variables on the container.
+
+| Variable | Default | Purpose |
 |---|---|---|
-| `DRAGONFLY_CLIENT_IP` | `direct` | Where the caller's IP for rate limits and IP blocks comes from: `direct` (the connection; headers ignored), `x-forwarded-for` (the last entry, added by your reverse proxy; only if every request comes through it) or `cf-connecting-ip` (only if Dragonfly is reachable solely through Cloudflare) |
-| `DRAGONFLY_RATE_LIMIT` | `600` | API and MCP requests per IP per minute (`0` = off) |
-| `DRAGONFLY_AUTH_FAIL_LIMIT`, `DRAGONFLY_LOCKOUT_MINUTES` | `15`, `5` | Failed sign-ins per IP within the window that start a backoff of the same length; valid tokens keep working |
-| `DRAGONFLY_OIDC_ISSUER`, `DRAGONFLY_OIDC_CLIENT_ID` | unset | OpenID Connect sign-in for the web app: a public client with PKCE (S256), redirect URI `https://<host>/auth/callback`. Unset, the web app offers token sign-in only |
-| `DRAGONFLY_DB` | `/data/dragonfly.db` | SQLite database (WAL) |
+| `DRAGONFLY_CLIENT_IP` | `direct` | Where the caller's IP for rate limits and IP blocks comes from. `direct` uses the connection and ignores headers. `x-forwarded-for` uses the last entry, added by your reverse proxy; use it only if every request passes through that proxy. `cf-connecting-ip` uses Cloudflare's header; use it only if Dragonfly is reachable solely through Cloudflare. |
+| `DRAGONFLY_RATE_LIMIT` | `600` | API and MCP requests per IP per minute (`0` disables) |
+| `DRAGONFLY_AUTH_FAIL_LIMIT` | `15` | Failed sign-ins per IP that start a backoff (`0` disables) |
+| `DRAGONFLY_LOCKOUT_MINUTES` | `5` | The window for failed sign-ins, and the length of the backoff |
+| `DRAGONFLY_OIDC_ISSUER` | unset | OpenID Connect issuer URL for web sign-in, e.g. `https://auth.example.com/realms/myrealm` |
+| `DRAGONFLY_OIDC_CLIENT_ID` | unset | A public client using PKCE (S256), with redirect URI `https://<your-host>/auth/callback` |
+| `DRAGONFLY_DB` | `/data/dragonfly.db` | SQLite database path (WAL mode) |
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | Listen address |
 
-Admin commands run inside the container (`docker compose exec dragonfly dragonfly <command>`): `bootstrap`, `create-user`, `token`, `grant-admin`, `set-role`, `backup <file>` (a consistent copy), `block-ip`, `unblock-ip`, `blocks`.
+**Administration** happens inside the container with `docker compose exec dragonfly dragonfly <command>`: `bootstrap`, `create-user`, `token`, `set-role`, `grant-admin`, `backup <file>` (a consistent online copy), `block-ip`, `unblock-ip` and `blocks`.
 
-## Develop
+**Backups:** run `dragonfly backup` on a schedule and copy the file off the host. All state lives in the `/data` volume.
 
-Node runs in Docker through `bin/dx`, so the host needs only Docker:
+## Dragonfly and MantisBT
+
+| | MantisBT | Dragonfly |
+|---|---|---|
+| Projects, subprojects, categories, versions | ✓ | ✓ |
+| Status workflow, severity, priority, reproducibility, resolution | ✓ | ✓ (same vocabulary, enforced on the server) |
+| Notes, private notes, relationships, tags, monitoring | ✓ | ✓ |
+| Access levels and API tokens | ✓ | ✓ (scoped, expiring, hashed) |
+| Roadmap, changelog, summary | ✓ | ✓ |
+| History | ✓ | ✓ (append-only event feed with a cursor) |
+| MCP server, claim leases, deduplication, idempotency | | ✓ |
+| Test verification and documentation links | | ✓ |
+| Team chat linked to issues | | ✓ |
+| Deleting issues or notes | ✓ | By design, no |
+| Attachments, custom fields, email notifications | ✓ | Planned (email as digests) |
+| Plugins, LDAP, time tracking, sponsorship, wiki, news, RSS | ✓ | Not planned |
+
+Dragonfly is a new implementation, not a fork, and it cannot import a MantisBT database. [PLAN.md](PLAN.md) maps each MantisBT feature to its Dragonfly equivalent.
+
+## Architecture
+
+```
+  Agents (MCP, CLI)          People (web app)
+          │                         │
+          └───── HTTPS reverse proxy ─────┘
+                        │
+┌─────────────────── dragonfly (one Node.js process) ───────────────────┐
+│  Fastify                                                              │
+│    /api/v1               REST API: one route table drives validation, │
+│                          error messages and the OpenAPI document      │
+│    /mcp                  MCP: tools call the REST API as the caller   │
+│    /api/v1/chat/stream   live updates (Server-Sent Events)            │
+│    /, /docs/             web app and documentation (static)           │
+│                     │                                                 │
+│  Service layer: permissions, workflow, deduplication, claims, chat    │
+│                     │                                                 │
+│  SQLite (node:sqlite, WAL), versioned SQL migrations → /data volume   │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+- **One source of truth.** MCP tools and the CLI call the same REST routes, so agents get exactly the permissions, validation and error hints that the API enforces.
+- **Coordination in the database.** Leases, idempotency keys, revision numbers and the event cursor need no queue or cache.
+- **Live chat** uses an in-process hub; every event is checked against the reader's current token and project roles before it is sent.
+- **Stack:** Node 22, TypeScript (strict, ESM), Fastify 5, Zod 4, `node:sqlite`, the MCP TypeScript SDK; web app in SolidJS, Vite and Tailwind CSS v4; docs with Zensical.
+
+Dragonfly runs as a single process. That keeps it simple to operate and suits a team plus a fleet of agents; running several replicas would need shared state for rate limits and chat, and a server database.
+
+## Development
+
+Node runs in Docker through `bin/dx`, so the host needs only Docker.
 
 ```sh
 bin/dx npm ci
-bin/dx npm test              # vitest, in-memory databases
-bin/dx npm run typecheck     # server and web app
+bin/dx npm test             # unit and API tests (Vitest, in-memory databases)
+bin/dx npm run typecheck    # server and web app
 bin/dx npm run build
-test-e2e/run.sh              # Playwright browser tests against a throwaway container
+test-e2e/run.sh             # browser tests (Playwright) against a throwaway container
 ```
 
-- Web app dev server: `DX_PORTS=127.0.0.1:5173:5173 DRAGONFLY_DEV_API=http://host.docker.internal:8080 bin/dx npm run dev:web`.
-- Docs: `app-docs/` (Zensical; built with `--strict` in the image and served at `/docs/`).
-- Design notes: [PLAN.md](PLAN.md) maps MantisBT features to Dragonfly; [CHAT.md](CHAT.md) specifies chat.
+Web app dev server with hot reload:
 
-Layout: `src/` server (Fastify 5, Zod 4, `node:sqlite`, MCP SDK), `web/` web app (SolidJS, Vite, Tailwind v4), `test/` unit and API tests, `test-e2e/` browser tests, `app-docs/` user and agent docs.
+```sh
+DX_PORTS=127.0.0.1:5173:5173 DRAGONFLY_DEV_API=http://host.docker.internal:8080 bin/dx npm run dev:web
+```
+
+| Path | Contents |
+|---|---|
+| `src/` | Server: HTTP routes, service layer, chat, MCP, CLI, migrations |
+| `web/` | Web app (SolidJS) |
+| `test/` | Unit and API tests |
+| `test-e2e/` | Browser tests and seed data |
+| `app-docs/` | User, agent and administrator documentation (served at `/docs/`) |
+| `PLAN.md`, `CHAT.md` | Design: MantisBT mapping and the chat specification |
+
+## Roadmap
+
+Planned, in rough order:
+
+- Webhooks with signed payloads and retries
+- Issue events posted to project channels (resolved, regressed, verified)
+- Attachments and custom fields
+- Email digests
+
+Ideas and feedback are welcome in [issues](https://github.com/JoshGalland/dragonfly/issues).
+
+## Contributing
+
+Contributions are welcome. Please open an issue to discuss larger changes before starting.
+
+1. Fork the repository and create a branch.
+2. Make your change with tests. Keep the core rules: no deletes, every change recorded with its actor, and access denied by default.
+3. Run `bin/dx npm test`, `bin/dx npm run typecheck` and, for web app changes, `test-e2e/run.sh`.
+4. Open a pull request describing the change and how you tested it.
+
+By contributing you agree that your work is licensed under the project's licence.
 
 ## Security
 
-Report vulnerabilities privately through GitHub's **Report a vulnerability** on this repository, not as public issues. See [SECURITY.md](SECURITY.md).
+Please report vulnerabilities privately through GitHub's **Report a vulnerability** on the [Security tab](https://github.com/JoshGalland/dragonfly/security), not in public issues. See [SECURITY.md](SECURITY.md).
 
 ## Licence
 
-Dragonfly is free software under the [GNU General Public License, version 2 or (at your option) any later version](LICENSE), the same licence as MantisBT, whose design it recreates.
+Dragonfly is free software, released under the [GNU General Public License, version 2 or (at your option) any later version](LICENSE): the same licence as MantisBT, whose design it recreates.
 
-Copyright (C) 2026 Josh Galland.
+Copyright © 2026 Josh Galland.
+
+### Acknowledgements
+
+Thanks to the [MantisBT](https://mantisbt.org) project and its contributors for more than two decades of a dependable, open bug tracker, and for the model Dragonfly builds on.
