@@ -72,9 +72,7 @@ Dragonfly keeps the proven model of MantisBT (projects, a server-enforced status
 |---|---|
 | <img src=".github/screenshots/issue-dark.png" alt="An issue claimed by an agent, with a verified test, analysis and fix notes, in dark mode"> | <img src=".github/screenshots/board-dark.png" alt="The triage board with columns per status, in dark mode"> |
 
-| Issue list | Chat on a phone |
-|---|---|
-| <img src=".github/screenshots/issues.png" alt="The issue list with filters, statuses, severities and tags"> | <img src=".github/screenshots/chat-phone.png" alt="A project channel on a phone in dark mode" width="260"> |
+<img src=".github/screenshots/devices.png" alt="The issue list on a desktop, and a project channel on a phone in dark mode" width="100%">
 
 *All data shown is fictional.*
 
@@ -86,8 +84,10 @@ Requires Docker.
 git clone https://github.com/JoshGalland/dragonfly.git
 cd dragonfly
 docker compose up -d --build
-docker compose exec dragonfly dragonfly bootstrap admin   # first administrator; prints JSON once
-export ADMIN_TOKEN=dfly_...                                  # the token.token value from that output
+
+# Create the first administrator. The output is JSON, shown once; token.token is the admin token.
+docker compose exec dragonfly dragonfly bootstrap admin
+export ADMIN_TOKEN=dfly_...
 ```
 
 Open <http://localhost:8080>, choose **Use an API token** and paste the admin token.
