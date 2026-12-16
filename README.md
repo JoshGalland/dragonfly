@@ -120,7 +120,9 @@ claude mcp add --transport http dragonfly https://dragonfly.example.com/mcp \
 **Over stdio**, using the CLI in the image:
 
 ```sh
-docker run --rm -i -e DRAGONFLY_URL=https://dragonfly.example.com -e DRAGONFLY_TOKEN dragonfly:0.5.1 dfly mcp
+docker run --rm -i \
+  -e DRAGONFLY_URL=https://dragonfly.example.com -e DRAGONFLY_TOKEN \
+  dragonfly:0.5.1 dfly mcp
 ```
 
 **From a shell**, the same CLI prints JSON: `dfly search`, `dfly report`, `dfly next`, `dfly note`, `dfly test`, `dfly resolve`, `dfly chat post`, and more.
