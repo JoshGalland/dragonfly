@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { derivePhase } from '../src/factory.js';
-import { GitHub, GitHubUnavailable, TTL, classify, type FetchLike } from '../src/github.js';
+import { GitHub, GitHubUnavailable, TTL, checkState, classify, type FetchLike } from '../src/github.js';
 import { migrate } from '../src/db.js';
 import { UNDO_0130, setup } from './helpers.js';
 
@@ -473,5 +473,28 @@ describe('MCP factory_state', () => {
     expect(f.production.status).toBe('offline');
     const missing: any = await client.callTool({ name: 'factory_state', arguments: { project: 'NOPE' } });
     expect(missing.isError).toBe(true);
+  });
+});
+
+describe('CI state with a fine-grained personal access token', () => {
+  it('falls back to GitHub Actions workflow runs when check runs are refused', async () => {
+    const sha = 'abc1234';
+    const runsFor = (runs: unknown[]) =>
+      fixtures({
+        [`/repos/acme/app/commits/${sha}/check-runs?per_page=100`]: { status: 403, body: { message: 'Resource not accessible by personal access token' } },
+        [`/repos/acme/app/commits/${sha}/status`]: ok({ state: 'pending', total_count: 0, statuses: [] }),
+        [`/repos/acme/app/actions/runs?head_sha=${sha}&per_page=50`]: ok({ total_count: runs.length, workflow_runs: runs }),
+      });
+    const state = async (runs: unknown[]) => checkState(new GitHub({ token: 't', fetch: runsFor(runs).fetch }), 'acme/app', sha);
+    expect(await state([{ status: 'completed', conclusion: 'success' }, { status: 'completed', conclusion: 'skipped' }])).toBe('success');
+    expect(await state([{ status: 'completed', conclusion: 'success' }, { status: 'completed', conclusion: 'failure' }])).toBe('failure');
+    expect(await state([{ status: 'in_progress', conclusion: null }])).toBe('pending');
+    expect(await state([])).toBe('none');
+  });
+
+  it('does not ask for workflow runs when check runs are readable', async () => {
+    const fx = fixtures({ '/repos/acme/app/commits/def5678/check-runs?per_page=100': ok({ check_runs: [{ status: 'completed', conclusion: 'success' }] }) });
+    expect(await checkState(new GitHub({ token: 't', fetch: fx.fetch }), 'acme/app', 'def5678')).toBe('success');
+    expect(fx.seen.some((x) => x.url.includes('/actions/runs'))).toBe(false);
   });
 });

@@ -308,10 +308,16 @@ export async function checkState(gh: GitHub, repo: string, sha: string): Promise
     gh.get(`${repoPath(repo)}/commits/${enc(sha)}/status`, TTL.checks),
   ]);
   const states: CheckState[] = [];
-  for (const c of runs.status === 200 && Array.isArray(runs.body?.check_runs) ? runs.body.check_runs : []) {
-    if (c.status !== 'completed') states.push('pending');
-    else if (['success', 'neutral', 'skipped'].includes(c.conclusion)) states.push('success');
-    else states.push('failure');
+  const conclude = (status: unknown, conclusion: unknown) =>
+    status !== 'completed' ? 'pending' : ['success', 'neutral', 'skipped'].includes(String(conclusion)) ? 'success' : 'failure';
+  if (runs.status === 200) {
+    for (const c of Array.isArray(runs.body?.check_runs) ? runs.body.check_runs : []) states.push(conclude(c.status, c.conclusion));
+  } else {
+    // Fine-grained personal access tokens can't read check runs (only GitHub Apps can), so fall back to the commit's
+    // GitHub Actions workflow runs, which those tokens read with "Actions: Read-only".
+    const wf = await gh.get(`${repoPath(repo)}/actions/runs?head_sha=${enc(sha)}&per_page=50`, TTL.checks);
+    for (const r of wf.status === 200 && Array.isArray(wf.body?.workflow_runs) ? wf.body.workflow_runs : [])
+      states.push(conclude(r.status, r.conclusion));
   }
   if (status.status === 200 && Number(status.body?.total_count ?? 0) > 0) {
     const s = status.body.state;

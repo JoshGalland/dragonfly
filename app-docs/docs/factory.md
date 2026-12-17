@@ -62,7 +62,7 @@ One **fine-grained personal access token** can cover every project: under *Repos
 |---|---|---|
 | Contents | Read-only | Comparing a commit with the default branch and the latest release, releases, tags and branches |
 | Pull requests | Read-only | The pull requests that contain a commit or come from a branch, and their reviews |
-| Checks | Read-only | Check runs (for example GitHub Actions) on a pull request's head commit |
+| Actions | Read-only | GitHub Actions workflow runs on a pull request's head commit (its CI state). Personal access tokens can't read check runs, so Dragonfly reads workflow runs instead; a GitHub App token with Checks read also works |
 | Commit statuses | Read-only | Commit statuses on a pull request's head commit |
 | Metadata | Read-only | Required by GitHub for every token |
 
