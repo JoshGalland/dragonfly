@@ -4,6 +4,7 @@ import { ChevronLeft, FolderKanban } from 'lucide-solid';
 import { api, enc, PRIORITIES, REPRODUCIBILITY, ROLE_LEVEL, SEVERITIES, type Project, type ReportResult } from '../lib/api';
 import { store } from '../lib/store';
 import { Button, EmptyState, ErrorBox, Field, Input, PageHeader, Select, TextArea, opts } from '../components/ui';
+import { safe } from '../lib/resource';
 
 const PLATFORMS = [
   { value: '', label: 'Not set' },
@@ -22,7 +23,8 @@ export function Report() {
 
   const [projectKey, setProjectKey] = createSignal(params.project ?? '');
   const key = () => projectKey() || reportable()[0]?.key || '';
-  const [project] = createResource(key, (k) => api.get<Project>(`/projects/${enc(k)}`));
+  const [projectRes] = createResource(key, (k) => api.get<Project>(`/projects/${enc(k)}`));
+  const project = safe(projectRes);
 
   const [f, setF] = createSignal<Record<string, string>>({ severity: 'minor', priority: 'normal', reproducibility: 'have_not_tried' });
   const v = (k: string) => f()[k] ?? '';

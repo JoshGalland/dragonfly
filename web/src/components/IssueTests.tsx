@@ -4,6 +4,7 @@ import { api, enc, type DfEvent, type IssueDetail, type IssueTest, type TestHist
 import { ago, dateTime, plural } from '../lib/format';
 import { now } from '../lib/store';
 import { ErrorBox, Spinner, cx } from './ui';
+import { safe } from '../lib/resource';
 
 const STATE: Record<Verification['state'], { text: string; cls: string; icon: typeof Shield }> = {
   verified: { text: 'Verified', cls: 'bg-emerald-50 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-300', icon: ShieldCheck },
@@ -159,10 +160,11 @@ function TestItem(props: { test: IssueTest; runs: TestRun[] | undefined; loading
 export function IssueTests(props: { issue: IssueDetail }) {
   const [want, setWant] = createSignal(false);
   // Fetched the first time a test is opened, and again whenever the issue changes.
-  const [history] = createResource(
+  const [historyRes] = createResource(
     () => (want() && props.issue.tests.length ? `${props.issue.key}|${props.issue.updated_at}` : null),
     (k) => api.get<TestHistory>(`/issues/${enc(k.split('|')[0]!)}/tests`),
   );
+  const history = safe(historyRes);
   const runsOf = (name: string) => history.latest?.tests.find((t) => t.name === name)?.runs;
   return (
     <section aria-labelledby="tests-h" class="flex flex-col gap-3">

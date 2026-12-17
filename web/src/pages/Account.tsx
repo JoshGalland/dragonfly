@@ -5,9 +5,11 @@ import { ago, dateTime, label } from '../lib/format';
 import { authMode, signOut } from '../lib/auth';
 import { canWrite, now, store, toast } from '../lib/store';
 import { Avatar, Button, ErrorBox, Field, Group, Input, PageHeader, Row, Sheet, Skeleton, cx } from '../components/ui';
+import { safe } from '../lib/resource';
 
 export function Account() {
-  const [tokens, { refetch }] = createResource(() => api.get<{ tokens: Token[] }>('/tokens').then((r) => r.tokens));
+  const [tokensRes, { refetch }] = createResource(() => api.get<{ tokens: Token[] }>('/tokens').then((r) => r.tokens));
+  const tokens = safe(tokensRes);
   const [creating, setCreating] = createSignal(false);
   const [revoking, setRevoking] = createSignal<Token | null>(null);
   const [busy, setBusy] = createSignal(false);

@@ -490,3 +490,57 @@ test('docs logo goes back to the app', async ({ browser }) => {
   await expect(page.locator('#root')).toHaveCount(1);
   await ctx.close();
 });
+
+test('a page that fails to load shows the error instead of hanging on the skeleton', async ({ browser }) => {
+  const { ctx, page, problems } = await signedInPage(browser);
+  const skeleton = page.locator('[aria-busy="true"]');
+
+  // A bad link: the issue doesn't exist.
+  await page.goto('/issues/YT-9999');
+  await expect(page.getByRole('alert').filter({ hasText: "Issue 'YT-9999' not found" })).toBeVisible();
+  await expect(skeleton).toHaveCount(0);
+
+  // Network drops on the issue, issues list, board and project pages.
+  await page.route(/\/api\/v1\/(issues|projects\/YT)(\/YT-1)?(\?.*)?$/, (route) => route.abort('failed'));
+  for (const [path, heading] of [['/issues/YT-1', 'Issue'], ['/', 'Issues'], ['/board', 'Board'], ['/projects/YT', 'YT']] as const) {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { name: heading, level: 1 })).toBeVisible();
+    await expect(page.getByRole('alert').first()).toBeVisible();
+    await expect(skeleton).toHaveCount(0);
+  }
+  await page.unroute(/\/api\/v1\/(issues|projects\/YT)(\/YT-1)?(\?.*)?$/);
+
+  // Nothing threw: only the expected failed requests were logged.
+  expect(problems.filter((p) => !/status of 404|net::ERR_FAILED/.test(p))).toEqual([]);
+  await ctx.close();
+});
+
+test('reloading after an edit conflict shows the other change and drops the stale edits', async ({ browser }) => {
+  const { ctx, page, problems } = await signedInPage(browser);
+  const made = await api(page, 'POST', '/issues', { project: 'YT', summary: 'Conflict reload: original summary', priority: 'normal' });
+  const key = made.issue.key as string;
+  await page.goto(`/issues/${key}`);
+  await page.getByRole('button', { name: 'Edit' }).click();
+  const sheet = page.locator('dialog[open]');
+  await sheet.getByLabel('Summary').fill('Conflict reload: my local summary');
+  await sheet.getByLabel('Description').fill('My local description');
+  await api(page, 'PATCH', `/issues/${key}`, { summary: 'Conflict reload: their summary', description: 'Their description' });
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect(sheet.getByText('This issue changed while you were editing')).toBeVisible();
+
+  await sheet.getByRole('button', { name: 'Reload issue' }).click();
+  await expect(sheet.getByLabel('Summary')).toHaveValue('Conflict reload: their summary');
+  await expect(sheet.getByLabel('Description')).toHaveValue('Their description');
+  await expect(sheet.getByText('This issue changed while you were editing')).toBeHidden();
+  await expect(sheet.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+  // A new change now saves on top of theirs without overwriting it.
+  await sheet.getByLabel('Priority').selectOption('high');
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByRole('heading', { name: 'Conflict reload: their summary' })).toBeVisible();
+  const after = await api(page, 'GET', `/issues/${key}`);
+  expect(after).toMatchObject({ summary: 'Conflict reload: their summary', description: 'Their description', priority: 'high' });
+  expect(problems.filter((p) => !p.includes('status of 409'))).toEqual([]);
+  await ctx.close();
+});

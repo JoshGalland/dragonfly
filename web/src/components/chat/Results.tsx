@@ -8,6 +8,7 @@ import { chat } from '../../lib/chatStore';
 import { ago, dateTime } from '../../lib/format';
 import { now, store } from '../../lib/store';
 import { Avatar, Button, ErrorBox, Spinner, cx } from '../ui';
+import { safe } from '../../lib/resource';
 
 const where = (m: Message) => {
   const c = chat.channel(m.channel);
@@ -104,7 +105,8 @@ export function SearchResults(props: { q: string; currentMsg?: number | null }) 
 
 /** Messages that mention me (unread first), live: a new mention refetches. */
 export function MentionsList(props: { currentMsg?: number | null }) {
-  const [inbox, { refetch }] = createResource(() => chatApi.inbox(50));
+  const [inboxRes, { refetch }] = createResource(() => chatApi.inbox(50));
+  const inbox = safe(inboxRes);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const off = chat.onMessage((m) => {
     if (!mentionsMe(m, store.me()?.username) && !inbox.latest?.mentions.some((x) => x.id === m.id)) return;

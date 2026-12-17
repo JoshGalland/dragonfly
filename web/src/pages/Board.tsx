@@ -6,13 +6,15 @@ import { label } from '../lib/format';
 import { canWrite, isAgent, now, store, toast } from '../lib/store';
 import { Avatar, ClaimBadge, EmptyState, ErrorBox, PageHeader, PriorityBadge, SelectChip, SeverityBadge, Spinner, cx, statusDot } from '../components/ui';
 import { Occurrences } from '../components/IssueRow';
+import { safe } from '../lib/resource';
 
 export function Board() {
   const [params, setParams] = useSearchParams<{ project?: string; col?: string }>();
-  const [issues, { refetch, mutate }] = createResource(
+  const [issuesRes, { refetch, mutate }] = createResource(
     () => ({ project: params.project || undefined }),
     (q) => api.get<SearchResult>('/issues', { ...q, status: [...BOARD_STATUSES], limit: 200, sort: 'priority' }),
   );
+  const issues = safe(issuesRes);
   const byStatus = createMemo(() => {
     const m = new Map<Status, Issue[]>(BOARD_STATUSES.map((s) => [s, []]));
     for (const i of issues.latest?.issues ?? []) m.get(i.status)?.push(i);

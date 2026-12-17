@@ -2,6 +2,7 @@
 import { createResource, createRoot, createSignal } from 'solid-js';
 import { api, ROLE_LEVEL, type Me, type ProjectSummary, type RoleName, type User } from './api';
 import { signedIn } from './auth';
+import { safe } from './resource';
 
 export const store = createRoot(() => {
   const [me, { refetch: refetchMe }] = createResource(signedIn, () => api.get<Me>('/me'));
@@ -9,7 +10,7 @@ export const store = createRoot(() => {
     api.get<{ projects: ProjectSummary[] }>('/projects').then((r) => r.projects),
   );
   const [users] = createResource(signedIn, () => api.get<{ users: User[] }>('/users').then((r) => r.users));
-  return { me, refetchMe, projects, refetchProjects, users };
+  return { me: safe(me), refetchMe, projects: safe(projects), refetchProjects, users: safe(users) };
 });
 
 /** My role on a project ("admin" for administrators); undefined when I'm not a member. */

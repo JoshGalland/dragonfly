@@ -1,10 +1,10 @@
 import './app.css';
-import { Match, Show, Switch, onMount, type ParentProps } from 'solid-js';
+import { ErrorBoundary, Match, Show, Switch, createEffect, on, onMount, type ParentProps } from 'solid-js';
 import { render } from 'solid-js/web';
 import { Route, Router, useLocation } from '@solidjs/router';
 import { authReady, initAuth, signedIn } from './lib/auth';
 import { Shell } from './components/Shell';
-import { Spinner } from './components/ui';
+import { Button, ErrorBox, PageHeader, Spinner } from './components/ui';
 import { SignIn } from './pages/SignIn';
 import { Callback } from './pages/Callback';
 import { Issues } from './pages/Issues';
@@ -17,6 +17,18 @@ import { ActivityFeed } from './pages/Activity';
 import { Account } from './pages/Account';
 import { Chat } from './pages/Chat';
 import { NotFound } from './pages/NotFound';
+
+/** Backstop for anything a page throws while rendering: show the error, and try again on navigation or on request. */
+function PageError(props: { error: unknown; reset: () => void }) {
+  const loc = useLocation();
+  createEffect(on(() => loc.pathname + loc.search, () => props.reset(), { defer: true }));
+  return (
+    <div class="animate-page">
+      <PageHeader title="Something went wrong" />
+      <ErrorBox error={props.error} class="mt-5" action={<Button size="sm" onClick={() => props.reset()}>Try again</Button>} />
+    </div>
+  );
+}
 
 function Root(props: ParentProps) {
   const loc = useLocation();
@@ -33,7 +45,9 @@ function Root(props: ParentProps) {
         <SignIn />
       </Match>
       <Match when={true}>
-        <Shell>{props.children}</Shell>
+        <Shell>
+          <ErrorBoundary fallback={(err, reset) => <PageError error={err} reset={reset} />}>{props.children}</ErrorBoundary>
+        </Shell>
       </Match>
     </Switch>
   );

@@ -18,18 +18,21 @@ import { Occurrences } from '../components/IssueRow';
 import { IssueTests, testEventText } from '../components/IssueTests';
 import { IssueDocs } from '../components/IssueDocs';
 import { DiscussInChat, MentionedInChat } from '../components/IssueChat';
+import { safe } from '../lib/resource';
 
 export function IssueView() {
   const params = useParams<{ key: string }>();
   const loc = useLocation<{ deduplicated?: boolean; regression?: boolean } | undefined>();
-  const [issue, { mutate, refetch }] = createResource(
+  const [issueRes, { mutate, refetch }] = createResource(
     () => params.key,
     (key) => api.get<IssueDetail>(`/issues/${enc(key)}`),
   );
-  const [project] = createResource(
+  const issue = safe(issueRes);
+  const [projectRes] = createResource(
     () => issue.latest?.project,
     (key) => api.get<Project>(`/projects/${enc(key)}`),
   );
+  const project = safe(projectRes);
 
   const [sheet, setSheet] = createSignal<null | 'status' | 'edit' | 'link'>(null);
   const [nextStatus, setNextStatus] = createSignal<Status | null>(null);

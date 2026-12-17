@@ -7,6 +7,7 @@ import { ago, dateTime } from '../../lib/format';
 import { can, canWrite, now, store, toast } from '../../lib/store';
 import { Avatar, Button, ErrorBox, Field, Input, Select, Sheet, Spinner, TextArea, cx } from '../ui';
 import { AgentBadge } from './Message';
+import { safe } from '../../lib/resource';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -231,7 +232,8 @@ function BrowseBody(props: { onClose: () => void }) {
   const nav = useNavigate();
   const [archived, setArchived] = createSignal(false);
   const [q, setQ] = createSignal('');
-  const [list, { refetch }] = createResource(() => ({ archived: archived() }), (s) => chatApi.channels({ all: true, archived: s.archived }));
+  const [listRes, { refetch }] = createResource(() => ({ archived: archived() }), (s) => chatApi.channels({ all: true, archived: s.archived }));
+  const list = safe(listRes);
   const [busy, setBusy] = createSignal<string | null>(null);
   const shown = createMemo(() => {
     const needle = q().trim().toLowerCase();

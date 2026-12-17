@@ -6,6 +6,7 @@ import { label, plural } from '../lib/format';
 import { store } from '../lib/store';
 import { Button, EmptyState, ErrorBox, Group, PageHeader, Segmented, SelectChip, Skeleton, cx } from '../components/ui';
 import { IssueRow } from '../components/IssueRow';
+import { safe } from '../lib/resource';
 
 type StatusFilter = 'open' | 'resolved' | 'closed' | 'all';
 const STATUS_OPTS: { value: StatusFilter; label: string }[] = [
@@ -52,7 +53,8 @@ export function Issues() {
     limit: PAGE,
   }));
 
-  const [first] = createResource(query, (q) => api.get<SearchResult>('/issues', q));
+  const [firstRes] = createResource(query, (q) => api.get<SearchResult>('/issues', q));
+  const first = safe(firstRes);
   const [more, setMore] = createSignal<Issue[]>([]);
   const [nextOffset, setNextOffset] = createSignal<number | null>(null);
   const [loadingMore, setLoadingMore] = createSignal(false);

@@ -5,6 +5,7 @@ import { api, enc, ROLE_NAMES, SEVERITIES, STATUSES, type Project, type Summary,
 import { dateTime, label, plural } from '../lib/format';
 import { can, isAgent, store, toast } from '../lib/store';
 import { Avatar, Button, EmptyState, ErrorBox, Group, Input, PageHeader, Row, Segmented, Select, Skeleton, StatusPill, cx, opts, statusDot } from '../components/ui';
+import { safe } from '../lib/resource';
 
 type Tab = 'overview' | 'roadmap' | 'changelog' | 'team';
 const TABS: { value: Tab; label: string }[] = [
@@ -18,10 +19,11 @@ export function ProjectView() {
   const params = useParams<{ key: string }>();
   const [sp, setSp] = useSearchParams<{ tab?: string }>();
   const tab = () => (TABS.some((t) => t.value === sp.tab) ? (sp.tab as Tab) : 'overview');
-  const [project, { mutate }] = createResource(() => params.key, (k) => api.get<Project>(`/projects/${enc(k)}`));
-  const [summary] = createResource(() => params.key, (k) => api.get<Summary>('/summary', { project: k }));
-  const [roadmap, { refetch: refetchRoadmap }] = createResource(() => params.key, (k) => api.get<VersionReport>(`/projects/${enc(k)}/roadmap`));
-  const [changelog, { refetch: refetchChangelog }] = createResource(() => params.key, (k) => api.get<VersionReport>(`/projects/${enc(k)}/changelog`));
+  const [projectRes, { mutate }] = createResource(() => params.key, (k) => api.get<Project>(`/projects/${enc(k)}`));
+  const [summaryRes] = createResource(() => params.key, (k) => api.get<Summary>('/summary', { project: k }));
+  const [roadmapRes, { refetch: refetchRoadmap }] = createResource(() => params.key, (k) => api.get<VersionReport>(`/projects/${enc(k)}/roadmap`));
+  const [changelogRes, { refetch: refetchChangelog }] = createResource(() => params.key, (k) => api.get<VersionReport>(`/projects/${enc(k)}/changelog`));
+  const [project, summary, roadmap, changelog] = [safe(projectRes), safe(summaryRes), safe(roadmapRes), safe(changelogRes)];
   const refreshVersions = () => {
     void refetchRoadmap();
     void refetchChangelog();
