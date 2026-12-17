@@ -119,11 +119,17 @@ test('details: choices save on their own, commit and branch, tags add and remove
   await aside.getByLabel('Target version', { exact: true }).selectOption('1.0');
   await aside.getByLabel('Handler', { exact: true }).selectOption('tester');
   await expect(aside.getByLabel('Handler', { exact: true })).toHaveValue('tester');
-  await expect(aside.getByLabel('Handler', { exact: true })).toBeEnabled();
-  expect(await api(page, 'GET', `/issues/${key}`)).toMatchObject({ severity: 'block', category: 'UI', target_version: '1.0', handler: 'tester' });
+  await expect.poll(() => api(page, 'GET', `/issues/${key}`)).toMatchObject({ severity: 'block', category: 'UI', target_version: '1.0', handler: 'tester' });
   await aside.getByLabel('Category', { exact: true }).selectOption('');
-  await expect(aside.getByLabel('Category', { exact: true })).toBeEnabled();
-  expect((await api(page, 'GET', `/issues/${key}`)).category).toBeNull();
+  await expect.poll(async () => (await api(page, 'GET', `/issues/${key}`)).category).toBeNull();
+  // Two quick choices: the second waits for the first, and the select keeps keyboard focus throughout.
+  const reproducible = aside.getByLabel('Reproducible', { exact: true });
+  await reproducible.focus();
+  await reproducible.selectOption('always');
+  await reproducible.selectOption('sometimes');
+  await expect(reproducible).toBeFocused();
+  await expect.poll(async () => (await api(page, 'GET', `/issues/${key}`)).reproducibility).toBe('sometimes');
+  await expect(reproducible).toHaveValue('sometimes');
 
   await aside.getByRole('button', { name: 'Edit commit' }).click();
   await aside.getByRole('textbox', { name: 'Commit', exact: true }).fill('abc1234');
@@ -199,7 +205,7 @@ test('revision conflict on one field: theirs is shown next to the draft, resolve
   await priority.selectOption('low');
   await expect(panel.getByRole('group', { name: 'Their priority' })).toContainText('High');
   await expect(panel.getByRole('group', { name: 'Your priority' })).toContainText('Low');
-  await expect(priority).toBeDisabled();
+  await expect(priority).toHaveValue('low');
   // Other fields are unaffected while it is open: the description still edits.
   await page.getByRole('button', { name: 'Edit description' }).click();
   await box.fill('Third version');

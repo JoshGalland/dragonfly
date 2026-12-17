@@ -443,10 +443,21 @@ export function InlineSelectRow(props: {
     for (const v of [fs.read() ?? '', pending() ?? '']) if (!list.some((o) => o.value === v)) list.push({ value: v, label: v || 'None' });
     return list;
   };
+  // The select never disables (that would drop keyboard focus): a choice made while one is saving waits for it, and
+  // a choice made while a conflict is shown counts as keeping mine, since theirs is on screen.
+  let queued: string | undefined;
   const choose = async (v: string) => {
-    const base = fs.read();
     setPending(v);
-    if (await fs.save(v, base)) setPending(null);
+    if (fs.saving()) {
+      queued = v;
+      return;
+    }
+    for (let next: string | undefined = v; next !== undefined; next = queued) {
+      queued = undefined;
+      const ok = fs.conflict() ? await fs.keepMine(next) : await fs.save(next, fs.read());
+      if (!ok) return;
+    }
+    setPending(null);
   };
   const keepMine = async () => {
     if (await fs.keepMine(pending())) setPending(null);
@@ -465,11 +476,11 @@ export function InlineSelectRow(props: {
             <select
               id={id}
               value={shown()}
-              disabled={fs.saving() || !!fs.conflict()}
+              aria-busy={fs.saving() ? 'true' : undefined}
               onChange={(e) => void choose(e.currentTarget.value)}
               class={cx(
                 'h-9 max-w-full cursor-pointer appearance-none truncate rounded-lg bg-transparent pr-7 pl-2 text-right text-[16px] text-ink [text-align-last:right] sm:text-[15px]',
-                'hover:bg-fill disabled:cursor-default disabled:opacity-70',
+                'hover:bg-fill aria-busy:opacity-70',
               )}
             >
               <For each={options()}>
