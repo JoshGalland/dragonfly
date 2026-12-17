@@ -12,6 +12,14 @@ import type { Actor, Service } from './service.js';
 
 type Row = Record<string, any>;
 
+/** An issue's Definition of Done check in brief: how many rules apply and which fail. */
+export interface DoneBrief {
+  mode: 'warn' | 'enforce';
+  ok: boolean;
+  rules: number;
+  failing: { rule: string; detail: string }[];
+}
+
 export type PartStatus = 'live' | 'offline' | 'not_built';
 export interface Part {
   status: PartStatus;
@@ -61,12 +69,11 @@ export const SHIP_ITEMS = 40;
 /** How long one factory request waits for GitHub before answering with what it has (the rest keeps filling the cache). */
 export const GITHUB_BUDGET_MS = 4000;
 
-/** Sign-off by a person (planned for 0.12.0). A later release registers a provider; until then the part is not_built. */
-export type SignoffProvider = (actor: Actor, project: Row) => { part: Part; items: unknown[] } | null;
+/** Sign-offs decided this many at most are listed as recent decisions. */
+export const RECENT_SIGNOFFS = 5;
 
 export interface FactoryOptions {
   github?: GitHub | null;
-  signoff?: SignoffProvider;
   /** How long to wait for GitHub per request (tests use a small value). */
   githubBudgetMs?: number;
 }
@@ -94,11 +101,6 @@ export class FactoryService {
     private svc: Service,
     private opts: FactoryOptions = {},
   ) {}
-
-  /** Replace the sign-off provider (the extension point for 0.12.0's sign-off). */
-  setSignoff(p: SignoffProvider | undefined) {
-    this.opts.signoff = p;
-  }
 
   async state(actor: Actor, key: string, q: { days?: number; tz?: string } = {}) {
     const p = this.svc.projectFor(actor, key);
@@ -241,11 +243,44 @@ export class FactoryService {
       requested_by: (r.requested_by ?? null) as string | null, requested_at: (r.requested_at ?? null) as string | null,
       reviewer: r.claim_user_id && r.claim_expires_at > nowIso ? (r.reviewer as string) : null,
     }));
-    const signoff = this.opts.signoff?.(actor, p) ?? null;
+    // Sign-off by a person (0.12.0): requests still waiting, and recent decisions.
+    const signoffRows = (sql: string, ...args: (string | number)[]) =>
+      db
+        .prepare(
+          `SELECT s.*, i.number, i.summary, i.status, rq.username AS requester, rq.kind AS requester_kind, dd.username AS decider
+           FROM signoffs s JOIN issues i ON i.id = s.issue_id JOIN users rq ON rq.id = s.requested_by LEFT JOIN users dd ON dd.id = s.decided_by
+           WHERE i.project_id = ? AND ${sql}`,
+        )
+        .all(p.id, ...args) as Row[];
+    const pendingRows = signoffRows('s.decided_at IS NULL ORDER BY s.requested_at ASC, s.id ASC');
+    const decidedRows = signoffRows('s.decided_at >= ? ORDER BY s.decided_at DESC, s.id DESC LIMIT ?', since, RECENT_SIGNOFFS);
+    const so = project.signoff;
+    const signoffConfigured = so.tags.length > 0 || so.categories.length > 0;
     const review = {
       ...live,
-      items: reviewItems,
-      signoff: signoff ? { ...signoff.part, items: signoff.items } : { ...notBuilt('Not built yet: sign-off by a person before shipping (planned for 0.12.0).'), items: [] as unknown[] },
+      items: reviewItems as (typeof reviewItems[number] & { done?: DoneBrief | null; signoff?: string | null })[],
+      signoff: {
+        ...(signoffConfigured || pendingRows.length || decidedRows.length
+          ? live
+          : offline('Off for this project: no tags or categories need sign-off. A project manager chooses them under Setup → Quality gates.')),
+        tags: so.tags,
+        categories: so.categories,
+        approvers: so.approvers,
+        /** Whether you can approve or decline: a person who manages the project (never an agent). */
+        can_decide: actor.kind === 'human' && (actor.isAdmin || role >= ROLES.manager),
+        pending: pendingRows.map((r) => ({
+          key: key_(r.number), summary: r.summary as string, status: r.status as string, action: r.action as string, note: r.note as string,
+          requested_by: r.requester as string, requested_by_kind: r.requester_kind as 'human' | 'agent', requested_at: r.requested_at as string,
+          /** What makes it need sign-off now, e.g. "tag release" or "category Migration" (null if the project no longer asks). */
+          required_by: null as string | null,
+        })),
+        recent: decidedRows.map((r) => ({
+          key: key_(r.number), summary: r.summary as string, outcome: r.outcome as 'approved' | 'declined', decided_by: (r.decider ?? null) as string | null,
+          decided_at: r.decided_at as string, decision_note: r.decision_note as string, requested_by: r.requester as string, implicit: !!r.implicit,
+        })),
+      },
+      /** The project's Definition of Done mode; items in review and ready to push carry their check unless it is off. */
+      done_mode: project.done.mode,
       /** Fixes recorded but not pushed or merged yet (from GitHub): someone has to push or open a pull request. */
       ready_to_push: 0,
     };
@@ -264,7 +299,7 @@ export class FactoryService {
     type ShipItem = {
       key: string; summary: string; status: string; handler: string | null; resolved_at: string; commit_sha: string | null; branch: string | null;
       fixed_version: string | null; version_released: boolean; stage: ShipStage; detail: string; source: 'github' | 'version' | 'none';
-      pr?: ShipState['pr']; tag?: string; stale?: boolean;
+      pr?: ShipState['pr']; tag?: string; stale?: boolean; done?: DoneBrief | null;
     };
     const groups: Record<'ready_to_push' | 'in_pr' | 'merged' | 'shipped' | 'untracked', ShipItem[]> = { ready_to_push: [], in_pr: [], merged: [], shipped: [], untracked: [] };
     fixes.forEach((f, i) => {
@@ -286,6 +321,21 @@ export class FactoryService {
       groups[stage === 'unknown' ? 'untracked' : stage].push(item);
     });
     review.ready_to_push = groups.ready_to_push.length;
+
+    // Definition of Done and sign-off state, as the issue pages show them.
+    const num = (k: string) => Number(k.slice(k.lastIndexOf('-') + 1));
+    const quality = this.svc.qualityOf(p.id, [...review.items, ...groups.ready_to_push, ...review.signoff.pending].map((x) => num(x.key)));
+    const doneBrief = (k: string): DoneBrief | null => {
+      const d = quality.get(num(k))?.done;
+      return d && d.mode !== 'off' ? { mode: d.mode, ok: d.ok, rules: d.rules.length, failing: d.rules.filter((r) => !r.ok).map((r) => ({ rule: r.rule, detail: r.detail })) } : null;
+    };
+    for (const it of review.items) {
+      it.done = doneBrief(it.key);
+      const st = quality.get(num(it.key))?.signoff;
+      it.signoff = st?.required ? st.state : null;
+    }
+    for (const it of groups.ready_to_push) it.done = doneBrief(it.key);
+    for (const it of review.signoff.pending) it.required_by = quality.get(num(it.key))?.signoff.reason ?? null;
 
     const dayOf = dayIn(tz);
     const perDayRows = db

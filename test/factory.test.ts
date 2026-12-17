@@ -296,8 +296,13 @@ describe('GET /factory', () => {
     expect(f.review.items.map((i: any) => i.key)).toEqual(['YT-8', 'YT-9']);
     expect(f.review.items[0]).toMatchObject({ requested_by: 'bot', reviewer: 'bot2' });
     expect(f.review.items[1]).toMatchObject({ reviewer: null });
-    expect(f.review.signoff).toMatchObject({ status: 'not_built', reason: expect.stringContaining('sign-off') });
+    // Sign-off is built (0.12.0) but this project asks for none: offline, saying how to turn it on.
+    expect(f.review.signoff).toMatchObject({ status: 'offline', reason: expect.stringContaining('no tags or categories'), pending: [], recent: [], approvers: ['kim'] });
+    // The default Definition of Done (warn, tests verified) on items in review and ready to push.
+    expect(f.review.done_mode).toBe('warn');
+    expect(f.review.items[1]).toMatchObject({ signoff: null, done: { mode: 'warn', ok: false, rules: 1, failing: [{ rule: 'tests_verified' }] } });
     expect(f.review.ready_to_push).toBe(1);
+    expect(f.production.groups.ready_to_push[0].done).toMatchObject({ ok: false, failing: [{ rule: 'tests_verified' }] });
 
     expect(f.production.status).toBe('live');
     expect(f.production.github).toMatchObject({ connected: true, repo: 'acme/app', default_branch: 'main', authenticated: true, latest_release: { tag: 'v1.0.0' } });
@@ -360,6 +365,35 @@ describe('GET /factory', () => {
     await new Promise((r) => setTimeout(r, 400));
     const second = (await s.asAdmin('GET', '/factory?project=YT')).body.production;
     expect(second.counts.merged).toBe(1);
+  });
+
+  it('shows sign-offs waiting and decided, with what asks for them, and the Definition of Done', async () => {
+    const { asAdmin, bot, kim } = await seeded();
+    await kim('PATCH', '/projects/YT', { github_repo: 'acme/app', signoff: { tags: ['release'] }, done: { mode: 'enforce', rules: { commit_recorded: true } } });
+    for (const k of ['YT-9', 'YT-6']) await asAdmin('PATCH', `/issues/${k}`, { tags: ['release'] });
+    expect((await bot('POST', '/issues/YT-9/signoff', { note: 'Check the changelog' })).status).toBe(200);
+    expect((await bot('POST', '/issues/YT-6/signoff', {})).status).toBe(200);
+    expect((await kim('POST', '/issues/YT-6/signoff/decide', { verdict: 'decline', note: 'Needs a migration note' })).status).toBe(200);
+
+    const f = (await kim('GET', '/factory?project=YT')).body;
+    expect(f.review.signoff).toMatchObject({ status: 'live', tags: ['release'], categories: [], approvers: ['kim'], can_decide: true });
+    expect(f.review.signoff.pending).toEqual([
+      expect.objectContaining({ key: 'YT-9', requested_by: 'bot', requested_by_kind: 'agent', action: 'resolve', note: 'Check the changelog', required_by: 'tag release', requested_at: expect.any(String) }),
+    ]);
+    expect(f.review.signoff.recent).toEqual([
+      expect.objectContaining({ key: 'YT-6', outcome: 'declined', decided_by: 'kim', decision_note: 'Needs a migration note', requested_by: 'bot', implicit: false }),
+    ]);
+    const yt9 = f.review.items.find((i: any) => i.key === 'YT-9');
+    expect(yt9).toMatchObject({ signoff: 'pending', done: { mode: 'enforce', ok: false, rules: 2 } });
+    expect(yt9.done.failing.map((r: any) => r.rule)).toEqual(['tests_verified', 'commit_recorded']);
+    // The ready-to-push fix has its commit, so only its tests fail.
+    expect(f.production.groups.ready_to_push[0].done).toMatchObject({ ok: false, rules: 2, failing: [{ rule: 'tests_verified' }] });
+    // Agents see the same, but can't decide.
+    expect((await bot('GET', '/factory?project=YT')).body.review.signoff).toMatchObject({ can_decide: false, pending: [expect.objectContaining({ key: 'YT-9' })] });
+    // Definition of Done off: no checks on items.
+    await kim('PATCH', '/projects/YT', { done: { mode: 'off' } });
+    const off = (await kim('GET', '/factory?project=YT')).body;
+    expect(off.review.items.every((i: any) => i.done === null)).toBe(true);
   });
 
   it('flags lapsed and stale claims and shows WIP limits', async () => {

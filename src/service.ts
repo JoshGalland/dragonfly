@@ -402,6 +402,26 @@ export class Service {
     return this.roleOn(actor, projectId);
   }
 
+  /**
+   * The Definition of Done check and sign-off state of some of a project's issues, by number, as their issue pages show
+   * them (for the Factory view). The caller has already checked the actor can see the project.
+   */
+  qualityOf(projectId: number, numbers: number[]): Map<number, { done: DoneState; signoff: ReturnType<Service['signoffState']> }> {
+    const out = new Map<number, { done: DoneState; signoff: ReturnType<Service['signoffState']> }>();
+    if (!numbers.length) return out;
+    const rows = this.db
+      .prepare(`${this.issueSelect} WHERE i.project_id = ? AND i.number IN (SELECT value FROM json_each(?))`)
+      .all(projectId, JSON.stringify([...new Set(numbers)])) as Row[];
+    const cycles = this.cycleStarts(rows);
+    const tests = this.testRowsFor(rows.map((r) => r.id as number));
+    for (const row of rows) {
+      const cycle = cycles.get(row.id)!;
+      const verification = this.verification(row, tests.get(row.id) ?? [], cycle);
+      out.set(row.number as number, { done: this.doneCheck(row, verification, cycle), signoff: this.signoffState(row, cycle) });
+    }
+    return out;
+  }
+
   listProjects(actor: Actor) {
     this.need(actor, 'read');
     const roles = this.roles(actor);
