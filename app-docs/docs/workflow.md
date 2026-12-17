@@ -116,6 +116,8 @@ Each project can have the server check a **Definition of Done** before an issue 
 | `commit_recorded` | The issue has a commit, the resolve gives one (`commit_sha`), or a test run since the last reopen records one |
 | `reviewed` | A [review](#review) since the last reopen was approved by someone who didn't do the work (approving the review counts) |
 | `docs_linked` | At least one [documentation](#documentation) link |
+| `change_merged` | The issue's [change](code.md) has merged |
+| `checks_passing` | Every check on the issue's [change](code.md#the-gate) head finished green |
 
 A rule can apply to every issue, or only to issues with chosen tags or categories (for example `docs_linked` only for issues tagged `public`). The project's mode says what happens when a rule fails:
 

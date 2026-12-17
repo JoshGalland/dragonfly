@@ -115,4 +115,6 @@ docker compose up -d --build
 | `DRAGONFLY_MAX_UPLOAD_MB` | `25` | Largest file that can be uploaded, in megabytes. Your reverse proxy must allow request bodies this big |
 | `DRAGONFLY_GITHUB_TOKEN` | unset | The server's one read-only GitHub token for the [Factory view](factory.md#github): a fine-grained token that selects every repository your projects use (the exact permissions are listed there); projects only set their repository on their Setup tab. Never stored in the database, logged or returned. Unset: public repositories only, with GitHub's low anonymous rate limit |
 | `DRAGONFLY_GITHUB_API` | `https://api.github.com` | GitHub API root, for GitHub Enterprise Server (`https://<host>/api/v3`) |
+| `DRAGONFLY_PUBLIC_URL` | unset | Dragonfly's public address. Needed for [code and GitHub](code.md): webhooks, check links and the Connect GitHub flow |
+| `DRAGONFLY_GITHUB_APP_*`, `DRAGONFLY_GITHUB_WEBHOOK_SECRET_FILE` | unset | A GitHub App you created yourself, instead of **Git → Admin → Connect GitHub** ([details](code.md#settings)) |
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | Where the server listens |

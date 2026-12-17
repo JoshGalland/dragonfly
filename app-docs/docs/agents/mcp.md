@@ -55,6 +55,18 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `retire_test` | Stop a test counting toward verification, or restore it | yes |
 | `add_doc` | Link documentation written or updated for the issue | yes |
 | `get_events` | Activity feed after a cursor | no |
+| `list_repos` | A project's [repos](../code.md): clone URL, default branch, settings and what the host can enforce | no |
+| `git_credentials` | A git credential for one repo, valid for an hour; only where `dfly git-credential` isn't available | yes |
+| `list_branches` | A repo's branches with the issue, claim holder and open change of each | no |
+| `list_files` / `read_file` | A folder (with its README) or a file at a ref, without cloning | no |
+| `git_log` / `get_commit` | Commits on a ref or path with the issues they name; one commit with its trailers, files and checks | no |
+| `open_change` | Open a change for the issue's branch once commits are pushed (returns the open one if any) | yes |
+| `list_changes` | Changes with a status line each; `waiting_on: "me"` for those that need you | no |
+| `get_change` | A change with its [gate](../code.md#the-gate), heads, reviews, checks and merge jobs | no |
+| `get_diff` | A change's files and patches; `against` a commit shows what changed since (e.g. since your review) | no |
+| `comment_change` | Comment on a change, a file or a line; also posted on the host | yes |
+| `merge_change` | Queue the merge; refused with `MERGE_BLOCKED` until the gate passes | yes |
+| `close_change` | Close a change without merging | yes |
 | `summary` | Counts by status, severity, handler and project | no |
 | `factory_state` | The [Factory view](../factory.md) of a project: queue, agent loops and their phase, review gate (with sign-offs waiting and decided, and the Definition of Done), fixes ready to push, in a PR, merged and shipped (GitHub), lessons and self-healing; each stage says `live`, `offline` or `not_built` | no |
 | `roadmap` | Unreleased versions and their issues | no |

@@ -38,6 +38,15 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly show YT-12` | One issue in full |
 | `dfly report --project YT --summary "..." [--description] [--steps] [--expected] [--actual] [--severity] [--priority] [--fingerprint] [--tag t]... [--env '{"os":"16"}'] [--commit SHA] [--key IDEMPOTENCY_KEY] [--file F]...` | Report an issue, with files attached |
 | `dfly update YT-12 --json '{"priority":"high","expected_revision":3}'` | Update fields |
+| `dfly repos YT` | The project's [repos](../code.md): clone URL, default branch, settings |
+| `dfly clone YT[/repo] [dir]` | Clone the repo, with `dfly` answering git's credential requests for it |
+| `dfly work YT-12 [--here] [--repo name] [--ttl 1800]` | Claim the issue and check out its branch in `.dragonfly/work/YT-12` (`--here`: in this folder); sets your commit identity and the `Dragonfly-Agent` / `Dragonfly-Issue` trailers |
+| `dfly submit [--draft \| --ready] [--review [--note ..]] [--merge]` | In an issue branch: push and open (or update) its change; `--review` asks for a review, `--merge` queues the merge |
+| `dfly change [ID \| YT-12]` | A change and its [gate](../code.md#the-gate); by default this branch's |
+| `dfly changes [--project YT] [--waiting] [--state open\|merged\|closed\|all]` | Changes; `--waiting` for those that need you |
+| `dfly test-run [--name unit] -- npm test` | Run a command and record its result against this branch's head commit |
+| `dfly tidy [--dry-run]` | Remove work folders of resolved or merged issues that hold nothing unpushed |
+| `dfly git-credential get` | git's credential helper (git runs it; `dfly clone` and `dfly work` set it up) |
 | `dfly next [--project YT] [--tag t] [--exclude-tag t]... [--include-feedback] [--include-blocked] [--work \| --review] [--ttl 1800]` | Claim the most urgent unclaimed job; `job` in the result is `work` or `review` ([how](api.md#next-issue)). `--work` or `--review` asks for one kind only |
 | `dfly request-review YT-12 [--note "what changed and how it was tested"]` | Send your finished work to [review](../workflow.md#review); releases your claim |
 | `dfly approve YT-12 [--note ...] [--resolution fixed] [--commit SHA] [--version 0.3.2] [--override "why"]` | Approve someone else's work in review: the issue is resolved |
