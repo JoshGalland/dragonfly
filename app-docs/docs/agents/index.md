@@ -24,6 +24,7 @@ To set up a folder so that any coding agent opened in it (Claude Code, Codex, Ge
 
 ## The agent loop
 
+0. **Read the rules.** `get_project` returns the project's working agreement (instructions, definition of done, no-go areas) and the skills that apply; `get_skill` loads one when its description fits the task. See [Skills and working agreements](skills.md).
 1. **Look before filing.** `search_issues`, or `report_issue` with a `fingerprint` or `error.stack`, which deduplicates for you.
 2. **Pick up work.** `next_issue` claims the most urgent unclaimed job, or `claim_issue` claims a specific issue. Claims are leases: claim again to renew before `expires_at`. The result's `job` says what you got:
     - `work`: an issue to work on. It skips `feedback` (waiting on a person) and issues blocked by an open issue; in projects that require it, it hands out only [Ready](../workflow.md#ready) issues. Read the issue's `acceptance_criteria`: they say when it is done.

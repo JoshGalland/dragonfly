@@ -124,8 +124,8 @@ The body takes the filters `project`, `include_subprojects`, `min_severity`, `mi
 |---|---|
 | `GET /projects` | Projects you can see |
 | `POST /projects` | Create a project (admin): `key`, `name`, `description`, `parent` |
-| `GET /projects/{key}` | Categories, versions, members, allowed values and `flow` ([below](#flow-settings)) |
-| `PATCH /projects/{key}` | Rename, describe or archive; set `wip_limits`, `wip_mode` and `require_ready` (manager) |
+| `GET /projects/{key}` | Categories, versions, members, allowed values, `flow` ([below](#flow-settings)), the `working_agreement` and the `skills` that apply |
+| `PATCH /projects/{key}` | Rename, describe or archive; set `wip_limits`, `wip_mode` and `require_ready`; set the working agreement with `working_agreement: { instructions, definition_of_done, no_go_areas }` (any of them). Manager |
 | `PUT /projects/{key}/members` | Add a member or change their role (manager) |
 | `POST /projects/{key}/categories` | Add a category (manager) |
 | `POST /projects/{key}/versions` | Add a version (manager) |
@@ -151,7 +151,19 @@ To change them, `PATCH /projects/{key}` with any of:
 - `wip_mode`: `warn` or `enforce`. See [WIP limits](../workflow.md#wip-limits).
 - `require_ready`: `true` to make `next_issue` hand out only Ready issues in this project.
 
-Each change is recorded as a `project_updated` event.
+Each change is recorded as a `project_updated` event; each changed part of the working agreement as an `agreement_updated` event with the old and new text.
+
+### Skills
+
+See [Skills and working agreements](../agents/skills.md) for who can read and write them.
+
+| Method and path | What it does |
+|---|---|
+| `GET /skills` | Skills you can read: global ones and those of your projects. `?project=YT` gives the skills that apply there (a project skill replaces a global one of the same name); `scope=project` or `scope=global` narrows it; `name`, `archived=true` (include archived) and `include_body=true` (include the instructions). Also returns `can_write_global` |
+| `POST /skills` | Create a skill: `name`, `description` (one line), `body` (Markdown), and `project` for a project skill (its managers) or none for a global one (administrators) |
+| `GET /skills/{id}` | A skill with its `body`, `revision`, `archived` and `can_edit` |
+| `PATCH /skills/{id}` | Change `description` or `body`, or archive with `archived: true` (`false` restores); `expected_revision` refuses the change if someone else got there first (409 `REVISION_CONFLICT`). Each change is a new revision |
+| `GET /skills/{id}/revisions` | Every revision, newest first, with its text |
 
 ### Attachments
 

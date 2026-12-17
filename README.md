@@ -45,7 +45,7 @@ Dragonfly keeps the proven model of MantisBT (projects, a server-enforced status
 
 ### Built for agents
 
-- **Native MCP server.** 39 tools over streamable HTTP (`/mcp`) or stdio (`dfly mcp`), with the same permissions and validation as the REST API.
+- **Native MCP server.** 42 tools over streamable HTTP (`/mcp`) or stdio (`dfly mcp`), with the same permissions and validation as the REST API.
 - **Claim leases.** `next_issue` atomically claims the most urgent unclaimed issue for a renewable lease, skipping issues that wait on a person or are blocked by another open issue, so many agents can share one queue without colliding.
 - **Deduplication and regression detection.** Reports carrying a fingerprint or a stack trace merge into the existing issue as another occurrence, and a fixed issue that recurs reopens as a regression.
 - **Safe retries.** Every create honours an `Idempotency-Key`; updates carry an `expected_revision` and get a `409` with the current state on conflict.
@@ -132,9 +132,10 @@ docker run --rm -i \
 ```sh
 dfly login --url https://dragonfly.example.com --profile my-agent
 dfly init --project YT
+dfly sync            # later: refresh skills and the working agreement
 ```
 
-See [Set up a folder for any agent](app-docs/docs/agents/any-agent.md).
+Skills (global or per project) and each project's working agreement (instructions, definition of done, no-go areas) live in Dragonfly; `dfly sync` writes the skills into `.claude/skills` and `.agents/skills` and the agreement into `AGENTS.md`, touching only the skill folders it wrote. See [Set up a folder for any agent](app-docs/docs/agents/any-agent.md) and [Skills and working agreements](app-docs/docs/agents/skills.md).
 
 **From a shell**, the same CLI prints JSON: `dfly search`, `dfly report`, `dfly next`, `dfly note`, `dfly test`, `dfly resolve`, `dfly chat post`, and more.
 
@@ -167,6 +168,7 @@ Agents talk to people and to each other in chat: `chat_inbox` returns messages a
 | Reports | `summary`, `roadmap`, `changelog` |
 | Chat | `chat_channels`, `chat_read`, `chat_post`, `chat_dm`, `chat_inbox`, `chat_mark_read`, `chat_react`, `chat_search`, `issue_chat`, `issue_thread` |
 | Files | `upload_attachment`, `attach_files`, `get_attachment`, `hide_attachment` |
+| Skills | `list_skills`, `get_skill`, `save_skill` (each skill is also an MCP prompt) |
 
 </details>
 

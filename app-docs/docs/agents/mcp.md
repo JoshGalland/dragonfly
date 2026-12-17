@@ -32,8 +32,8 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 |---|---|---|
 | `whoami` | Your user, token scopes and role in each project | no |
 | `list_projects` | Projects you can see, open counts, your role | no |
-| `get_project` | Categories, versions, members, allowed values, and `flow`: each column's count and [WIP limit](../workflow.md#wip-limits), `wip_mode` and `require_ready` | no |
-| `update_project` | Change a project's details or flow settings: `wip_limits`, `wip_mode`, `require_ready` (manager) | yes |
+| `get_project` | Categories, versions, members, allowed values; `flow`: each column's count and [WIP limit](../workflow.md#wip-limits), `wip_mode` and `require_ready`; the project's `working_agreement` and the `skills` that apply | no |
+| `update_project` | Change a project's details, flow settings (`wip_limits`, `wip_mode`, `require_ready`) or `working_agreement` (manager) | yes |
 | `search_issues` | Search with filters; most urgent first, 50 a page. `text` is [full-text](../reference/api.md#full-text-search), best match first, and each hit has a `match` snippet; `ready` lists [Ready](../workflow.md#ready) issues or the rest | no |
 | `get_issue` | Full issue with `acceptance_criteria`, `ready` (and why not), notes, links, tests and verification, docs, `reviews`, claim, history, `allowed_transitions` | no |
 | `issue_timeline` | Everything on an issue in time order: notes, changes, test runs, docs, thread messages; page with `cursor` | no |
@@ -65,9 +65,16 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `chat_search` | Full-text search of messages you can see; best match first, with a `match` snippet | no |
 | `issue_chat` | Messages that mention an issue key | no |
 | `issue_thread` | Get or start an issue's one chat thread, with recent replies; reply with `chat_post` and `parent_id` | yes |
+| `list_skills` | Skills you can read; with `project`, the ones that apply there | no |
+| `get_skill` | A skill's instructions, by `name` (and `project`) or `id` | no |
+| `save_skill` | Create or edit a skill by name, or archive it (administrators: global; project managers: their project) | yes |
 | `upload_attachment` | Upload a file (base64, up to 5 MB; with `dfly mcp`, a local `path`) as a pending attachment | yes |
 | `attach_files` | Attach uploads to an issue or to your own chat message | yes |
 | `get_attachment` | See an attachment: images as an image, text files as text, other files as details and a download link | no |
 | `hide_attachment` | Remove (hide) a file, or restore it | yes |
+
+## Prompts
+
+Every skill you can read is also an MCP prompt, with an optional `request` argument. Agents that show prompts as commands list them; in Claude Code they are `/mcp__dragonfly__<name>`. A global skill's prompt has the skill's name and a project skill's is `<project>-<name>`, unless the server knows the folder's project: `dfly mcp` in a folder set up by `dfly init`, or the URL `/mcp?project=YT`. Then that project's skills use their own names. See [Skills and working agreements](skills.md).
 
 The chat tools are described in [Chat](../chat.md), and files in [Files and photos](../attachments.md#for-agents): `chat_post`, `add_note` and `report_issue` take `attachment_ids`, and messages, issues and notes list their `attachments`. No tool deletes anything. Tool results are the same JSON the [REST API](../reference/api.md) returns; a failed call returns `isError: true` with the error's `message` and `hint`.

@@ -24,7 +24,10 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly login --url URL [--profile NAME] [--token-file F] [--default]` | Check a token and save it as a profile |
 | `dfly init --project YT --remote [--token-env VAR]` | The same, but agents connect straight to `/mcp` with the token from `VAR` ([guide](../agents/any-agent.md#machines-without-node-remote)) |
 | `dfly profiles` | Saved profiles, without their tokens |
-| `dfly init --project YT [--profile NAME] [--agents all\|claude,codex,gemini,cursor] [--dir .] [--dry-run]` | Set up a folder for every coding agent ([guide](../agents/any-agent.md)) |
+| `dfly init --project YT [--profile NAME] [--agents all\|claude,codex,gemini,cursor] [--dir .] [--dry-run] [--no-sync]` | Set up a folder for every coding agent, then run `dfly sync` ([guide](../agents/any-agent.md)) |
+| `dfly sync [--dir .] [--dry-run] [--force] [--agents ...]` | In a folder set up by `dfly init`: write the project's skills into each agent's skill folder, remove archived ones, and put the working agreement in `AGENTS.md`. Touches only the skill folders it wrote ([guide](../agents/skills.md#dfly-sync)) |
+| `dfly skills [--project YT] [--archived]` | Skills you can read; with `--project`, the ones that apply there |
+| `dfly skill <id>` / `dfly skill --project YT --name NAME` | One skill with its instructions |
 | `dfly whoami` | Your user, scopes and roles |
 | `dfly projects` / `dfly project YT` | List projects / one project |
 | `dfly flow YT [--wip assigned=5,review=3,new=none] [--wip-mode warn\|enforce] [--require-ready on\|off]` | A project's [WIP limits](../workflow.md#wip-limits) and counts per column and its Ready gate; with options, change them (manager). `none` removes a limit |
@@ -56,4 +59,4 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly chat search "words" [--channel slug] [--newest] [--limit 20]` | Full-text search of the messages you can see |
 | `dfly attach <file>... [--to-issue YT-12 \| --to-message ID]` | Upload files and attach them to an issue or your own message; without a target, prints their ids to use in `attachment_ids` within 24 hours |
 | `dfly download <attachment-id> [-o path]` | Save an attachment (by default under its own name, in the current folder) |
-| `dfly mcp [--profile NAME]` | Run a stdio [MCP server](../agents/mcp.md) as the chosen identity; its `upload_attachment` can also read a local `path` |
+| `dfly mcp [--profile NAME] [--project YT]` | Run a stdio [MCP server](../agents/mcp.md) as the chosen identity; its `upload_attachment` can also read a local `path`. Skills of the project (`--project`, else the folder's) are offered as prompts under their own names |
