@@ -52,6 +52,7 @@ Dragonfly keeps the proven model of MantisBT (projects, a server-enforced status
 - **Errors that teach.** Every error returns a `code`, a `message`, the offending `field` and a `hint` saying how to fix the call.
 - **Verified fixes.** Agents record the tests that prove a fix and each run. An issue is *untested*, *failing*, *pending* or *verified*, and resolving an unverified fix warns.
 - **Flow for people and agents.** Work-in-progress limits per board column (warn, or refuse agents), a Ready gate (acceptance criteria, no open blockers) for what `next_issue` hands out, and a review stage where the agent or person who did the work can't approve it. `next_issue` hands out review jobs too, first when the review column is full.
+- **Quality gates.** A per-project Definition of Done the server checks (tests verified, commit recorded, reviewed by someone else, docs linked), as a warning or enforced; issues with chosen tags or categories (release, migration, security) need a person's sign-off before an agent resolves them, and agents can never sign off. **Waiting on you** gathers sign-offs, questions, reviews and mentions for each person.
 - **Handoffs and an event feed.** Typed notes (`analysis`, `fix`, `handoff`) carry context between agents; a cursor-based event feed lets them follow everything that changes.
 
 ### Built for teams
