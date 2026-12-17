@@ -56,6 +56,23 @@ describe('dfly init', () => {
     expect(agents).toContain('Run the tests.');
   });
 
+  it('--remote points every agent at /mcp with the token from an environment variable, and switches back cleanly', () => {
+    const dir = tmp();
+    applyInit(planInit({ dir, ...base }));
+    applyInit(planInit({ dir, ...base, url: 'https://df.example.com/', remoteTokenEnv: 'YT_WEB_TOKEN' }));
+    const url = 'https://df.example.com/mcp';
+    expect(JSON.parse(read(dir, '.dragonfly.json'))).toEqual({ url: 'https://df.example.com/', project: 'YT', token_env: 'YT_WEB_TOKEN' });
+    expect(JSON.parse(read(dir, '.mcp.json')).mcpServers.dragonfly).toEqual({ type: 'http', url, headers: { Authorization: 'Bearer ${YT_WEB_TOKEN}' } });
+    expect(JSON.parse(read(dir, '.cursor/mcp.json')).mcpServers.dragonfly).toEqual({ url, headers: { Authorization: 'Bearer ${env:YT_WEB_TOKEN}' } });
+    expect(JSON.parse(read(dir, '.gemini/settings.json')).mcpServers.dragonfly).toEqual({ httpUrl: url, headers: { Authorization: 'Bearer ${YT_WEB_TOKEN}' } });
+    expect(read(dir, '.codex/config.toml')).toBe(`[mcp_servers.dragonfly]\nurl = "${url}"\nbearer_token_env_var = "YT_WEB_TOKEN"\n`);
+
+    applyInit(planInit({ dir, ...base }));
+    expect(JSON.parse(read(dir, '.dragonfly.json'))).toEqual({ url: base.url, project: 'YT', profile: 'yt-web' });
+    expect(read(dir, '.codex/config.toml')).toBe('[mcp_servers.dragonfly]\ncommand = "dfly"\nargs = ["mcp", "--profile", "yt-web"]\n');
+    expect(() => planInit({ dir, ...base, remoteTokenEnv: 'bad name' })).toThrow(/not an environment variable/);
+  });
+
   it('writes only the agents asked for', () => {
     const dir = tmp();
     const files = planInit({ dir, ...base, agents: parseAgents('codex') }).map((c) => c.path.slice(dir.length + 1));
@@ -92,6 +109,15 @@ describe('dfly sign-in resolution', () => {
     expect(resolveCredentials({ cwd: work, profile: 'josh', env: env(dir) })).toMatchObject({ token: 't-josh' });
     expect(resolveCredentials({ cwd: work, env: env(dir, { DRAGONFLY_PROFILE: 'josh' }) })).toMatchObject({ token: 't-josh' });
     expect(resolveCredentials({ cwd: work, env: env(dir, { DRAGONFLY_TOKEN: 't-env' }) })).toMatchObject({ token: 't-env', url: 'https://a' });
+  });
+
+  it('uses the token variable a --remote folder names, unless a profile is asked for', () => {
+    const dir = tmp();
+    saveProfile('josh', { url: 'https://a', token: 't-josh' }, { env: env(dir) });
+    writeFileSync(join(dir, '.dragonfly.json'), JSON.stringify({ url: 'https://b', project: 'YT', token_env: 'YT_TOKEN' }));
+    expect(resolveCredentials({ cwd: dir, env: env(dir, { YT_TOKEN: 't-yt' }) })).toMatchObject({ url: 'https://b', token: 't-yt' });
+    expect(resolveCredentials({ cwd: dir, profile: 'josh', env: env(dir, { YT_TOKEN: 't-yt' }) })).toMatchObject({ token: 't-josh' });
+    expect(resolveCredentials({ cwd: dir, env: env(dir) })).toMatchObject({ token: 't-josh' }); // variable unset: default profile
   });
 
   it('says how to sign in when the named profile is missing', () => {

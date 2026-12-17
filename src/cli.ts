@@ -15,6 +15,9 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
   dfly profiles                              saved sign-ins (tokens hidden)
   dfly init --project YT [--profile NAME] [--agents all|claude,codex,gemini,cursor] [--dir .] [--dry-run]
               points every coding agent in a folder at Dragonfly: .dragonfly.json, AGENTS.md, and MCP config for each agent
+  dfly init --project YT --remote [--token-env DRAGONFLY_TOKEN]
+              the same, but agents connect straight to the server's /mcp and read the token from that variable
+              (for machines without Node; the folder still holds no token)
   dfly whoami | projects | project KEY
   dfly search [--project YT] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--limit 20]
   dfly show YT-12
@@ -54,7 +57,7 @@ const { values: o, positionals } = parseArgs({
     'output-file': { type: 'string' }, title: { type: 'string' }, url: { type: 'string' }, path: { type: 'string' },
     all: { type: 'boolean' }, thread: { type: 'string' }, parent: { type: 'string' },
     profile: { type: 'string' }, 'token-file': { type: 'string' }, default: { type: 'boolean' }, agents: { type: 'string' },
-    dir: { type: 'string' }, 'dry-run': { type: 'boolean' },
+    dir: { type: 'string' }, 'dry-run': { type: 'boolean' }, remote: { type: 'boolean' }, 'token-env': { type: 'string' },
   },
 });
 const [cmd, a1, a2, a3] = positionals;
@@ -111,21 +114,28 @@ async function init() {
   const dir = resolve(o.dir ?? '.');
   const project = need(o.project, '--project').toUpperCase();
   const agents = parseAgents(o.agents);
+  const remote = o.remote || o['token-env'] !== undefined;
+  const tokenEnv = remote ? (o['token-env'] ?? 'DRAGONFLY_TOKEN') : undefined;
   const creds = resolveCredentials({ profile: o.profile, cwd: dir });
-  if (!creds.profile) throw new Error('dfly init needs a saved sign-in, so no token goes into the folder. Run dfly login first (DRAGONFLY_TOKEN is not used here).');
+  if (!remote && !creds.profile)
+    throw new Error('dfly init needs a saved sign-in (dfly login), so no token goes into the folder; or use --remote to have agents read the token from an environment variable.');
   const call = httpCaller(creds.url, creds.token);
   const [me, proj] = await Promise.all([call('GET', '/api/v1/me'), call('GET', `/api/v1/projects/${enc(project)}`)]);
   if (me.status !== 200) throw new Error(`sign-in "${creds.profile}" no longer works (${me.status}): ${me.json?.error?.message ?? ''}. Run dfly login again.`);
   if (proj.status !== 200) throw new Error(`project ${project}: ${proj.json?.error?.message ?? proj.status}`);
   const role: string | undefined = me.json.projects?.find((p: { key: string }) => p.key === project)?.role;
   const canWork = me.json.is_admin || ['developer', 'manager'].includes(role ?? '');
-  const changes = planInit({ dir, url: creds.url, profile: creds.profile, project, agents });
+  const changes = planInit({ dir, url: creds.url, profile: creds.profile ?? '', project, agents, remoteTokenEnv: tokenEnv });
   if (!o['dry-run']) applyInit(changes);
   console.log(JSON.stringify({
-    dry_run: !!o['dry-run'], project, profile: creds.profile, username: me.json.username, role: me.json.is_admin ? 'admin' : role ?? null, agents,
+    dry_run: !!o['dry-run'], project, mode: remote ? 'remote' : 'local', profile: remote ? undefined : creds.profile, token_env: tokenEnv, username: me.json.username, role: me.json.is_admin ? 'admin' : role ?? null, agents,
     ...(canWork ? {} : { warning: `${me.json.username} is ${role ?? 'not a member'} on ${project}, so next_issue and claim_issue will refuse; a manager can make them a developer.` }),
     files: changes.map((c) => ({ path: relative(process.cwd(), c.path) || c.path, action: c.action, what: c.note })),
-    next: [
+    next: remote ? [
+      `Agents connect to ${creds.url.replace(/\/+$/, '')}/mcp and send the token from $${tokenEnv}: set it in the shell you start them from (a password manager CLI or direnv works well). The identity is whoever that token belongs to.`,
+      'Commit .dragonfly.json, AGENTS.md, CLAUDE.md and the agent config files if you like; they hold no token. Keep .claude/settings.local.json out of git.',
+      'Codex loads .codex/config.toml only once you trust the project.',
+    ] : [
       'Agents start the MCP server with `dfly mcp --profile ' + creds.profile + '`, so dfly must be on their PATH.',
       'Commit .dragonfly.json, AGENTS.md, CLAUDE.md and the agent config files if you like; they hold no token. Keep .claude/settings.local.json out of git.',
       'Codex loads .codex/config.toml only once you trust the project.',

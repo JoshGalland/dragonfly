@@ -22,6 +22,7 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | Command | What it does |
 |---|---|
 | `dfly login --url URL [--profile NAME] [--token-file F] [--default]` | Check a token and save it as a profile |
+| `dfly init --project YT --remote [--token-env VAR]` | The same, but agents connect straight to `/mcp` with the token from `VAR` ([guide](../agents/any-agent.md#machines-without-node-remote)) |
 | `dfly profiles` | Saved profiles, without their tokens |
 | `dfly init --project YT [--profile NAME] [--agents all\|claude,codex,gemini,cursor] [--dir .] [--dry-run]` | Set up a folder for every coding agent ([guide](../agents/any-agent.md)) |
 | `dfly whoami` | Your user, scopes and roles |

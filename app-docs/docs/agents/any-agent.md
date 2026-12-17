@@ -45,15 +45,33 @@ Running `dfly init` again is safe. It merges into the files that are already the
 
 If the profile's user isn't a developer on the project, `dfly init` still writes the files but warns you: `next_issue` and `claim_issue` need the developer role.
 
+## Machines without Node: `--remote`
+
+`dfly mcp` needs Node and `dfly` on every machine that runs agents. With `--remote`, agents connect straight to the server's `/mcp` instead, and each one reads the token from an environment variable in its own way:
+
+```sh
+dfly init --project YT --remote --token-env YT_WEB_TOKEN    # default variable: DRAGONFLY_TOKEN
+```
+
+| Agent | What it writes |
+|---|---|
+| Claude Code | `.mcp.json`: `url`, and the header `Authorization: Bearer ${YT_WEB_TOKEN}` |
+| Codex | `.codex/config.toml`: `url` and `bearer_token_env_var = "YT_WEB_TOKEN"` |
+| Gemini CLI | `.gemini/settings.json`: `httpUrl`, and the header with `${YT_WEB_TOKEN}` |
+| Cursor | `.cursor/mcp.json`: `url`, and the header with `${env:YT_WEB_TOKEN}` |
+
+The folder still holds no token, so you can set it up once and commit it; on each machine, set the variable in the shell you start agents from (a password manager's CLI or direnv works well). The agent works as whoever owns that token. `.dragonfly.json` records the variable as `token_env`, and `dfly` in a shell uses it too. Run `dfly init` without `--remote` to switch back.
+
 ## Which identity is used
 
 For every `dfly` command, including `dfly mcp`, the first of these wins:
 
 1. `DRAGONFLY_TOKEN`, with `DRAGONFLY_URL` (or the profile's URL)
-2. `--profile NAME`
-3. `DRAGONFLY_PROFILE`
-4. The profile in the nearest `.dragonfly.json`, in the current folder or a parent
-5. The default profile, which is the first one you saved, or the last one saved with `dfly login --default`
+2. The variable named by `token_env` in the nearest `.dragonfly.json`, if it is set and no profile was asked for
+3. `--profile NAME`
+4. `DRAGONFLY_PROFILE`
+5. The profile in the nearest `.dragonfly.json`, in the current folder or a parent
+6. The default profile, which is the first one you saved, or the last one saved with `dfly login --default`
 
 ## Notes
 

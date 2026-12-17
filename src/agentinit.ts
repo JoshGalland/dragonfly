@@ -18,6 +18,8 @@ export interface FolderConfig {
   url?: string;
   profile?: string;
   project?: string;
+  /** Set by `dfly init --remote`: the environment variable agents read the token from. */
+  token_env?: string;
 }
 
 export const FOLDER_FILE = '.dragonfly.json';
@@ -72,8 +74,8 @@ export interface Credentials {
 
 /**
  * Where a command's URL and token come from, first match wins:
- * DRAGONFLY_TOKEN (with DRAGONFLY_URL, or the profile's URL); then the profile named by --profile, DRAGONFLY_PROFILE,
- * the nearest .dragonfly.json, or the saved default.
+ * DRAGONFLY_TOKEN (with DRAGONFLY_URL, or the profile's URL); the variable named by the nearest .dragonfly.json's
+ * token_env, when set; then the profile named by --profile, DRAGONFLY_PROFILE, the nearest .dragonfly.json, or the default.
  */
 export function resolveCredentials(opts: { profile?: string; cwd?: string; env?: NodeJS.ProcessEnv } = {}): Credentials {
   const env = opts.env ?? process.env;
@@ -86,6 +88,9 @@ export function resolveCredentials(opts: { profile?: string; cwd?: string; env?:
     if (!url) throw new Error('DRAGONFLY_TOKEN is set but DRAGONFLY_URL is not');
     return { url, token: env.DRAGONFLY_TOKEN, source: 'DRAGONFLY_TOKEN' };
   }
+  const folderEnv = folder?.config.token_env;
+  if (!opts.profile && !env.DRAGONFLY_PROFILE && folderEnv && env[folderEnv] && folder?.config.url)
+    return { url: env.DRAGONFLY_URL ?? folder.config.url, token: env[folderEnv]!, source: folderEnv };
   if (name && !chosen) {
     const how = opts.profile ? '--profile' : env.DRAGONFLY_PROFILE ? 'DRAGONFLY_PROFILE' : folder?.config.profile ? join(folder.dir, FOLDER_FILE) : 'the saved default';
     throw new Error(`no saved sign-in "${name}" (named by ${how}). Run: dfly login --url ${folder?.config.url ?? '<server>'} --profile ${name}`);
@@ -104,6 +109,11 @@ export interface InitOptions {
   agents: readonly Agent[];
   /** Command agents run to start the MCP server; `dfly` must be on their PATH. */
   command?: string;
+  /**
+   * Connect agents straight to the server's /mcp instead of starting `dfly mcp`, for machines without Node. Each agent
+   * reads the token from this environment variable in its own way; the folder never holds the token.
+   */
+  remoteTokenEnv?: string;
 }
 export interface FileChange {
   path: string;
@@ -146,8 +156,14 @@ export function upsertBlock(text: string, block: string): string {
 
 /** Set `[mcp_servers.dragonfly]` in Codex TOML text: replace that table (up to the next table header), else append. */
 export function upsertCodexServer(text: string, command: string, args: string[]): string {
+  return upsertCodexTable(text, { command, args });
+}
+
+/** Set `[mcp_servers.dragonfly]` to exactly these keys (strings or string arrays). */
+export function upsertCodexTable(text: string, keys: Record<string, string | string[]>): string {
   const q = (s: string) => JSON.stringify(s); // a JSON string is a valid TOML basic string
-  const table = `[mcp_servers.dragonfly]\ncommand = ${q(command)}\nargs = [${args.map(q).join(', ')}]\n`;
+  const body = Object.entries(keys).map(([k, v]) => `${k} = ${Array.isArray(v) ? `[${v.map(q).join(', ')}]` : q(v)}`).join('\n');
+  const table = `[mcp_servers.dragonfly]\n${body}\n`;
   const lines = text.split('\n');
   const head = lines.findIndex((l) => /^\s*\[\s*mcp_servers\s*\.\s*(dragonfly|"dragonfly")\s*\]\s*(#.*)?$/.test(l));
   if (head === -1) return (text.trim() ? text.replace(/\s*$/, '\n\n') : '') + table;
@@ -175,6 +191,9 @@ const json = (v: unknown) => JSON.stringify(v, null, 2) + '\n';
 export function planInit(o: InitOptions): FileChange[] {
   const command = o.command ?? 'dfly';
   const args = ['mcp', '--profile', o.profile];
+  const env = o.remoteTokenEnv;
+  if (env !== undefined && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(env)) throw new Error(`"${env}" is not an environment variable name`);
+  const mcpUrl = o.url.replace(/\/+$/, '') + '/mcp';
   const out: FileChange[] = [];
   const file = (rel: string, make: (old: string) => string, note?: string) => {
     const path = join(o.dir, rel);
@@ -190,26 +209,44 @@ export function planInit(o: InitOptions): FileChange[] {
     }, note);
   const stdio = { command, args };
 
-  jsonFile(FOLDER_FILE, (c) => Object.assign(c, { url: o.url, profile: o.profile, project: o.project }), 'folder → server, sign-in and project; no token');
+  jsonFile(FOLDER_FILE, (c) => {
+    Object.assign(c, { url: o.url, project: o.project });
+    if (env) {
+      delete c.profile;
+      c.token_env = env;
+    } else {
+      c.profile = o.profile;
+      delete c.token_env;
+    }
+  }, env ? `folder → server and project; agents read the token from $${env}` : 'folder → server, sign-in and project; no token');
   file('AGENTS.md', (t) => upsertBlock(t, agentsBlock(o.project)), 'instructions for any agent');
   if (o.agents.includes('claude')) {
-    jsonFile('.mcp.json', (c) => ((c.mcpServers ??= {}).dragonfly = { type: 'stdio', ...stdio }), 'Claude Code MCP server');
+    jsonFile('.mcp.json', (c) => {
+      (c.mcpServers ??= {}).dragonfly = env
+        ? { type: 'http', url: mcpUrl, headers: { Authorization: `Bearer \${${env}}` } }
+        : { type: 'stdio', ...stdio };
+    }, 'Claude Code MCP server');
     file('CLAUDE.md', (t) => (/^@AGENTS\.md\s*$/m.test(t) ? t : t.trim() ? t.replace(/\s*$/, '\n\n@AGENTS.md\n') : '@AGENTS.md\n'), 'Claude Code reads AGENTS.md through this');
     jsonFile('.claude/settings.local.json', (c) => {
       const on: string[] = (c.enabledMcpjsonServers ??= []);
       if (!on.includes('dragonfly')) on.push('dragonfly');
     }, 'approves the server for you on this machine (keep it out of git)');
   }
-  if (o.agents.includes('codex')) file('.codex/config.toml', (t) => upsertCodexServer(t, command, args), 'Codex loads it once you trust the project');
+  if (o.agents.includes('codex'))
+    file('.codex/config.toml', (t) => (env ? upsertCodexTable(t, { url: mcpUrl, bearer_token_env_var: env }) : upsertCodexServer(t, command, args)),
+      'Codex loads it once you trust the project');
   if (o.agents.includes('gemini'))
     jsonFile('.gemini/settings.json', (c) => {
-      (c.mcpServers ??= {}).dragonfly = stdio;
+      (c.mcpServers ??= {}).dragonfly = env ? { httpUrl: mcpUrl, headers: { Authorization: `Bearer \${${env}}` } } : stdio;
       const ctx = (c.context ??= {});
       const names: string[] = Array.isArray(ctx.fileName) ? ctx.fileName : ctx.fileName ? [ctx.fileName] : ['GEMINI.md'];
       if (!names.includes('AGENTS.md')) names.push('AGENTS.md');
       ctx.fileName = names;
     }, 'Gemini CLI MCP server, and AGENTS.md as context');
-  if (o.agents.includes('cursor')) jsonFile('.cursor/mcp.json', (c) => ((c.mcpServers ??= {}).dragonfly = stdio), 'Cursor MCP server');
+  if (o.agents.includes('cursor'))
+    jsonFile('.cursor/mcp.json', (c) => {
+      (c.mcpServers ??= {}).dragonfly = env ? { url: mcpUrl, headers: { Authorization: `Bearer \${env:${env}}` } } : stdio;
+    }, 'Cursor MCP server');
   return out;
 }
 
