@@ -226,6 +226,7 @@ export const AddDoc = z
 export const Claim = z.object({
   ttl_seconds: z.number().int().min(60).max(86400).default(1800),
   assign: z.boolean().default(true).describe('Also make you the handler and move the issue to "assigned"'),
+  repo: z.string().max(64).optional().describe("Where the project has several repos: which one the issue's branch goes in (default: the first)"),
 });
 
 export const RequestReview = z.object({

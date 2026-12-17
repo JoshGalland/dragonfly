@@ -69,7 +69,8 @@ export const REVIEW_VERDICTS = ['approve', 'request_changes'] as const;
  */
 export const DONE_MODES = ['off', 'warn', 'enforce'] as const;
 export type DoneMode = (typeof DONE_MODES)[number];
-export const DONE_RULES = ['tests_verified', 'commit_recorded', 'reviewed', 'docs_linked'] as const;
+/** change_merged and checks_passing (0.14.0) need a linked repo: a merged change in this cycle, and every check on the change's head passing. */
+export const DONE_RULES = ['tests_verified', 'commit_recorded', 'reviewed', 'docs_linked', 'change_merged', 'checks_passing'] as const;
 export type DoneRule = (typeof DONE_RULES)[number];
 export const SIGNOFF_VERDICTS = ['approve', 'decline'] as const;
 export type SignoffVerdict = (typeof SIGNOFF_VERDICTS)[number];

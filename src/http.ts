@@ -16,6 +16,8 @@ import { buildMcpServer, type Caller } from './mcp.js';
 import * as S from './schemas.js';
 import { VERSION } from './version.js';
 import { FactoryService } from './factory.js';
+import * as G from './git/schemas.js';
+import type { GitOptions } from './git/service.js';
 import { GitHub, githubFromEnv } from './github.js';
 import { OidcVerifier, oidcConfigFromEnv, type OidcConfig } from './oidc.js';
 import { MAX_ATTACHMENTS_PER_TARGET, type AttachmentKind } from './attachments.js';
@@ -29,6 +31,8 @@ interface Ctx {
   body: any;
   query: any;
   idem?: IdemKey;
+  /** The bearer token as sent (only for linking git credentials to the token that asked for them). */
+  token?: string;
 }
 interface Route {
   method: Method;
@@ -42,7 +46,7 @@ interface Route {
 }
 
 const LIST_KEYS = new Set(['status', 'exclude_tags']);
-const BOOL_KEYS = new Set(['open', 'claimed', 'include_subprojects', 'blocked', 'ready', 'all', 'archived', 'include_body']);
+const BOOL_KEYS = new Set(['open', 'claimed', 'include_subprojects', 'blocked', 'ready', 'all', 'archived', 'include_body', 'raw', 'include_archived', 'refresh', 'preview']);
 const NUM_KEYS = new Set(['limit', 'offset', 'after', 'before', 'days']);
 
 /** Turn query-string values into the types the shared schemas expect. */
@@ -83,7 +87,7 @@ export const ROUTES: Route[] = [
   // issues
   { method: 'GET', url: '/issues', tag: 'issues', summary: 'Search issues', query: S.SearchFilters, run: (s, c) => s.searchIssues(c.actor, c.query) },
   { method: 'POST', url: '/issues', tag: 'issues', summary: 'Report an issue; deduplicates by fingerprint. Honours Idempotency-Key.', body: S.ReportIssue, status: 201, run: (s, c) => s.reportIssue(c.actor, c.body, c.idem) },
-  { method: 'POST', url: '/issues/next', tag: 'agents', summary: 'Claim the most urgent open, unclaimed job matching a filter: work, or a review of work you did not do', body: S.NextIssue, run: (s, c) => s.nextIssue(c.actor, c.body) },
+  { method: 'POST', url: '/issues/next', tag: 'agents', summary: 'Claim the most urgent open, unclaimed job matching a filter: work, or a review of work you did not do', body: S.NextIssue, run: (s, c) => s.git.afterClaim(c.actor, s.nextIssue(c.actor, c.body) as any) },
   { method: 'GET', url: '/issues/:ref', tag: 'issues', summary: 'Get an issue with notes, links, tests, docs, watchers and history', run: (s, c) => s.getIssue(c.actor, c.params.ref!) },
   { method: 'PATCH', url: '/issues/:ref', tag: 'issues', summary: 'Update issue fields (not status: use /transition)', body: S.UpdateIssue, run: (s, c) => s.updateIssue(c.actor, c.params.ref!, c.body) },
   { method: 'POST', url: '/issues/:ref/transition', tag: 'issues', summary: 'Change status through the workflow', body: S.Transition, run: (s, c) => s.transitionIssue(c.actor, c.params.ref!, c.body) },
@@ -101,7 +105,7 @@ export const ROUTES: Route[] = [
   { method: 'POST', url: '/issues/:ref/review/submit', tag: 'agents', summary: "Approve (resolves the issue) or request changes (back to assigned) on an issue in review; the work's author can't", body: S.SubmitReview, run: (s, c) => s.submitReview(c.actor, c.params.ref!, c.body) },
   { method: 'POST', url: '/issues/:ref/signoff', tag: 'agents', summary: "Ask a person to approve resolving or closing an issue that needs sign-off (its tags or category are on the project's list)", body: S.RequestSignoff, run: (s, c) => s.requestSignoff(c.actor, c.params.ref!, c.body) },
   { method: 'POST', url: '/issues/:ref/signoff/decide', tag: 'agents', summary: "Approve or decline an issue's sign-off (a person who manages the project; never an agent)", body: S.DecideSignoff, run: (s, c) => s.decideSignoff(c.actor, c.params.ref!, c.body) },
-  { method: 'POST', url: '/issues/:ref/claim', tag: 'agents', summary: 'Claim (or renew) an issue for a lease period', body: S.Claim, run: (s, c) => s.claim(c.actor, c.params.ref!, c.body) },
+  { method: 'POST', url: '/issues/:ref/claim', tag: 'agents', summary: "Claim (or renew) an issue for a lease period. Where the project has a repo, the issue's branch is made (from the default branch) and repo says where it is", body: S.Claim, run: (s, c) => s.git.afterClaim(c.actor, s.claim(c.actor, c.params.ref!, c.body) as any, c.body.repo) },
   { method: 'POST', url: '/issues/:ref/release', tag: 'agents', summary: 'Release your claim, optionally with a handoff note', body: S.Release, run: (s, c) => s.release(c.actor, c.params.ref!, c.body) },
   { method: 'POST', url: '/issues/:ref/links', tag: 'issues', summary: 'Link to another issue', body: S.Link, status: 201, run: (s, c) => s.link(c.actor, c.params.ref!, c.body) },
   { method: 'PUT', url: '/issues/:ref/watch', tag: 'issues', summary: 'Start or stop watching an issue', body: z.object({ watching: z.boolean() }), run: (s, c) => s.watch(c.actor, c.params.ref!, c.body.watching) },
@@ -136,6 +140,41 @@ export const ROUTES: Route[] = [
   { method: 'PUT', url: '/chat/messages/:id/reactions', tag: 'chat', summary: 'Add or remove your reaction (fixed emoji set)', body: S.React, run: (s, c) => s.chat.react(c.actor, Number(c.params.id), c.body) },
   { method: 'GET', url: '/chat/inbox', tag: 'chat', summary: 'Messages addressed to you: mentions (unread first) and DMs with unread messages', query: S.ChatInboxQuery, run: (s, c) => s.chat.inbox(c.actor, c.query) },
   { method: 'GET', url: '/chat/search', tag: 'chat', summary: 'Search messages in channels you can see', query: S.ChatSearchQuery, run: (s, c) => s.chat.search(c.actor, c.query) },
+  // version control (planning/version-control.md)
+  { method: 'GET', url: '/git/connections', tag: 'git', summary: 'Git host connections, their health and webhook deliveries in the last day (admin)', run: (s, c) => s.git.listConnections(c.actor) },
+  { method: 'POST', url: '/git/connections/github/manifest', tag: 'git', summary: 'Start creating the GitHub App: returns the GitHub URL and the manifest to post there (admin)', body: G.ManifestStart, run: (s, c) => s.git.manifestStart(c.actor, c.body) },
+  { method: 'POST', url: '/git/connections/:id/verify', tag: 'git', summary: "Re-check a connection: the app's installation, permissions granted and missing (admin)", run: (s, c) => s.git.verifyConnection(c.actor, Number(c.params.id)) },
+  { method: 'GET', url: '/git/connections/:name/deliveries', tag: 'git', summary: 'Recent webhook deliveries and how each was processed (admin)', run: (s, c) => s.git.deliveries(c.actor, c.params.name!) },
+  { method: 'POST', url: '/git/connections/:name/deliveries/:id/retry', tag: 'git', summary: 'Process a recorded delivery again (admin)', run: (s, c) => s.git.retryDelivery(c.actor, c.params.name!, Number(c.params.id)) },
+  { method: 'GET', url: '/git/repos-available', tag: 'git', summary: 'Repositories the connection can reach, for linking to a project (managers)', query: z.object({ connection: z.string().optional(), cursor: z.string().optional() }), run: (s, c) => s.git.availableRepos(c.actor, c.query.connection, c.query.cursor) },
+  { method: 'GET', url: '/git/identities', tag: 'git', summary: "People's logins on git hosts, so their reviews and comments there count as theirs (admin)", run: (s, c) => s.git.identities(c.actor) },
+  { method: 'PUT', url: '/git/identities', tag: 'git', summary: "Set (or clear with login: null) a person's login on a git host (admin)", body: z.object({ username: z.string(), connection: z.string().optional(), login: z.string().regex(/^[A-Za-z0-9-]{1,39}$/).nullable() }), run: (s, c) => s.git.linkIdentity(c.actor, c.body) },
+  { method: 'POST', url: '/git/credentials', tag: 'git', summary: 'A short-lived git credential for one repo (read: viewers; write: developers). dfly git-credential calls this for git', body: G.CredentialRequest, run: (s, c) => s.git.credential(c.actor, c.body, s.tokenIdFor(c.token)) },
+  { method: 'GET', url: '/projects/:key/repos', tag: 'git', summary: "A project's repos: default branch, clone URL, settings, what the host can enforce", query: G.ReposQuery, run: (s, c) => s.git.listRepos(c.actor, c.params.key!, c.query.include_archived) },
+  { method: 'POST', url: '/projects/:key/repos', tag: 'git', summary: 'Link a repository to the project (manager)', body: G.LinkRepo, status: 201, run: (s, c) => s.git.linkRepo(c.actor, c.params.key!, c.body) },
+  { method: 'GET', url: '/repos/:id', tag: 'git', summary: 'One repo', run: (s, c) => s.git.getRepo(c.actor, Number(c.params.id)) },
+  { method: 'PATCH', url: '/repos/:id', tag: 'git', summary: "Change a repo's settings, or archive it (manager)", body: G.UpdateRepo, run: (s, c) => s.git.updateRepo(c.actor, Number(c.params.id), c.body) },
+  { method: 'POST', url: '/repos/:id/branch-rules', tag: 'git', summary: "Protect the default branch on the host (no deletes, no force pushes, changes only, the Dragonfly check required). preview: true shows what would be set (manager)", body: G.BranchRulesApply, run: (s, c) => s.git.branchRules(c.actor, Number(c.params.id), c.body.preview) },
+  { method: 'GET', url: '/repos/:id/branches', tag: 'git', summary: 'Branches with the issue each belongs to, its claim and change, and flags (issue done, unclaimed)', query: z.object({ cursor: z.string().optional() }), run: (s, c) => s.git.listBranches(c.actor, Number(c.params.id), c.query.cursor) },
+  { method: 'POST', url: '/repos/:id/branches/archive', tag: 'git', summary: "Archive a branch: its tip is kept under an archive ref and the branch is removed (developer)", body: z.object({ branch: z.string().min(1).max(250) }), run: (s, c) => s.git.archiveIssueBranch(c.actor, Number(c.params.id), c.body.branch) },
+  { method: 'GET', url: '/repos/:id/commits', tag: 'git', summary: 'Commits on a ref (default branch) or path, newest first, with the issues they name', query: G.ListQuery, run: (s, c) => s.git.listCommits(c.actor, Number(c.params.id), c.query) },
+  { method: 'GET', url: '/repos/:id/commits/:sha', tag: 'git', summary: 'One commit: message, trailers, files with patches (paged), checks', query: z.object({ cursor: z.string().optional() }), run: (s, c) => s.git.getCommit(c.actor, Number(c.params.id), c.params.sha!, c.query.cursor) },
+  { method: 'GET', url: '/repos/:id/compare', tag: 'git', summary: 'Compare two refs: commits and files', query: z.object({ base: z.string().min(1).max(250), head: z.string().min(1).max(250) }), run: (s, c) => s.git.compareBranch(c.actor, Number(c.params.id), c.query.base, c.query.head) },
+  { method: 'GET', url: '/repos/:id/tree', tag: 'git', summary: 'A folder at a ref (default branch), folders first, with its README', query: G.FileQuery, run: (s, c) => s.git.tree(c.actor, Number(c.params.id), c.query) },
+  { method: 'GET', url: '/repos/:id/blob', tag: 'git', summary: 'A file at a ref as text (up to 1 MB; binary files say so). Raw bytes: /repos/:id/raw', query: G.FileQuery, run: (s, c) => s.git.blob(c.actor, Number(c.params.id), c.query) },
+  { method: 'GET', url: '/repos/:id/merge-queue', tag: 'git', summary: "The repo's merge queue: waiting and running jobs, and those finished in the last day", run: (s, c) => s.git.mergeQueue(c.actor, Number(c.params.id)) },
+  { method: 'GET', url: '/changes', tag: 'git', summary: 'Changes (pull requests) you can see, with a status line each; waiting_on=me for those that need you', query: G.ChangesQuery, run: (s, c) => s.git.listChanges(c.actor, c.query) },
+  { method: 'POST', url: '/issues/:ref/changes', tag: 'git', summary: "Open a change for the issue's branch (developer); returns the existing one if it is open", body: G.OpenChange, status: 201, run: (s, c) => s.git.openChange(c.actor, c.params.ref!, c.body) },
+  { method: 'GET', url: '/changes/:id', tag: 'git', summary: 'A change: its gate (what it waits for), heads, reviews, checks, merge jobs; refresh=true asks the host first', query: z.object({ refresh: z.boolean().optional() }), run: (s, c) => s.git.getChange(c.actor, Number(c.params.id), c.query.refresh) },
+  { method: 'PATCH', url: '/changes/:id', tag: 'git', summary: 'Edit title, body, draft, or link it to an issue', body: G.UpdateChange, run: (s, c) => s.git.updateChange(c.actor, Number(c.params.id), c.body) },
+  { method: 'GET', url: '/changes/:id/files', tag: 'git', summary: "The change's files with patches (paged); against=<sha> compares two heads", query: G.ChangeFilesQuery, run: (s, c) => s.git.changeFiles(c.actor, Number(c.params.id), c.query) },
+  { method: 'GET', url: '/changes/:id/commits', tag: 'git', summary: "The change's commits", run: (s, c) => s.git.changeCommits(c.actor, Number(c.params.id)) },
+  { method: 'GET', url: '/changes/:id/comments', tag: 'git', summary: 'Comments, Dragonfly and host ones, with outdated and resolved flags', run: (s, c) => s.git.listComments(c.actor, Number(c.params.id)) },
+  { method: 'POST', url: '/changes/:id/comments', tag: 'git', summary: 'Comment on the change, a file, or a line (also posted on the host)', body: G.ChangeComment, status: 201, run: (s, c) => s.git.comment(c.actor, Number(c.params.id), c.body) },
+  { method: 'POST', url: '/changes/:id/comments/:cid/resolve', tag: 'git', summary: 'Resolve (or reopen) a comment thread', body: G.ResolveComment, run: (s, c) => s.git.resolveComment(c.actor, Number(c.params.id), Number(c.params.cid), c.body.resolved) },
+  { method: 'POST', url: '/changes/:id/merge', tag: 'git', summary: 'Queue the merge (developer). Refused with MERGE_BLOCKED until the gate passes; a person who manages the project can give override_reason', body: G.MergeChange, run: (s, c) => s.git.queueMerge(c.actor, Number(c.params.id), c.body) },
+  { method: 'POST', url: '/changes/:id/close', tag: 'git', summary: 'Close the change without merging (author or manager)', body: G.CloseChange, run: (s, c) => s.git.closeChange(c.actor, Number(c.params.id), c.body.note) },
+  { method: 'POST', url: '/changes/:id/recheck', tag: 'git', summary: 'Read the change and its checks from the host again and update the Dragonfly check', run: (s, c) => s.git.recheck(c.actor, Number(c.params.id)) },
 ];
 
 function zodToDfError(e: ZodError, where: string) {
@@ -210,6 +249,8 @@ export interface AppOptions {
   github?: GitHub | null;
   /** How long a Factory request waits for GitHub (ms). */
   githubBudgetMs?: number;
+  /** Version control: provider fetch (tests), secrets dir, public URL. Defaults come from the environment. */
+  git?: GitOptions;
 }
 
 export function maxUploadFromEnv(): number {
@@ -282,9 +323,15 @@ const SERVER_PATH = /^\/(api|mcp|healthz|docs|files)(\/|$|\?)/;
 export function buildApp(opts: AppOptions): FastifyInstance {
   const svc = new Service(opts.db, opts.now);
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1024 * 1024, trustProxy: false });
+  app.decorate('dragonfly', svc); // the app's service (tests wait on its background git work)
   // The GitHub client logs only paths and reasons, never the token.
   const github = opts.github === undefined ? githubFromEnv((msg, data) => app.log.warn(data ?? {}, msg)) : opts.github;
   svc.factory = new FactoryService(opts.db, opts.now ?? (() => new Date()), svc, { github, githubBudgetMs: opts.githubBudgetMs });
+  svc.git.configure({
+    publicUrl: process.env.DRAGONFLY_PUBLIC_URL?.replace(/\/$/, '') || null,
+    log: (msg, data) => app.log.warn(data ?? {}, msg),
+    ...opts.git,
+  });
   const ipMode = opts.clientIp ?? clientIpModeFromEnv();
   const bearer = (req: FastifyRequest) => /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1]?.trim();
   const oidcConfig = opts.oidc === undefined ? oidcConfigFromEnv() : opts.oidc;
@@ -471,6 +518,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
           body,
           query: parse(r.query, coerceQuery((req.query ?? {}) as Record<string, unknown>), 'query'),
           idem: idemKey(typeof idem === 'string' ? idem : undefined, r.method, '/api/v1' + r.url, params, body),
+          token: bearer(req),
         });
         if (out instanceof WithStatus) return reply.status(out.status).send(out.body);
         const status = (out as any)?.idempotent_replay ? 200 : (out as any)?.created === false ? 200 : (r.status ?? 200);
@@ -478,6 +526,49 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       },
     });
   }
+
+  // ---------------------------------------------------------------- version control: webhooks, app setup, raw files
+
+  // Webhooks: the raw body is needed for the signature check, so nothing parses it first. Answered within GitHub's
+  // 10 seconds; processing happens after the response.
+  app.register(async (inst) => {
+    inst.removeAllContentTypeParsers();
+    inst.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit: 26 * 1024 * 1024 }, (_req, body, done) => done(null, body));
+    inst.post('/api/v1/git/webhooks/:connection', async (req, reply) => {
+      const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const out = await svc.git.receive((req.params as { connection: string }).connection, req.headers as Record<string, string>, raw);
+      return reply.status(out.status).send(out.body);
+    });
+  });
+
+  // GitHub sends the admin's browser back here after creating the app; the state from manifestStart proves who asked.
+  app.get('/api/v1/git/connections/github/callback', async (req, reply) => {
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    try {
+      const out = await svc.git.manifestCallback(String(q.code ?? ''), String(q.state ?? ''));
+      return reply.redirect(`/git/admin?connected=${encodeURIComponent(out.connection)}`);
+    } catch (e) {
+      const msg = e instanceof DfError ? e.message : 'Setup failed';
+      return reply.redirect(`/git/admin?error=${encodeURIComponent(msg)}`);
+    }
+  });
+
+  // A repo file's bytes (downloads, images). Served as an attachment with nosniff and a sandbox CSP, like attachments.
+  app.get('/api/v1/repos/:id/raw', async (req, reply) => {
+    const actor = await authenticate(bearer(req), req, reply);
+    svc.need(actor, 'read');
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    const { bytes, name } = await svc.git.raw(actor, Number((req.params as { id: string }).id), { ref: q.ref, path: q.path ?? '' } as any);
+    const image = /\.(png|jpe?g|gif|webp)$/i.test(name) && q.download !== '1';
+    const type = image ? `image/${name.toLowerCase().endsWith('jpg') ? 'jpeg' : name.toLowerCase().split('.').pop()}` : 'application/octet-stream';
+    return reply
+      .header('content-type', type)
+      .header('content-disposition', disposition(image ? 'inline' : 'attachment', name))
+      .header('x-content-type-options', 'nosniff')
+      .header('content-security-policy', "default-src 'none'; sandbox")
+      .header('cache-control', 'private, max-age=60')
+      .send(bytes);
+  });
 
   // ---------------------------------------------------------------- attachments: upload and bytes
 
@@ -605,6 +696,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const left = Math.max(0, Number(q.exp) - Math.floor(clockMs() / 1000));
     return sendAttachment(reply, a, variant, q.download === '1', `private, max-age=${left}`);
   });
+
+  // Version control: redeliver missed webhooks, refresh open changes, drain merge queues every 10 minutes.
+  if (opts.sweep !== false) {
+    svc.git.startSweeps();
+    app.addHook('onClose', async () => svc.git.stopSweeps());
+  }
 
   if (store && opts.sweep !== false) {
     const run = () => {

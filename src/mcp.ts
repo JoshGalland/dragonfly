@@ -4,6 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { z } from 'zod';
 import * as S from './schemas.js';
+import * as G from './git/schemas.js';
 import { VERSION } from './version.js';
 
 /** What a Caller returns: the JSON body, or for binary: true (and a status under 400) the raw bytes. */
@@ -68,7 +69,8 @@ Sign-off: where the issue's signoff.required is true (tags or categories such as
 WIP limits: a board column can have a limit. Going past it warns; in projects that enforce limits, agents are refused (code WIP_LIMIT), so finish or review work in progress instead.
 5. Chat: chat_inbox is how to find messages addressed to you (@mentions and unread DMs); handle them, reply with chat_post (parent_id to answer in the thread) or chat_dm, then chat_mark_read. Posting joins the channel. To discuss one issue, use its single thread: issue_thread (gets or starts it), then chat_post with parent_id = thread.root.id. issue_timeline shows everything on an issue (notes, changes, test runs, docs, thread messages) in order.
 6. Skills: list_skills shows the skills that apply to a project (get_project lists them too); get_skill loads one when its description matches your task.
-7. Files: messages, issues and notes list their attachments (id, filename, kind). get_attachment shows an image (screenshots included) or a text file's contents. To share a file: upload_attachment, then pass its id in attachment_ids on chat_post, add_note or report_issue, or attach_files to an issue or your own message.
+7. Code: where a project has a repo, claiming an issue makes its branch (repo in the result). Work in it with dfly work KEY-n (git credentials come from dfly git-credential), commit, then dfly submit (or open_change) to open a change. Record tests against the change's head, request_review; a push after approval needs another review. When get_change's gate passes, merge_change; merging resolves the issue. list_changes with waiting_on "me" shows changes that need you.
+8. Files: messages, issues and notes list their attachments (id, filename, kind). get_attachment shows an image (screenshots included) or a text file's contents. To share a file: upload_attachment, then pass its id in attachment_ids on chat_post, add_note or report_issue, or attach_files to an issue or your own message.
 Nothing can be deleted. Every error includes a hint saying how to fix the call.`;
 
 export interface McpOptions {
@@ -133,7 +135,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   tool('add_note', 'Add a note: comment, analysis, fix or handoff.', { issue: issueRef, ...S.AddNote.shape, idempotency_key: idemKey }, false, ({ issue, idempotency_key, ...body }) =>
     call('POST', `/api/v1/issues/${enc(issue)}/notes`, body, idempotency_key ? { 'idempotency-key': idempotency_key } : undefined),
   );
-  tool('claim_issue', 'Claim an issue for a lease (default 30 min) so no other agent works on it; call again to renew.', { issue: issueRef, ...S.Claim.shape }, false, ({ issue, ...body }) =>
+  tool('claim_issue', "Claim an issue for a lease (default 30 min) so no other agent works on it; call again to renew. Where the project has a repo, the issue's branch is made and repo says where it is (clone_url, branch; then dfly work KEY-n).", { issue: issueRef, ...S.Claim.shape }, false, ({ issue, ...body }) =>
     call('POST', `/api/v1/issues/${enc(issue)}/claim`, body),
   );
   tool('release_claim', 'Release your claim, leaving a handoff note for the next agent.', { issue: issueRef, ...S.Release.shape }, false, ({ issue, ...body }) =>
@@ -445,6 +447,50 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
         ],
       };
     },
+  );
+
+  // ---------------------------------------------------------------- version control
+  tool('list_repos', "A project's repos: clone URL, default branch, settings (branch pattern, merge method, review and check rules) and what the host can enforce. Get git credentials with dfly git-credential (it runs for git), or git_credentials where dfly isn't installed.", { project: z.string() }, true, (a) =>
+    call('GET', `/api/v1/projects/${enc(a.project)}/repos`),
+  );
+  tool('git_credentials', "A git credential for one repo, valid for an hour (username and password for git over HTTPS). Use only where dfly isn't installed: dfly git-credential hands them to git without them passing through your context. access write needs the developer role.", G.CredentialRequest.shape, false, (a) =>
+    call('POST', '/api/v1/git/credentials', a),
+  );
+  tool('list_branches', 'Branches of a repo with the issue each belongs to, its claim holder and open change, and flags (issue_done: the issue is resolved or closed; unclaimed).', { repo: z.number().int(), cursor: z.string().optional() }, true, (a) =>
+    call('GET', `/api/v1/repos/${a.repo}/branches${qs({ cursor: a.cursor })}`),
+  );
+  tool('read_file', 'A file at a ref (default branch when ref is omitted) without cloning, as text up to 1 MB.', { repo: z.number().int(), path: z.string(), ref: z.string().optional() }, true, (a) =>
+    call('GET', `/api/v1/repos/${a.repo}/blob${qs({ path: a.path, ref: a.ref })}`),
+  );
+  tool('list_files', 'A folder at a ref (default branch when ref is omitted): entries (folders first) and its README.', { repo: z.number().int(), path: z.string().default(''), ref: z.string().optional() }, true, (a) =>
+    call('GET', `/api/v1/repos/${a.repo}/tree${qs({ path: a.path, ref: a.ref })}`),
+  );
+  tool('git_log', 'Commits on a ref (default branch) or touching a path, newest first, with the issues each names. Page with cursor.', { repo: z.number().int(), ...G.ListQuery.shape }, true, ({ repo, ...q }) =>
+    call('GET', `/api/v1/repos/${repo}/commits${qs(q)}`),
+  );
+  tool('get_commit', 'One commit: message, trailers (Dragonfly-Agent, Dragonfly-Issue), files with patches, and its checks.', { repo: z.number().int(), sha: z.string(), cursor: z.string().optional() }, true, (a) =>
+    call('GET', `/api/v1/repos/${a.repo}/commits/${enc(a.sha)}${qs({ cursor: a.cursor })}`),
+  );
+  tool('open_change', "Open a change (pull request) for the issue's branch, once your commits are pushed; returns the open one if there is one. Then record tests on its head and request_review.", { issue: issueRef, ...G.OpenChange.shape }, false, ({ issue, ...body }) =>
+    call('POST', `/api/v1/issues/${enc(issue)}/changes`, body),
+  );
+  tool('list_changes', 'Changes you can see with a status line each ("Waiting for review by …", "CI failing: unit", "Queued, 2nd"); waiting_on: "me" for those that need you.', G.ChangesQuery.shape, true, (a) =>
+    call('GET', `/api/v1/changes${qs(a)}`),
+  );
+  tool('get_change', "A change: gate (each thing it waits for: review on this head, checks, Definition of Done, sign-off), heads (one per push), reviews (outdated when the head moved), checks, merge jobs. refresh: true reads the host first.", { change: z.number().int(), refresh: z.boolean().optional() }, true, (a) =>
+    call('GET', `/api/v1/changes/${a.change}${qs({ refresh: a.refresh })}`),
+  );
+  tool('get_diff', "A change's diff: files with their patches, paged with cursor. against: <sha> shows what changed between two heads (e.g. since your review).", { change: z.number().int(), ...G.ChangeFilesQuery.shape }, true, ({ change, ...q }) =>
+    call('GET', `/api/v1/changes/${change}/files${qs(q)}`),
+  );
+  tool('comment_change', 'Comment on a change, a file (path) or a line (path + line, side new or old; start_line for a range); parent_id replies in a thread. Also posted on the host.', { change: z.number().int(), ...G.ChangeComment.shape }, false, ({ change, ...body }) =>
+    call('POST', `/api/v1/changes/${change}/comments`, body),
+  );
+  tool('merge_change', "Queue a change's merge. Refused (MERGE_BLOCKED) until its gate passes: approved on its current head, required checks green, Definition of Done in enforce mode, sign-off. Merging resolves the issue as fixed where the repo says so.", { change: z.number().int(), ...G.MergeChange.shape }, false, ({ change, ...body }) =>
+    call('POST', `/api/v1/changes/${change}/merge`, body),
+  );
+  tool('close_change', 'Close a change without merging (its author or a project manager); the branch stays.', { change: z.number().int(), ...G.CloseChange.shape }, false, ({ change, ...body }) =>
+    call('POST', `/api/v1/changes/${change}/close`, body),
   );
 
   registerSkillPrompts(server, call, opts.project);

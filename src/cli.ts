@@ -7,6 +7,7 @@ import { basename, join, relative, resolve } from 'node:path';
 import { AGENTS, applyInit, findFolderConfig, loadProfiles, parseAgents, planInit, planSync, resolveCredentials, saveProfile, type Agreement, type SyncSkill } from './agentinit.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { buildMcpServer, httpCaller, type Caller, type CallResult } from './mcp.js';
+import * as G from './gitcli.js';
 
 const USAGE = `dfly: Dragonfly client
 Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DRAGONFLY_PROFILE; the nearest .dragonfly.json; the default profile.
@@ -72,6 +73,19 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
   dfly attach <file>... [--to-issue YT-12 | --to-message ID]
               uploads files (screenshots, logs); without a target they wait 24 h for an attachment_ids reference
   dfly download <attachment-id> [-o path]    saves an attachment (default: its file name, in this folder)
+Code (projects with a linked repo; git runs on this machine, Dragonfly hands it short-lived credentials):
+  dfly repos KEY                             the project's repos: clone URL, default branch, settings
+  dfly clone KEY[/repo] [dir]                clones the repo, with dfly as git's credential helper for it
+  dfly work YT-12 [--here] [--repo name] [--ttl 1800]
+              claims the issue, fetches its branch and checks it out in .dragonfly/work/YT-12 (--here: in this folder);
+              sets your commit name and the Dragonfly-Agent / Dragonfly-Issue trailers
+  dfly submit [--draft | --ready] [--review [--note ..]] [--merge]
+              in an issue branch: pushes it and opens (or updates) its change; --review asks for a review, --merge queues the merge
+  dfly change [ID | YT-12]                   a change and its gate (default: this branch's)
+  dfly changes [--project YT] [--waiting] [--state open|merged|closed]
+  dfly test-run [--name "unit"] -- npm test  runs the command and records the result against this branch's head commit
+  dfly tidy [--dry-run]                      removes work folders of merged or resolved issues that hold nothing unpushed
+  dfly git-credential get                    (git calls this; you don't)
   dfly mcp          run an MCP server on stdio that talks to DRAGONFLY_URL`;
 
 const { values: o, positionals } = parseArgs({
@@ -94,6 +108,7 @@ const { values: o, positionals } = parseArgs({
     wip: { type: 'string' }, 'done-mode': { type: 'string' }, rule: { type: 'string' }, 'signoff-tags': { type: 'string' }, 'signoff-categories': { type: 'string' },
     override: { type: 'string' }, close: { type: 'boolean' }, 'wip-mode': { type: 'string' }, 'require-ready': { type: 'string' }, 'no-sync': { type: 'boolean' }, force: { type: 'boolean' }, archived: { type: 'boolean' },
     days: { type: 'string' }, tz: { type: 'string' },
+    here: { type: 'boolean' }, draft: { type: 'boolean' }, merge: { type: 'boolean' }, repo: { type: 'string' }, waiting: { type: 'boolean' }, state: { type: 'string' },
     file: { type: 'string', multiple: true }, cursor: { type: 'string' }, desc: { type: 'boolean' }, channel: { type: 'string' }, newest: { type: 'boolean' }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
   },
 });
@@ -235,6 +250,11 @@ async function main() {
   const { url, token } = resolveCredentials({ profile: o.profile });
   const call = httpCaller(url, token);
 
+  if (cmd === 'git-credential') {
+    process.exitCode = await G.credentialHelper(call, a1);
+    return;
+  }
+
   if (cmd === 'mcp') {
     const project = o.project ?? findFolderConfig(process.cwd())?.config.project;
     await buildMcpServer(call, { localFiles: true, project }).connect(new StdioServerTransport());
@@ -250,6 +270,7 @@ async function main() {
   };
 
   const ttl = num(o.ttl);
+  const gitOpts = { profile: o.profile, here: o.here, ready: o.ready, draft: o.draft, review: o.review, merge: o.merge, note: o.note, name: o.name, repo: o.repo, dryRun: o['dry-run'], ttl };
   const req: Record<string, () => Promise<CallResult>> = {
     whoami: () => call('GET', '/api/v1/me'),
     projects: () => call('GET', '/api/v1/projects'),
@@ -397,6 +418,14 @@ async function main() {
       const hit = res.json.skills[0];
       return hit ? { status: 200, json: hit } : { status: 404, json: { error: { code: 'NOT_FOUND', message: `Skill '${o.name}' not found`, hint: 'List skills with dfly skills.' } } };
     },
+    repos: () => call('GET', `/api/v1/projects/${enc(need(a1 ?? o.project, 'project key'))}/repos`),
+    clone: () => G.clone(call, need(a1, 'project key (KEY or KEY/repo)'), a2, gitOpts),
+    work: () => G.work(call, need(a1, 'issue key'), gitOpts, url),
+    submit: () => G.submit(call, gitOpts),
+    change: () => G.change(call, a1),
+    changes: () => call('GET', `/api/v1/changes${qs({ project: o.project, waiting_on: o.waiting ? 'me' : undefined, state: o.state, limit: o.limit })}`),
+    'test-run': () => G.testRun(call, positionals.slice(1), gitOpts),
+    tidy: () => G.tidy(call, gitOpts),
     events: () => call('GET', `/api/v1/events${qs({ after: o.after, project: o.project, limit: o.limit })}`),
     summary: () => call('GET', `/api/v1/summary${qs({ project: o.project })}`),
     factory: () => call('GET', `/api/v1/factory${qs({ project: need(a1 ?? o.project, 'project key'), days: o.days, tz: o.tz })}`),

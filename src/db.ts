@@ -535,6 +535,193 @@ const MIGRATIONS: string[] = [
   ALTER TABLE projects ADD COLUMN github_repo TEXT;
   ALTER TABLE projects ADD COLUMN github_default_branch TEXT;
   `,
+  // 0.14.0 version control (planning/version-control.md): git hosts reached through a provider (GitHub first), the
+  // project's repos, branches made for issues, changes (pull requests) with every head they had, comments, checks,
+  // commits that name issues, Dragonfly's merge queue, the log of short-lived git credentials handed to agents (never
+  // the secret), and the webhook inbox. Reviews and test runs can point at a change and the head they were about.
+  `
+  CREATE TABLE git_connections (
+    id INTEGER PRIMARY KEY,
+    provider TEXT NOT NULL,
+    name TEXT NOT NULL UNIQUE,
+    config TEXT NOT NULL DEFAULT '{}',
+    secret_ref TEXT,
+    health TEXT NOT NULL DEFAULT '{}',
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    archived_at TEXT
+  );
+  CREATE TABLE repos (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    connection_id INTEGER NOT NULL REFERENCES git_connections(id),
+    external_id TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    name TEXT NOT NULL COLLATE NOCASE,
+    default_branch TEXT NOT NULL,
+    visibility TEXT NOT NULL,
+    sha_format TEXT NOT NULL DEFAULT 'sha1',
+    settings TEXT NOT NULL DEFAULT '{}',
+    capabilities TEXT NOT NULL DEFAULT '{}',
+    health TEXT NOT NULL DEFAULT '{}',
+    last_synced_at TEXT,
+    archived_at TEXT,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    UNIQUE (project_id, name),
+    UNIQUE (connection_id, external_id)
+  );
+  CREATE TABLE issue_branches (
+    id INTEGER PRIMARY KEY,
+    issue_id INTEGER NOT NULL REFERENCES issues(id),
+    repo_id INTEGER NOT NULL REFERENCES repos(id),
+    name TEXT NOT NULL,
+    base_sha TEXT NOT NULL,
+    head_sha TEXT,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    archived_at TEXT
+  );
+  CREATE UNIQUE INDEX issue_branches_live ON issue_branches (repo_id, name) WHERE archived_at IS NULL;
+  CREATE INDEX issue_branches_issue ON issue_branches (issue_id);
+  CREATE TABLE changes (
+    id INTEGER PRIMARY KEY,
+    repo_id INTEGER NOT NULL REFERENCES repos(id),
+    issue_id INTEGER REFERENCES issues(id),
+    external_id TEXT NOT NULL,
+    url TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    target_branch TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    author_id INTEGER REFERENCES users(id),
+    author_external TEXT,
+    state TEXT NOT NULL,
+    head_sha TEXT NOT NULL,
+    base_sha TEXT NOT NULL,
+    mergeable TEXT NOT NULL DEFAULT 'unknown',
+    additions INTEGER NOT NULL DEFAULT 0,
+    deletions INTEGER NOT NULL DEFAULT 0,
+    files_changed INTEGER NOT NULL DEFAULT 0,
+    merged_sha TEXT,
+    merged_by INTEGER REFERENCES users(id),
+    merged_at TEXT,
+    closed_at TEXT,
+    revision INTEGER NOT NULL DEFAULT 1,
+    synced_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (repo_id, external_id)
+  );
+  CREATE INDEX changes_issue ON changes (issue_id, id);
+  CREATE INDEX changes_state ON changes (repo_id, state, updated_at);
+  CREATE INDEX changes_head ON changes (repo_id, head_sha);
+  CREATE TABLE change_heads (
+    id INTEGER PRIMARY KEY,
+    change_id INTEGER NOT NULL REFERENCES changes(id),
+    number INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    base_sha TEXT NOT NULL,
+    seen_at TEXT NOT NULL,
+    UNIQUE (change_id, number)
+  );
+  CREATE TABLE change_comments (
+    id INTEGER PRIMARY KEY,
+    change_id INTEGER NOT NULL REFERENCES changes(id),
+    head_sha TEXT NOT NULL,
+    parent_id INTEGER REFERENCES change_comments(id),
+    path TEXT,
+    line INTEGER,
+    start_line INTEGER,
+    side TEXT CHECK (side IN ('old', 'new')),
+    body TEXT NOT NULL,
+    author_id INTEGER REFERENCES users(id),
+    author_external TEXT,
+    external_id TEXT,
+    resolved_by INTEGER REFERENCES users(id),
+    resolved_at TEXT,
+    created_at TEXT NOT NULL,
+    edited_at TEXT
+  );
+  CREATE INDEX change_comments_change ON change_comments (change_id, id);
+  CREATE UNIQUE INDEX change_comments_external ON change_comments (change_id, external_id) WHERE external_id IS NOT NULL;
+  CREATE TABLE change_checks (
+    id INTEGER PRIMARY KEY,
+    change_id INTEGER NOT NULL REFERENCES changes(id),
+    head_sha TEXT NOT NULL,
+    name TEXT NOT NULL,
+    source TEXT NOT NULL,
+    status TEXT NOT NULL,
+    conclusion TEXT,
+    url TEXT,
+    external_id TEXT,
+    summary TEXT,
+    started_at TEXT,
+    completed_at TEXT,
+    UNIQUE (change_id, head_sha, name, source)
+  );
+  CREATE TABLE commit_issue_refs (
+    repo_id INTEGER NOT NULL REFERENCES repos(id),
+    sha TEXT NOT NULL,
+    issue_id INTEGER NOT NULL REFERENCES issues(id),
+    branch TEXT,
+    author_name TEXT NOT NULL,
+    message_head TEXT NOT NULL,
+    url TEXT,
+    committed_at TEXT NOT NULL,
+    PRIMARY KEY (repo_id, sha, issue_id)
+  );
+  CREATE INDEX commit_issue_refs_issue ON commit_issue_refs (issue_id, committed_at);
+  CREATE TABLE merge_jobs (
+    id INTEGER PRIMARY KEY,
+    change_id INTEGER NOT NULL REFERENCES changes(id),
+    repo_id INTEGER NOT NULL REFERENCES repos(id),
+    head_sha TEXT NOT NULL,
+    method TEXT NOT NULL,
+    state TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    override_reason TEXT,
+    queued_by INTEGER NOT NULL REFERENCES users(id),
+    queued_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT
+  );
+  CREATE INDEX merge_jobs_repo ON merge_jobs (repo_id, state, id);
+  CREATE INDEX merge_jobs_change ON merge_jobs (change_id, id);
+  CREATE TABLE git_credentials (
+    id INTEGER PRIMARY KEY,
+    repo_id INTEGER NOT NULL REFERENCES repos(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    token_id INTEGER REFERENCES api_tokens(id),
+    access TEXT NOT NULL,
+    workflows INTEGER NOT NULL DEFAULT 0,
+    fingerprint TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX git_credentials_user ON git_credentials (user_id, expires_at);
+  CREATE INDEX git_credentials_token ON git_credentials (token_id, expires_at);
+  CREATE TABLE provider_deliveries (
+    id INTEGER PRIMARY KEY,
+    connection_id INTEGER NOT NULL REFERENCES git_connections(id),
+    delivery_id TEXT NOT NULL,
+    event TEXT NOT NULL,
+    action TEXT,
+    repo_external_id TEXT,
+    payload TEXT NOT NULL,
+    state TEXT NOT NULL,
+    error TEXT,
+    received_at TEXT NOT NULL,
+    processed_at TEXT,
+    UNIQUE (connection_id, delivery_id)
+  );
+  CREATE INDEX provider_deliveries_state ON provider_deliveries (state, id);
+  ALTER TABLE reviews ADD COLUMN change_id INTEGER REFERENCES changes(id);
+  ALTER TABLE reviews ADD COLUMN head_sha TEXT;
+  ALTER TABLE test_runs ADD COLUMN change_id INTEGER REFERENCES changes(id);
+  ALTER TABLE test_runs ADD COLUMN source TEXT NOT NULL DEFAULT 'agent';
+  `,
 ];
 
 export function openDb(path: string): DB {

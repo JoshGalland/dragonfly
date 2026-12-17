@@ -40,8 +40,15 @@ export async function setup(opts: Partial<AppOptions> = {}) {
   return { app, db, clock, svc, admin, asAdmin, client, member, filesDir };
 }
 
+/** SQL that undoes the 0.14.0 migration (version control). */
+export const UNDO_0140 =
+  'ALTER TABLE test_runs DROP COLUMN source; ALTER TABLE test_runs DROP COLUMN change_id; ALTER TABLE reviews DROP COLUMN head_sha; ALTER TABLE reviews DROP COLUMN change_id; ' +
+  'DROP TABLE provider_deliveries; DROP TABLE git_credentials; DROP TABLE merge_jobs; DROP TABLE commit_issue_refs; DROP TABLE change_checks; ' +
+  'DROP TABLE change_comments; DROP TABLE change_heads; DROP TABLE changes; DROP TABLE issue_branches; DROP TABLE repos; DROP TABLE git_connections; ';
+
 /** SQL that undoes the 0.13.0 migration (the project's GitHub repository and default branch). */
-export const UNDO_0130 = 'ALTER TABLE projects DROP COLUMN github_repo; ALTER TABLE projects DROP COLUMN github_default_branch; ';
+export const UNDO_0130 =
+  UNDO_0140 + 'ALTER TABLE projects DROP COLUMN github_repo; ALTER TABLE projects DROP COLUMN github_default_branch; ';
 
 /** SQL that undoes the 0.12.0 migration (and the later ones) (Definition of Done settings, sign-off settings and sign-offs). */
 export const UNDO_0120 =

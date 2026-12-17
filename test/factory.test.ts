@@ -432,10 +432,10 @@ describe('GET /factory', () => {
 describe('project GitHub setting', () => {
   it('the migration adds the columns to existing projects, empty', async () => {
     const { db, asAdmin } = await setup({ github: null });
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(20);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(21);
     db.exec(UNDO_0130 + 'PRAGMA user_version = 19;');
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(20);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(21);
     expect((await asAdmin('GET', '/projects/YT')).body.github).toEqual({ repo: null, default_branch: null });
   });
 

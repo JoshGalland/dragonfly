@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { z } from 'zod';
-import { tx, type DB } from './db.js';
+import { afterCommit, tx, type DB } from './db.js';
 import {
   ADMIN_LEVEL, CANONICAL_LINKS, DONE_RULES, DONE_STATUSES, LINK_INVERSE, OPEN_STATUSES, PRIORITIES, ROLES, SEVERITIES, WIP_STATUSES, WORKFLOW,
   rankSql, roleName, type DoneMode, type DoneRule, type LinkType, type RoleName, type Scope, type Status, type VERIFICATION_STATES, type WipMode,
@@ -16,6 +16,7 @@ import { AttachmentService } from './attachments.js';
 import { MARK_CLOSE, MARK_OPEN, ftsQuery, hasMark, parseSnippet } from './search.js';
 import { FactoryService } from './factory.js';
 import { SkillService } from './skills.js';
+import { GitService } from './git/service.js';
 
 /** An Idempotency-Key bound to the request it came with. */
 export interface IdemKey {
@@ -51,6 +52,9 @@ export interface Actor {
 }
 
 type Row = Record<string, any>;
+
+/** Events version control writes itself: they never refresh the Dragonfly check (it wrote them). */
+const GIT_EVENTS = new Set(['branch_created', 'branch_archived', 'change_opened', 'change_updated', 'change_closed', 'change_merged', 'change_linked', 'change_commented', 'merge_queued', 'merge_failed', 'merge_gate_overridden', 'merged_outside', 'check_failed', 'branch_push_by_non_owner', 'resolve_on_merge_failed', 'review_import_failed', 'claimed', 'claim_renewed', 'claim_released']);
 
 /** A non-fatal note on a successful call, e.g. resolving without a verified test or going past a WIP limit. */
 export interface Warning {
@@ -115,6 +119,8 @@ export class Service {
   readonly skills: SkillService;
   /** The Factory view: a project's work as a flow (src/factory.ts). buildApp gives it a GitHub client. */
   factory: FactoryService;
+  /** Version control: repos, branches per issue, changes, the merge queue (src/git/service.ts). */
+  readonly git: GitService;
 
   constructor(
     private db: DB,
@@ -125,6 +131,7 @@ export class Service {
     this.attachments = new AttachmentService(db, now, this);
     this.skills = new SkillService(db, now, this);
     this.factory = new FactoryService(db, now, this);
+    this.git = new GitService(db, now, this);
   }
 
   private ts() {
@@ -379,6 +386,7 @@ export class Service {
     const t = this.db.prepare('SELECT * FROM api_tokens WHERE id = ?').get(id) as Row | undefined;
     if (!t || (t.user_id !== actor.id && !actor.isAdmin)) throw notFound('Token', String(id));
     this.db.prepare('UPDATE api_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?').run(this.ts(), id);
+    this.git.revokeFor(t.user_id, id);
     return { id, revoked: true };
   }
 
@@ -689,6 +697,66 @@ export class Service {
     this.db
       .prepare('INSERT INTO events (issue_id, project_id, actor_id, type, field, old_value, new_value, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(issueId, projectId, actor.id, type, field, str(oldV), str(newV), data === undefined ? null : JSON.stringify(data), this.ts());
+    // Anything that can move an issue's merge gate (reviews, tests, docs, sign-off, fields) refreshes the Dragonfly check.
+    if (issueId !== null && !GIT_EVENTS.has(type)) {
+      const id = issueId;
+      afterCommit(() => this.git.issueChanged(id));
+    }
+  }
+
+  /** The id of an API token (for logging which token asked for a git credential); null for sign-ins. */
+  tokenIdFor(token: string | undefined): number | null {
+    if (!token || !token.startsWith('dfly_')) return null;
+    return ((this.db.prepare('SELECT id FROM api_tokens WHERE hash = ?').get(sha256(token)) as Row | undefined)?.id as number | undefined) ?? null;
+  }
+
+  /** An event on an issue (or the project when issueId is null) from version control. */
+  gitEvent(actor: Actor, projectId: number, issueId: number | null, type: string, data: Record<string, unknown>) {
+    this.event(actor, projectId, issueId, type, null, null, null, data);
+  }
+
+  /** The Definition of Done and sign-off state of one issue, by id. */
+  issueQuality(issueId: number) {
+    const r = this.db.prepare('SELECT project_id, number FROM issues WHERE id = ?').get(issueId) as Row | undefined;
+    return r ? (this.qualityOf(r.project_id, [r.number]).get(r.number) ?? null) : null;
+  }
+
+  /** A CI check's result as a test run on the issue (source ci), recorded by Dragonfly. */
+  recordCiRun(issueId: number, run: { name: string; result: 'pass' | 'fail' | 'skipped'; commit_sha: string; change_id: number; output: string }) {
+    const sys = this.git['system']();
+    const out = this.recordTest(sys, String(issueId), { name: run.name, result: run.result, kind: 'integration', commit_sha: run.commit_sha, output: run.output || undefined } as In<typeof S.RecordTest>);
+    this.db.prepare("UPDATE test_runs SET source = 'ci', change_id = ? WHERE id = ?").run(run.change_id, out.run.id);
+    return out;
+  }
+
+  /** A change merged: its commit becomes the issue's commit_sha. */
+  recordMergeCommit(actor: Actor, issueId: number, sha: string) {
+    tx(this.db, () => {
+      const row = this.db.prepare('SELECT * FROM issues WHERE id = ?').get(issueId) as Row;
+      if (row.commit_sha === sha) return;
+      this.db.prepare('UPDATE issues SET commit_sha = ? WHERE id = ?').run(sha, issueId);
+      this.event(actor, row.project_id, issueId, 'updated', 'commit_sha', row.commit_sha, sha);
+      this.touch(issueId);
+    });
+  }
+
+  /**
+   * Resolve an issue as fixed because its change merged. The merge already passed the review gate, so this doesn't
+   * decide a review; the Definition of Done and sign-off still apply (refusals come back as errors for the caller to report).
+   */
+  resolveMerged(actor: Actor, ref: string, input: { commit_sha?: string; override_reason?: string }) {
+    return tx(this.db, () => {
+      const { row, project } = this.issueRow(actor, ref);
+      if (DONE_STATUSES.includes(row.status)) return this.getIssue(actor, String(row.id));
+      if (!WORKFLOW[row.status as Status].includes('resolved'))
+        throw conflict('INVALID_TRANSITION', `Can't resolve from ${row.status}`, 'Move it to a status that can be resolved first.');
+      const open = this.db.prepare('SELECT id FROM reviews WHERE issue_id = ? AND decided_at IS NULL').get(row.id) as Row | undefined;
+      if (open) this.db.prepare("UPDATE reviews SET outcome = 'withdrawn', note = 'Merged', decided_at = ? WHERE id = ?").run(this.ts(), open.id);
+      return this.moveStatus(actor, row, project, { status: 'resolved', resolution: 'fixed', commit_sha: input.commit_sha, override_reason: input.override_reason } as any, {
+        clearClaim: true,
+        chatLine: `${row.project_key}-${row.number} resolved as fixed: its change merged.`,
+      });
+    });
   }
 
   /**
@@ -727,8 +795,10 @@ export class Service {
     SELECT i.*, p.key AS project_key, p.require_ready AS project_require_ready, r.username AS reporter, h.username AS handler, h.kind AS handler_kind,
       p.done_mode AS project_done_mode, p.done_rules AS project_done_rules, p.signoff_tags AS project_signoff_tags, p.signoff_categories AS project_signoff_categories,
       (SELECT count(*) FROM issue_docs dd WHERE dd.issue_id = i.id) AS doc_count,
-      (SELECT ar.decided_at || '|' || au.username FROM reviews ar JOIN users au ON au.id = ar.reviewer_id
+      (SELECT ar.decided_at || '|' || au.username || '|' || coalesce(ar.head_sha, '') FROM reviews ar JOIN users au ON au.id = ar.reviewer_id
          WHERE ar.issue_id = i.id AND ar.outcome = 'approved' ORDER BY ar.id DESC LIMIT 1) AS approved_review,
+      (SELECT ch.id || '|' || ch.state || '|' || ch.head_sha || '|' || coalesce(ch.merged_at, '') FROM changes ch
+         WHERE ch.issue_id = i.id AND ch.state <> 'closed' ORDER BY ch.state = 'merged', ch.id DESC LIMIT 1) AS change_info,
       (SELECT max(cr.run_at) FROM test_runs cr JOIN issue_tests ct ON ct.id = cr.test_id WHERE ct.issue_id = i.id AND cr.commit_sha IS NOT NULL) AS commit_run_at,
       so.id AS signoff_id, so.action AS signoff_action, so.note AS signoff_note, so.requested_at AS signoff_requested_at, sor.username AS signoff_requester,
       so.outcome AS signoff_outcome, sod.username AS signoff_decider, so.decision_note AS signoff_decision_note, so.decided_at AS signoff_decided_at,
@@ -876,6 +946,8 @@ export class Service {
       signoffs: this.signoffsFor(row.id),
       /** Whether you can approve or decline its sign-off: a person (not an agent) who manages the project. */
       can_sign_off: this.canSignOff(actor, row.project_id),
+      /** Branches, changes and commits for it, when its project has a repo. */
+      code: this.git.issueCode(row.id),
     };
   }
 
@@ -1608,10 +1680,31 @@ export class Service {
               : { rule, ok: false, detail: 'No commit recorded' },
         );
       } else if (rule === 'reviewed') {
-        const [at, by] = String(row.approved_review ?? '|').split('|');
+        const [at, by, head] = String(row.approved_review ?? '||').split('|');
+        const [, chState, chHead] = String(row.change_info ?? '').split('|');
+        // With a change, the approval must be on its current head (a merged change's last head counts).
+        const stale = !!chHead && !!head && head !== chHead && chState !== 'merged';
         if (extra.approver) out.push({ rule, ok: true, detail: `Approved by ${extra.approver}` });
+        else if (at && at >= cycle.at && stale) out.push({ rule, ok: false, detail: `Approved by ${by} before the latest commits` });
         else if (at && at >= cycle.at) out.push({ rule, ok: true, detail: `Approved by ${by}` });
         else out.push({ rule, ok: false, detail: 'Not reviewed by someone else yet' });
+      } else if (rule === 'change_merged') {
+        const merged = this.db.prepare("SELECT external_id, merged_at FROM changes WHERE issue_id = ? AND state = 'merged' AND coalesce(merged_at, updated_at) >= ? ORDER BY id DESC").get(row.id, cycle.at) as Row | undefined;
+        out.push(merged ? { rule, ok: true, detail: `Change #${merged.external_id} merged` } : { rule, ok: false, detail: row.change_info ? 'Its change is not merged yet' : 'No change for it yet' });
+      } else if (rule === 'checks_passing') {
+        const [chId, , chHead] = String(row.change_info ?? '').split('|');
+        if (!chId) out.push({ rule, ok: false, detail: 'No change, so no checks' });
+        else {
+          const checks = this.db.prepare("SELECT name, status, conclusion FROM change_checks WHERE change_id = ? AND head_sha = ? AND source <> 'dragonfly'").all(Number(chId), chHead ?? "") as Row[];
+          const bad = checks.filter((c) => c.status === 'completed' && !['success', 'neutral', 'skipped'].includes(c.conclusion));
+          const running = checks.filter((c) => c.status !== 'completed');
+          out.push(
+            bad.length ? { rule, ok: false, detail: `Failing: ${bad.map((c) => c.name).join(', ')}` }
+            : running.length ? { rule, ok: false, detail: `Still running: ${running.map((c) => c.name).join(', ')}` }
+            : checks.length ? { rule, ok: true, detail: `${checks.length} ${checks.length === 1 ? 'check' : 'checks'} passed` }
+            : { rule, ok: false, detail: 'No checks reported' },
+          );
+        }
       } else {
         const n = Number(row.doc_count ?? 0);
         out.push(n ? { rule, ok: true, detail: `${n} ${n === 1 ? 'doc' : 'docs'} linked` } : { rule, ok: false, detail: 'No documentation linked' });
@@ -1629,6 +1722,10 @@ export class Service {
         return 'Give commit_sha when resolving, or record a test run with commit_sha.';
       case 'reviewed':
         return 'Ask for a review with request_review; someone who did not do the work approves it.';
+      case 'change_merged':
+        return 'Open a change for the issue branch (open_change), get it reviewed, then merge it (merge_change).';
+      case 'checks_passing':
+        return "Fix what the change's failing checks report and push again; get_change lists them.";
       default:
         return 'Link the docs you wrote or updated with add_doc.';
     }
@@ -1649,7 +1746,7 @@ export class Service {
     if (check.mode === 'warn')
       return failing.map((c) => {
         if (c.rule === 'tests_verified') return this.unverifiedWarning(key, verification);
-        const code = { commit_recorded: 'NO_COMMIT', reviewed: 'NOT_REVIEWED', docs_linked: 'NO_DOCS' }[c.rule as Exclude<DoneRule, 'tests_verified'>];
+        const code = { commit_recorded: 'NO_COMMIT', reviewed: 'NOT_REVIEWED', docs_linked: 'NO_DOCS', change_merged: 'NOT_MERGED', checks_passing: 'CHECKS_FAILING' }[c.rule as Exclude<DoneRule, 'tests_verified'>];
         return { code, message: `Resolved as fixed, but the Definition of Done isn't met: ${c.detail.toLowerCase()}`, hint: this.doneHint(key, c) };
       });
     const mayOverride = this.canSignOff(actor, project.id);
@@ -1965,6 +2062,14 @@ export class Service {
     });
   }
 
+  /** Point a review at the issue's active change and its current head; returns that change, if any. */
+  private bindReview(reviewId: number, issueId: number): Row | null {
+    const ch = this.db.prepare("SELECT * FROM changes WHERE issue_id = ? AND state IN ('draft','open','queued','merged') ORDER BY state = 'merged', id DESC LIMIT 1").get(issueId) as Row | undefined;
+    if (!ch) return null;
+    this.db.prepare('UPDATE reviews SET change_id = ?, head_sha = ? WHERE id = ?').run(ch.id, ch.head_sha, reviewId);
+    return ch;
+  }
+
   private startReview(actor: Actor, row: Row, project: Row, note: string) {
     const key = `${row.project_key}-${row.number}`;
     const now = this.ts();
@@ -1979,6 +2084,7 @@ export class Service {
       .prepare('INSERT INTO reviews (issue_id, requested_by, author_handler_id, request_note, requested_at) VALUES (?, ?, ?, ?, ?)')
       .run(row.id, actor.id, row.handler_id ?? null, note, now);
     const reviewId = Number(r.lastInsertRowid);
+    this.bindReview(reviewId, row.id);
     this.db.prepare("UPDATE issues SET status = 'review', status_changed_at = ?, claim_user_id = NULL, claim_expires_at = NULL WHERE id = ?").run(now, row.id);
     this.event(actor, project.id, row.id, 'status_changed', 'status', row.status, 'review');
     const released = row.claim_user_id && row.claim_expires_at > now ? row.claim_holder : null;
@@ -2036,7 +2142,20 @@ export class Service {
     }
     const outcome = verdict === 'approve' ? 'approved' : 'changes_requested';
     this.db.prepare('UPDATE reviews SET reviewer_id = ?, outcome = ?, note = ?, decided_at = ? WHERE id = ?').run(actor.id, outcome, input.note, now, reviewId);
-    this.event(actor, project.id, row.id, 'review_submitted', 'review', null, outcome, { review_id: reviewId, verdict, note: input.note });
+    const change = this.bindReview(reviewId, row.id);
+    this.event(actor, project.id, row.id, 'review_submitted', 'review', null, outcome, { review_id: reviewId, verdict, note: input.note, ...(change ? { change_id: change.id, head_sha: change.head_sha } : {}) });
+    // Approving work whose change isn't merged yet: the issue stays in review, approved at this head, until the merge
+    // resolves it (a new push makes the approval stale and asks for another review).
+    const fixing = !input.resolution || input.resolution === 'fixed';
+    if (verdict === 'approve' && change && change.state !== 'merged' && fixing) {
+      this.db.prepare('UPDATE issues SET claim_user_id = NULL, claim_expires_at = NULL WHERE id = ?').run(row.id);
+      this.chat.postIssueStatus(actor, row.id, `${key} approved by ${actor.username} at ${String(change.head_sha).slice(0, 12)}; it resolves when change #${change.external_id} merges.`);
+      this.touchUpdated(row.id);
+      return {
+        ...this.getIssue(actor, String(row.id)),
+        next_step: `Approved. Merge change #${change.external_id} (merge_change with change ${change.id}); merging resolves ${key}.`,
+      };
+    }
     if (verdict === 'approve') {
       const resolution = input.resolution ?? (['open', 'reopened'].includes(row.resolution) ? 'fixed' : row.resolution);
       return this.moveStatus(actor, row, project, {
@@ -2455,7 +2574,8 @@ export class Service {
         `(p.require_ready = 0 OR ${this.readySql})`,
         assignedFull.length ? `(i.status = 'assigned' OR i.project_id NOT IN (${marks(assignedFull.length)}))` : '1',
       ].join(' AND ');
-      const reviewJob = `i.status = 'review' AND NOT EXISTS (SELECT 1 FROM reviews rv2 WHERE rv2.issue_id = i.id AND rv2.decided_at IS NULL AND (rv2.requested_by = ? OR rv2.author_handler_id = ?))`;
+      const awaitingMerge = `EXISTS (SELECT 1 FROM reviews ra JOIN changes ch ON ch.id = ra.change_id WHERE ra.id = (SELECT max(id) FROM reviews WHERE issue_id = i.id) AND ra.outcome = 'approved' AND ch.state IN ('draft','open','queued'))`;
+      const reviewJob = `i.status = 'review' AND NOT ${awaitingMerge} AND NOT EXISTS (SELECT 1 FROM reviews rv2 WHERE rv2.issue_id = i.id AND rv2.decided_at IS NULL AND (rv2.requested_by = ? OR rv2.author_handler_id = ?))`;
       const workArgs = assignedFull.map((p) => p.id);
       const reviewArgs = [actor.id, actor.id];
 
