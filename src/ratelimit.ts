@@ -101,8 +101,8 @@ export class WindowCounter {
     private windowMs = 60_000,
   ) {}
 
-  /** Count a hit; returns the seconds to wait when the key is over the limit, else 0. */
-  hit(key: string): number {
+  /** Count `n` hits (default 1); returns the seconds to wait when the key is over the limit, else 0. */
+  hit(key: string, n = 1): number {
     const t = this.now();
     let w = this.hits.get(key);
     if (!w || t - w.start >= this.windowMs) {
@@ -110,7 +110,7 @@ export class WindowCounter {
       w = { start: t, n: 0 };
       this.hits.set(key, w);
     }
-    w.n++;
+    w.n += n;
     return w.n > this.limit ? Math.max(1, Math.ceil((w.start + this.windowMs - t) / 1000)) : 0;
   }
 }

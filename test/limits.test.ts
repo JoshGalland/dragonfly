@@ -52,6 +52,45 @@ describe('per-IP protection', () => {
     expect((await me('2001:db8:1:2::1')).statusCode).toBe(200);
   });
 
+  it('percent-encoded, doubled-slash or upper-case spellings of /api and /mcp still count; /healthz stays exempt', async () => {
+    const { app, admin } = await setup({ limits: { perMinute: 3, authFailures: 0, lockoutMinutes: 5 } });
+    const hit = (url: string, method: 'GET' | 'POST' = 'GET', ip = '198.51.100.20') =>
+      app.inject({ method, url, headers: from(ip, admin), ...(method === 'POST' ? { payload: {} } : {}) });
+    // The encoded path reaches the real route (so it must be counted the same way).
+    expect((await hit('/%61pi/v1/me')).statusCode).toBe(200);
+    expect((await hit('/%61%70%69/v1/me')).statusCode).toBe(200);
+    expect((await hit('//api/v1/me')).statusCode).not.toBe(429);
+    const over = await hit('/%61pi/v1/me');
+    expect(over.statusCode).toBe(429);
+    expect(over.json().error.code).toBe('RATE_LIMITED');
+    for (const url of ['/%6dcp', '/api/v1/chat/stream', '/%61pi/v1/chat/stream', '/API/v1/me', '/%2561pi/v1/me'])
+      expect((await hit(url, url.includes('cp') ? 'POST' : 'GET')).statusCode).toBe(429);
+    expect((await hit('/healthz')).statusCode).toBe(200);
+    expect((await hit('/%68ealthz')).statusCode).toBe(200);
+    // Unauthenticated encoded calls are refused and counted like /api.
+    const anon = (ip: string) => app.inject({ method: 'GET', url: '/%61pi/v1/me', headers: from(ip) });
+    expect((await anon('198.51.100.21')).statusCode).toBe(401);
+    for (let i = 0; i < 2; i++) await anon('198.51.100.21');
+    expect((await anon('198.51.100.21')).statusCode).toBe(429);
+  });
+
+  it('a JSON-RPC batch to /mcp counts once per message', async () => {
+    const { app, admin } = await setup({ limits: { perMinute: 5, authFailures: 0, lockoutMinutes: 5 } });
+    const msg = (id: number) => ({ jsonrpc: '2.0', id, method: 'tools/list', params: {} });
+    const post = (payload: unknown, ip = '198.51.100.30') =>
+      app.inject({
+        method: 'POST', url: '/mcp', payload: payload as any,
+        headers: { ...from(ip, admin), 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      });
+    expect((await post([msg(1), msg(2), msg(3)])).statusCode).not.toBe(429); // 3 of 5
+    const over = await post([msg(4), msg(5), msg(6)]); // would be 6
+    expect(over.statusCode).toBe(429);
+    expect(over.json().error.hint).toMatch(/smaller batches/);
+    expect((await post(msg(7), '198.51.100.31')).statusCode).toBe(200); // a single message elsewhere is fine
+    const big = Array.from({ length: 6 }, (_, i) => msg(i));
+    expect((await post(big, '198.51.100.32')).statusCode).toBe(429);
+  });
+
   it('a spoofed X-Forwarded-For does not dodge the limit when CF-Connecting-IP is set', async () => {
     const { app, admin } = await setup({ limits: { perMinute: 2, authFailures: 0, lockoutMinutes: 5 } });
     const codes = [];

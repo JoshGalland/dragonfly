@@ -207,6 +207,22 @@ const defaultWebRoot = () => {
   return existsSync(join(dir, 'index.html')) ? dir : null;
 };
 
+/** API and MCP paths, which count against the per-IP rate limit. */
+const LIMITED_PATH = /^\/(api|mcp)(\/|$)/;
+
+/** A request path as the limiter sees it: query dropped, percent-decoded, repeated slashes collapsed, lowercased. */
+export function limitPath(url: string): string {
+  let path = url.split('?')[0]!;
+  for (let i = 0; i < 3 && path.includes('%'); i++) {
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      break;
+    }
+  }
+  return path.replace(/\/{2,}/g, '/').toLowerCase();
+}
+
 /** Paths the web UI never claims. */
 const SERVER_PATH = /^\/(api|mcp|healthz|docs)(\/|$|\?)/;
 
@@ -289,12 +305,15 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     : csp;
   app.addHook('onRequest', async (req, reply) => {
     if (internal(req)) return;
-    const path = req.url.split('?')[0]!;
-    if (path === '/healthz') return;
+    const route = req.routeOptions.url;
+    const path = limitPath(req.url);
+    if (route === '/healthz' || (route === undefined && path === '/healthz')) return;
     const ip = clientIp(req, ipMode);
     if (blocks.blocked(ip))
       throw new DfError(403, 'IP_BLOCKED', 'Requests from this address are blocked', 'Contact the Dragonfly administrator.');
-    if (perIp && /^\/(api|mcp)(\/|$)/.test(path)) {
+    // Limit by the route that matched (the router decodes the path, so /%61pi/v1/me is /api/v1/me), and for unmatched
+    // requests by the decoded, normalised path, so no spelling of /api or /mcp escapes the count.
+    if (perIp && (LIMITED_PATH.test(route ?? '') || LIMITED_PATH.test(path))) {
       const wait = perIp.hit(ipKey(ip));
       if (wait)
         throw tooMany(reply, wait, `Rate limit: more than ${limits!.perMinute} requests a minute from this address`, `Wait ${wait} s, then slow down.`);
@@ -478,6 +497,13 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   // MCP over streamable HTTP, stateless: each request gets a fresh server whose tools call this API as the same caller.
   const mcpHandler = async (req: FastifyRequest, reply: any) => {
+    // A JSON-RPC batch counts once per message: onRequest charged the first, so charge the rest here. The tool calls
+    // inside re-enter the API as internal requests and aren't counted again.
+    if (perIp && !internal(req) && Array.isArray(req.body) && req.body.length > 1) {
+      const wait = perIp.hit(ipKey(clientIp(req, ipMode)), req.body.length - 1);
+      if (wait)
+        throw tooMany(reply, wait, `Rate limit: more than ${limits!.perMinute} requests a minute from this address (a JSON-RPC batch counts each message)`, `Wait ${wait} s, then send smaller batches or slow down.`);
+    }
     const token = bearer(req);
     await authenticate(token, req, reply); // fail fast with 401 before speaking MCP
     const call: Caller = async (method, url, body, headers) => {
