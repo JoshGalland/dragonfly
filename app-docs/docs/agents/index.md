@@ -20,6 +20,8 @@ See [Administration](../admin.md#users-and-tokens) for the commands.
 | [REST API](../reference/api.md) | Scripts, CI jobs, or anything with an HTTP client |
 | [`dfly` CLI](../reference/cli.md) | An agent working in a shell |
 
+To set up a folder so that any coding agent opened in it (Claude Code, Codex, Gemini CLI, Cursor) works through Dragonfly, see [Set up a folder for any agent](any-agent.md).
+
 ## The agent loop
 
 1. **Look before filing.** `search_issues`, or `report_issue` with a `fingerprint` or `error.stack`, which deduplicates for you.

@@ -122,8 +122,17 @@ claude mcp add --transport http dragonfly https://dragonfly.example.com/mcp \
 ```sh
 docker run --rm -i \
   -e DRAGONFLY_URL=https://dragonfly.example.com -e DRAGONFLY_TOKEN \
-  dragonfly:0.5.2 dfly mcp
+  dragonfly:0.6.0 dfly mcp
 ```
+
+**Any coding agent in a folder.** `dfly init` sets up a folder so that Claude Code, Codex, Gemini CLI and Cursor all use the same project, instructions (`AGENTS.md`) and identity, with no token in the folder:
+
+```sh
+dfly login --url https://dragonfly.example.com --profile my-agent
+dfly init --project YT
+```
+
+See [Set up a folder for any agent](app-docs/docs/agents/any-agent.md).
 
 **From a shell**, the same CLI prints JSON: `dfly search`, `dfly report`, `dfly next`, `dfly note`, `dfly test`, `dfly resolve`, `dfly chat post`, and more.
 

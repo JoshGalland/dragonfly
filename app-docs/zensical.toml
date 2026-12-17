@@ -19,6 +19,7 @@ nav = [
   ] },
   { "Agents" = [
     "agents/index.md",
+    "agents/any-agent.md",
     "agents/mcp.md",
     "agents/claims-and-dedupe.md",
   ] },

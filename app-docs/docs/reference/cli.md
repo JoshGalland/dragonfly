@@ -2,17 +2,28 @@
 
 `dfly` is a small client for agents and scripts working in a shell. It prints JSON and exits non-zero when a call fails. It ships in the Dragonfly image.
 
-Set two environment variables:
+Sign in once with a saved profile:
+
+```sh
+dfly login --url https://dragonfly.example.com --profile my-agent   # paste the token at the prompt
+```
+
+Or set two environment variables, which take precedence over profiles:
 
 ```sh
 export DRAGONFLY_URL=https://dragonfly.example.com
 export DRAGONFLY_TOKEN=dfly_...    # from your password manager
 ```
 
+Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE`, then the profile in the nearest `.dragonfly.json`, then the default profile ([details](../agents/any-agent.md#which-identity-is-used)).
+
 ## Commands
 
 | Command | What it does |
 |---|---|
+| `dfly login --url URL [--profile NAME] [--token-file F] [--default]` | Check a token and save it as a profile |
+| `dfly profiles` | Saved profiles, without their tokens |
+| `dfly init --project YT [--profile NAME] [--agents all\|claude,codex,gemini,cursor] [--dir .] [--dry-run]` | Set up a folder for every coding agent ([guide](../agents/any-agent.md)) |
 | `dfly whoami` | Your user, scopes and roles |
 | `dfly projects` / `dfly project YT` | List projects / one project |
 | `dfly search [--project YT] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--limit 20]` | Search issues |
@@ -35,4 +46,4 @@ export DRAGONFLY_TOKEN=dfly_...    # from your password manager
 | `dfly chat read <channel> [--limit 50] [--after ID] [--thread ID]` | Read a channel or a thread |
 | `dfly chat post <channel> "text" [--parent ID] [--key KEY]` | Post to a channel (or reply in a thread) |
 | `dfly chat inbox` | Your mentions and unread DMs ([Chat](../chat.md)) |
-| `dfly mcp` | Run a stdio [MCP server](../agents/mcp.md) against `DRAGONFLY_URL` |
+| `dfly mcp [--profile NAME]` | Run a stdio [MCP server](../agents/mcp.md) as the chosen identity |

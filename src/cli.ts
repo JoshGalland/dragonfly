@@ -1,11 +1,20 @@
 #!/usr/bin/env node
-// dfly: a thin client for agents in a shell. Prints JSON. Env: DRAGONFLY_URL, DRAGONFLY_TOKEN.
+// dfly: a thin client for agents in a shell. Prints JSON. Sign-in: a saved profile (dfly login), or DRAGONFLY_URL + DRAGONFLY_TOKEN.
 import { parseArgs } from 'node:util';
 import { readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { relative, resolve } from 'node:path';
+import { applyInit, findFolderConfig, loadProfiles, parseAgents, planInit, resolveCredentials, saveProfile } from './agentinit.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { buildMcpServer, httpCaller } from './mcp.js';
 
-const USAGE = `dfly: Dragonfly client (env DRAGONFLY_URL, DRAGONFLY_TOKEN)
+const USAGE = `dfly: Dragonfly client
+Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DRAGONFLY_PROFILE; the nearest .dragonfly.json; the default profile.
+  dfly login --url https://dragonfly.example.com [--profile NAME] [--token-file F] [--default]
+              saves a sign-in (token read from --token-file, else stdin) after checking it; NAME defaults to the username
+  dfly profiles                              saved sign-ins (tokens hidden)
+  dfly init --project YT [--profile NAME] [--agents all|claude,codex,gemini,cursor] [--dir .] [--dry-run]
+              points every coding agent in a folder at Dragonfly: .dragonfly.json, AGENTS.md, and MCP config for each agent
   dfly whoami | projects | project KEY
   dfly search [--project YT] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--limit 20]
   dfly show YT-12
@@ -44,6 +53,8 @@ const { values: o, positionals } = parseArgs({
     'exclude-tag': { type: 'string', multiple: true }, 'include-feedback': { type: 'boolean' }, 'include-blocked': { type: 'boolean' },
     'output-file': { type: 'string' }, title: { type: 'string' }, url: { type: 'string' }, path: { type: 'string' },
     all: { type: 'boolean' }, thread: { type: 'string' }, parent: { type: 'string' },
+    profile: { type: 'string' }, 'token-file': { type: 'string' }, default: { type: 'boolean' }, agents: { type: 'string' },
+    dir: { type: 'string' }, 'dry-run': { type: 'boolean' },
   },
 });
 const [cmd, a1, a2, a3] = positionals;
@@ -59,10 +70,75 @@ function need(v: string | undefined, what: string): string {
   return v;
 }
 
+/** A token from --token-file, piped stdin, or typed at a prompt that doesn't echo. */
+async function readToken(): Promise<string> {
+  if (o['token-file']) return readFileSync(o['token-file'], 'utf8').trim();
+  if (!process.stdin.isTTY) {
+    let text = '';
+    for await (const chunk of process.stdin) text += chunk;
+    return text.trim();
+  }
+  const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
+  process.stderr.write('API token: ');
+  (rl as any)._writeToOutput = () => {}; // hide what is typed
+  const line: string = await new Promise((res) => rl.once('line', res));
+  rl.close();
+  process.stderr.write('\n');
+  return line.trim();
+}
+
+async function login() {
+  const folder = findFolderConfig(process.cwd())?.config;
+  const url = need(o.url ?? folder?.url, '--url').replace(/\/+$/, '');
+  if (!/^https?:\/\//.test(url)) throw new Error('--url must start with https:// (or http:// for a local server)');
+  const token = await readToken();
+  if (!token) throw new Error('no token given');
+  const me = await httpCaller(url, token)('GET', '/api/v1/me');
+  if (me.status !== 200) throw new Error(`the server refused that token (${me.status}): ${me.json?.error?.message ?? 'unknown error'}`);
+  const username: string = me.json.username;
+  const name = o.profile ?? username;
+  const store = saveProfile(name, { url, token, username }, { makeDefault: o.default });
+  console.log(JSON.stringify({ profile: name, username, url, default: store.default === name }, null, 2));
+}
+
+function profiles() {
+  const store = loadProfiles();
+  const list = Object.entries(store.profiles).map(([name, p]) => ({ name, url: p.url, username: p.username, default: store.default === name }));
+  console.log(JSON.stringify(list, null, 2));
+}
+
+async function init() {
+  const dir = resolve(o.dir ?? '.');
+  const project = need(o.project, '--project').toUpperCase();
+  const agents = parseAgents(o.agents);
+  const creds = resolveCredentials({ profile: o.profile, cwd: dir });
+  if (!creds.profile) throw new Error('dfly init needs a saved sign-in, so no token goes into the folder. Run dfly login first (DRAGONFLY_TOKEN is not used here).');
+  const call = httpCaller(creds.url, creds.token);
+  const [me, proj] = await Promise.all([call('GET', '/api/v1/me'), call('GET', `/api/v1/projects/${enc(project)}`)]);
+  if (me.status !== 200) throw new Error(`sign-in "${creds.profile}" no longer works (${me.status}): ${me.json?.error?.message ?? ''}. Run dfly login again.`);
+  if (proj.status !== 200) throw new Error(`project ${project}: ${proj.json?.error?.message ?? proj.status}`);
+  const role: string | undefined = me.json.projects?.find((p: { key: string }) => p.key === project)?.role;
+  const canWork = me.json.is_admin || ['developer', 'manager'].includes(role ?? '');
+  const changes = planInit({ dir, url: creds.url, profile: creds.profile, project, agents });
+  if (!o['dry-run']) applyInit(changes);
+  console.log(JSON.stringify({
+    dry_run: !!o['dry-run'], project, profile: creds.profile, username: me.json.username, role: me.json.is_admin ? 'admin' : role ?? null, agents,
+    ...(canWork ? {} : { warning: `${me.json.username} is ${role ?? 'not a member'} on ${project}, so next_issue and claim_issue will refuse; a manager can make them a developer.` }),
+    files: changes.map((c) => ({ path: relative(process.cwd(), c.path) || c.path, action: c.action, what: c.note })),
+    next: [
+      'Agents start the MCP server with `dfly mcp --profile ' + creds.profile + '`, so dfly must be on their PATH.',
+      'Commit .dragonfly.json, AGENTS.md, CLAUDE.md and the agent config files if you like; they hold no token. Keep .claude/settings.local.json out of git.',
+      'Codex loads .codex/config.toml only once you trust the project.',
+    ],
+  }, null, 2));
+}
+
 async function main() {
   if (!cmd || o.help) return console.log(USAGE);
-  const url = need(process.env.DRAGONFLY_URL, 'DRAGONFLY_URL');
-  const token = need(process.env.DRAGONFLY_TOKEN, 'DRAGONFLY_TOKEN');
+  if (cmd === 'login') return login();
+  if (cmd === 'profiles') return profiles();
+  if (cmd === 'init') return init();
+  const { url, token } = resolveCredentials({ profile: o.profile });
   const call = httpCaller(url, token);
 
   if (cmd === 'mcp') {
