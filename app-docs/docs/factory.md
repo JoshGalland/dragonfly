@@ -14,9 +14,9 @@ Every number on the page comes from the project's own data. A part whose data so
 | **1 Context** | The queue: open issues not in review and not claimed right now, most urgent first, each with its severity and whether it is [Ready](workflow.md#ready). Counts of Ready and not Ready issues, issues waiting on a person (*feedback*) and blocked issues. **+N** opens the Board. | Issues. A claim that lapsed puts its issue back in the queue. | Live |
 | **2 Act** | One loop per active claim: who holds it, the issue, the time left on the lease, and the loop's phase with a progress bar. Stale claims (nothing recorded for an hour) are outlined in amber. Below: [WIP limits](workflow.md#wip-limits) and claims that lapsed in the last 24 hours. | Claims, and what happened on the issue since it was claimed (below). | Live |
 | | Agent runner | Dragonfly doesn't start agents; a loop appears when an agent or person claims work. | Not built yet |
-| **Review gate** | Issues in *review*: who asked and when, and who is reviewing. How many fixes are ready to push and wait on a person. | [Reviews](workflow.md#review); GitHub for "ready to push". | Live |
-| | Sign-off by a person before shipping | | Not built yet |
-| **3 Verify → Production** | The project's latest 40 fixed issues (resolved or closed as *fixed*), in four lanes: **Ready to push**, **In a pull request** (with CI and review state), **Merged, not released** and **Shipped**; fixes with no commit or branch are listed as *not tracked*. A bar chart of issues resolved per day over the last 30 days. | The issue's `commit_sha` and `branch`, checked against GitHub (below); released [versions](app.md#projects); status changes. | Live with GitHub; **Offline** without it |
+| **Review gate** | Issues in *review*: who asked and when, who is reviewing, and their [Definition of Done](workflow.md#definition-of-done): **DoD** with a check when every rule is met, or how many are met (for example **DoD 1/2**; hover for the failing rules). How many fixes are ready to push and wait on a person. | [Reviews](workflow.md#review) and the Definition of Done; GitHub for "ready to push". | Live |
+| | **Sign-off**: requests waiting for a person, oldest first (the issue, who asked and when, and the tag or category that needs it) and up to five decisions from the last 30 days (approved or declined, by whom). Each links to its issue; people who can decide get a link to **Waiting on you**. | [Sign-off](workflow.md#sign-off). | Live; **Offline** when the project asks for no sign-off |
+| **3 Verify → Production** | The project's latest 40 fixed issues (resolved or closed as *fixed*), in four lanes: **Ready to push** (with each fix's Definition of Done), **In a pull request** (with CI and review state), **Merged, not released** and **Shipped**; fixes with no commit or branch are listed as *not tracked*. A bar chart of issues resolved per day over the last 30 days. | The issue's `commit_sha` and `branch`, checked against GitHub (below); released [versions](app.md#projects); status changes. | Live with GitHub; **Offline** without it |
 | | Deploy records | Dragonfly doesn't know when a release reaches production: *shipped* means in a GitHub release, or in a released version. | Not built yet |
 | **4 Learn** | **Company brain**: analysis and fix notes (all time, and in the last 30 days), skills and when they last changed, and when the working agreement was last updated. | Notes (private notes only for developers and above), skills, the working agreement. | Live |
 | | Lessons | A store of lessons learned isn't built yet; analysis and fix notes are shown instead. | Not built yet |
@@ -54,7 +54,9 @@ Public repositories work without a token, within GitHub's low limit for anonymou
 
 ### The server's token
 
-The administrator gives the server one token in the environment variable `DRAGONFLY_GITHUB_TOKEN`. Use a **fine-grained personal access token** (or a GitHub App's token) limited to the repositories your projects use, with **read-only** access to exactly:
+The whole server uses **one** GitHub token, set by the administrator in the deployment's configuration as the environment variable `DRAGONFLY_GITHUB_TOKEN`. There is no token field in the app, and projects never hold a token: each project only sets its repository (and, optionally, its release branch) on its **Setup** tab.
+
+One **fine-grained personal access token** can cover every project: under *Repository access* choose **Only select repositories** and select all the repositories your projects use (add a repository there when a new project starts using one). Give it **read-only** access to exactly:
 
 | Repository permission | Access | Used for |
 |---|---|---|

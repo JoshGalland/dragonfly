@@ -194,7 +194,12 @@ To change them, `PATCH /projects/{key}` with:
   "act":     { "status": "live", "loops": [{ "issue": {...}, "holder": "codex", "holder_kind": "agent", "job": "work",
                "phase": "act", "progress": 0.5, "expires_at": "...", "stale": false, "signals": { "notes": 1, "code": false, "test_runs": 0 } }],
                "lapsed": [...], "wip": [...], "runner": { "status": "not_built", "reason": "..." } },
-  "review":  { "status": "live", "items": [...], "ready_to_push": 2, "signoff": { "status": "not_built", "reason": "...", "items": [] } },
+  "review":  { "status": "live", "done_mode": "warn", "ready_to_push": 2,
+               "items": [{ "key": "YT-9", "requested_by": "codex", "reviewer": null, "signoff": "pending",
+                           "done": { "mode": "warn", "ok": false, "rules": 2, "failing": [{ "rule": "tests_verified", "detail": "..." }] } }],
+               "signoff": { "status": "live", "tags": ["release"], "categories": [], "approvers": ["josh"], "can_decide": true,
+                            "pending": [{ "key": "YT-9", "requested_by": "codex", "requested_by_kind": "agent", "requested_at": "...", "action": "resolve", "note": "...", "required_by": "tag release" }],
+                            "recent": [{ "key": "YT-6", "outcome": "declined", "decided_by": "josh", "decided_at": "...", "decision_note": "...", "requested_by": "codex", "implicit": false }] } },
   "production": { "status": "live", "github": { "connected": true, "repo": "octo-org/app", "default_branch": "main", "latest_release": {...}, ... },
                "groups": { "ready_to_push": [...], "in_pr": [...], "merged": [...], "shipped": [...], "untracked": [...] },
                "per_day": { "status": "live", "measure": "resolved", "days": [{ "date": "2026-12-17", "count": 3 }, ...] },
@@ -205,7 +210,7 @@ To change them, `PATCH /projects/{key}` with:
 }
 ```
 
-Every stage, and each part of one, has a `status`: `live`, `offline` (the source exists but isn't connected, such as GitHub without a repository or token) or `not_built` (Dragonfly doesn't have it yet), with a `reason` when it isn't live. A loop's `phase` is `context`, `act`, `verify` or `review` ([how it's worked out](../factory.md#phases-of-a-loop)). A fix in `in_pr` has `pr` with `number`, `url`, `draft`, `checks` (`success`, `failure`, `pending`, `none`) and `review` (`approved`, `changes_requested`, `commented`, `none`); `detail` says more, for example `local_only` (GitHub doesn't have the commit) or `checking` (GitHub hasn't answered yet).
+Every stage, and each part of one, has a `status`: `live`, `offline` (the source exists but isn't connected, such as GitHub without a repository or token) or `not_built` (Dragonfly doesn't have it yet), with a `reason` when it isn't live. A loop's `phase` is `context`, `act`, `verify` or `review` ([how it's worked out](../factory.md#phases-of-a-loop)). A fix in `in_pr` has `pr` with `number`, `url`, `draft`, `checks` (`success`, `failure`, `pending`, `none`) and `review` (`approved`, `changes_requested`, `commented`, `none`); `detail` says more, for example `local_only` (GitHub doesn't have the commit) or `checking` (GitHub hasn't answered yet). Items in review and fixes ready to push carry `done`, their [Definition of Done](../workflow.md#definition-of-done) check (`null` when the project's mode is `off`). `review.signoff` lists sign-offs still waiting (`pending`, oldest first, with `required_by`: the tag or category that asks for it) and up to five decided in the window (`recent`); it is `offline` when the project asks for no sign-off and has none.
 
 ### Skills
 

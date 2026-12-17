@@ -71,7 +71,7 @@ Filters are part of the page address, so a filtered board survives a reload and 
 
 ## Factory
 
-The project's work as a live flow: the queue, who is working on what and in which phase, the review gate, where each fix is on its way to production (from GitHub), and what comes back as regressions. Parts whose data source isn't built or connected yet are marked **Offline** or **Not built yet**. See [Factory view](factory.md). On a phone, open it from the Board.
+The project's work as a live flow: the queue, who is working on what and in which phase, the review gate with sign-offs waiting and each item's Definition of Done, where each fix is on its way to production (from GitHub), and what comes back as regressions. Parts whose data source isn't built or connected yet are marked **Offline** or **Not built yet**. See [Factory view](factory.md). On a phone, open it from the Board.
 
 ## Report issue
 
