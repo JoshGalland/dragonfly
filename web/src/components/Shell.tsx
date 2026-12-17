@@ -1,6 +1,6 @@
 import { For, Show, onMount, type ParentProps } from 'solid-js';
 import { A, useLocation } from '@solidjs/router';
-import { Activity, BookOpen, FolderKanban, Inbox, LayoutList, MessagesSquare, Plus, Sparkles, SquareKanban, UserRound } from 'lucide-solid';
+import { Activity, BookOpen, Factory as FactoryIcon, FolderKanban, Inbox, LayoutList, MessagesSquare, Plus, Sparkles, SquareKanban, UserRound } from 'lucide-solid';
 import { store } from '../lib/store';
 import { chat } from '../lib/chatStore';
 import { waiting } from '../lib/waiting';
@@ -10,6 +10,8 @@ import { Logo } from './Logo';
 const NAV = [
   { href: '/', label: 'Issues', icon: LayoutList, match: (p: string) => p === '/' || p.startsWith('/issues') },
   { href: '/board', label: 'Board', icon: SquareKanban, match: (p: string) => p.startsWith('/board') },
+  // Phones reach the Factory view from the Board (the tab bar is full).
+  { href: '/factory', label: 'Factory', icon: FactoryIcon, match: (p: string) => p.startsWith('/factory'), desktopOnly: true },
   { href: '/chat', label: 'Chat', icon: MessagesSquare, match: (p: string) => p.startsWith('/chat'), badge: true },
   // Phones reach it from the Account page (the tab bar is full).
   { href: '/waiting', label: 'Waiting on you', icon: Inbox, match: (p: string) => p.startsWith('/waiting'), waiting: true, desktopOnly: true },

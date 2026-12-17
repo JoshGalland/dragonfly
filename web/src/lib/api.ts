@@ -283,6 +283,8 @@ export interface Project {
   done: { mode: DoneMode; rules: Record<DoneRule, { enabled: boolean; tags: string[]; categories: string[] }> };
   /** Issues with these tags or categories need a person's sign-off; approvers are the people who can give it. */
   signoff: { tags: string[]; categories: string[]; approvers: string[] };
+  /** The GitHub repository the Factory view reads (read-only). */
+  github?: { repo: string | null; default_branch: string | null };
 }
 export type WipMode = 'warn' | 'enforce';
 export interface Flow {

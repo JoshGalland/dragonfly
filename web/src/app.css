@@ -219,3 +219,55 @@
     @apply bg-accent-soft;
   }
 }
+
+/* Factory view (pages/Factory.tsx). Its motion lives here, so the page needs no inline styles: the loop token orbits,
+   connector dashes flow, new items ease in. Paused (the page's button) or reduced motion: everything stands still. */
+@keyframes factory-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes factory-flow {
+  to {
+    stroke-dashoffset: -14;
+  }
+}
+@keyframes factory-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+@keyframes factory-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.factory-orbit {
+  transform-box: view-box;
+  transform-origin: 50% 50%;
+  animation: factory-orbit 6s linear infinite;
+}
+.factory-flow {
+  animation: factory-flow 1.4s linear infinite;
+}
+.factory-in {
+  animation: factory-in 0.45s var(--ease-out-soft) both;
+}
+.factory-pulse {
+  animation: factory-pulse 2.4s ease-in-out infinite;
+}
+.factory[data-paused] :is(.factory-orbit, .factory-flow, .factory-pulse, .factory-in) {
+  animation-play-state: paused;
+}
+.factory[data-paused] .factory-in {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .factory-orbit,
+  .factory-flow,
+  .factory-in,
+  .factory-pulse {
+    animation: none !important;
+  }
+}

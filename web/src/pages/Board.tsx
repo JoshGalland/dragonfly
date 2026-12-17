@@ -101,7 +101,16 @@ export function Board() {
 
   return (
     <div class="animate-page">
-      <PageHeader title="Board" subtitle={subtitle()}>
+      <PageHeader
+        title="Board"
+        subtitle={subtitle()}
+        actions={
+          // The Factory view is desktop-only in the sidebar; phones reach it from here.
+          <A href={`/factory${params.project ? `?project=${encodeURIComponent(params.project)}` : ''}`} class="inline-flex h-8 items-center rounded-full bg-fill px-3 text-[13px] font-medium text-ink hover:bg-fill-strong lg:hidden">
+            Factory
+          </A>
+        }
+      >
         <div class="-mx-4 mt-3 flex items-center gap-2 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0" role="group" aria-label="Board filters">
           <SelectChip label="Project" value={params.project ?? ''} options={projectOpts()} onChange={(v) => setParams({ project: v || undefined })} />
           <SelectChip

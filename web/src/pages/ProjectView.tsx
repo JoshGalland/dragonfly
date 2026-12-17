@@ -1,4 +1,5 @@
 import { For, Show, createResource, createSignal, type JSX } from 'solid-js';
+import { GitHubSettings } from '../components/GitHubSettings';
 import { A, useParams, useSearchParams } from '@solidjs/router';
 import { ChevronLeft, ChevronRight, Pencil, Plus, Rocket, Sparkles } from 'lucide-solid';
 import {
@@ -361,6 +362,7 @@ function Setup(props: { project: Project; onChange: (p: Partial<Project>) => voi
       <div class="flex flex-col gap-6">
         <FlowSettings project={props.project} manager={manager()} onChange={props.onChange} />
         <QualitySettings project={props.project} manager={manager()} onChange={props.onChange} />
+        <GitHubSettings project={props.project} manager={manager()} onChange={props.onChange} />
         <Group title="Versions">
           <For each={props.project.versions} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No versions yet</p>}>
             {(v) => (

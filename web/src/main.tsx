@@ -10,6 +10,7 @@ import { Callback } from './pages/Callback';
 import { Issues } from './pages/Issues';
 import { IssueView } from './pages/IssueView';
 import { Board } from './pages/Board';
+import { Factory } from './pages/Factory';
 import { Report } from './pages/Report';
 import { Projects } from './pages/Projects';
 import { ProjectView } from './pages/ProjectView';
@@ -62,6 +63,7 @@ function App() {
       <Route path="/" component={Issues} />
       <Route path="/issues/:key" component={IssueView} />
       <Route path="/board" component={Board} />
+      <Route path="/factory" component={Factory} />
       <Route path="/chat/:channel?" component={Chat} />
       <Route path="/report" component={Report} />
       <Route path="/projects" component={Projects} />
