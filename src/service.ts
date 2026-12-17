@@ -12,6 +12,7 @@ import { parseCidr } from './ratelimit.js';
 import type { OidcIdentity } from './oidc.js';
 import { ChatService } from './chat.js';
 import { ChatHub } from './chathub.js';
+import { AttachmentService } from './attachments.js';
 
 /** An Idempotency-Key bound to the request it came with. */
 export interface IdemKey {
@@ -79,6 +80,8 @@ export function fingerprintFromError(err: { type: string; stack?: string | undef
 export class Service {
   /** Chat: channels, DMs, threads (src/chat.ts). */
   readonly chat: ChatService;
+  /** Files and photos on messages, issues and notes (src/attachments.ts). */
+  readonly attachments: AttachmentService;
 
   constructor(
     private db: DB,
@@ -86,6 +89,7 @@ export class Service {
     hub: ChatHub = new ChatHub(),
   ) {
     this.chat = new ChatService(db, now, this, hub);
+    this.attachments = new AttachmentService(db, now, this);
   }
 
   private ts() {
@@ -603,13 +607,17 @@ export class Service {
     this.need(actor, 'read');
     const { row, role } = this.issueRow(actor, ref);
     const seePrivate = role >= ROLES.developer;
+    const files = this.attachments.forIssue(row.id);
     const notes = (
       this.db
         .prepare('SELECT n.*, u.username AS author, u.kind AS author_kind FROM notes n JOIN users u ON u.id = n.author_id WHERE n.issue_id = ? ORDER BY n.id')
         .all(row.id) as Row[]
     )
       .filter((n) => n.visibility === 'public' || seePrivate || n.author_id === actor.id)
-      .map((n) => ({ id: n.id, author: n.author, author_kind: n.author_kind, kind: n.kind, visibility: n.visibility, body: n.body, created_at: n.created_at }));
+      .map((n) => ({
+        id: n.id, author: n.author, author_kind: n.author_kind, kind: n.kind, visibility: n.visibility, body: n.body, created_at: n.created_at,
+        attachments: files.notes.get(n.id) ?? [],
+      }));
     const links = this.linksFor(actor, row.id);
     const watchers = (this.db.prepare('SELECT u.username FROM monitors m JOIN users u ON u.id = m.user_id WHERE m.issue_id = ? ORDER BY u.username').all(row.id) as Row[]).map(
       (w) => w.username,
@@ -617,7 +625,7 @@ export class Service {
     const history = this.historyFor(row.id, 50);
     const tests = this.testRows(row.id);
     return {
-      ...this.issueDto(row, role, tests), notes, links, watchers, history,
+      ...this.issueDto(row, role, tests), attachments: files.issue, notes, links, watchers, history,
       tests: tests.map((t) => this.testDto(t)),
       docs: this.docRows(row.id).map((d) => this.docDto(d)),
     };
@@ -817,7 +825,10 @@ export class Service {
               input.environment ? `Environment: ${JSON.stringify(input.environment)}` : '',
               input.actual ? `\n\n${input.actual}` : '',
             ];
-            this.insertNote(actor, dup as any, 'occurrence', 'public', bits.filter(Boolean).join(' '));
+            const noteId = this.insertNote(actor, dup as any, 'occurrence', 'public', bits.filter(Boolean).join(' '));
+            // Files sent with a repeat report go on its occurrence note.
+            const attached = this.attachments.attach(actor, input.attachment_ids, { issue: dup.id, note: noteId });
+            if (attached?.length) this.attachmentsAdded(actor, dup, attached, noteId);
             if (regression) {
               this.db
                 .prepare("UPDATE issues SET status = 'confirmed', resolution = 'reopened', claim_user_id = NULL, claim_expires_at = NULL WHERE id = ?")
@@ -852,6 +863,8 @@ export class Service {
           this.insertNote(actor, { id, project_id: p.id }, 'analysis', 'public',
             `Error: ${input.error.type}${input.error.message ? `: ${input.error.message}` : ''}${input.error.stack ? `\n\n\`\`\`\n${input.error.stack}\n\`\`\`` : ''}`, false);
         this.setTags(actor, { id, project_id: p.id }, input.tags);
+        const attached = this.attachments.attach(actor, input.attachment_ids, { issue: id });
+        if (attached?.length) this.attachmentsAdded(actor, { id, project_id: p.id }, attached, null);
         this.db.prepare('INSERT INTO monitors (issue_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING').run(id, actor.id);
         this.event(actor, p.id, id, 'created', null, null, null, { summary: input.summary, severity: input.severity });
         const { row, role } = this.issueRow(actor, String(id));
@@ -905,9 +918,14 @@ export class Service {
         if (input.visibility === 'private' && role < ROLES.developer)
           throw forbidden('Private notes need the developer role', 'Post with visibility "public".');
         const id = this.insertNote(actor, row as any, input.kind, input.visibility, input.body);
+        const attached = this.attachments.attach(actor, input.attachment_ids, { issue: row.id, note: id });
+        if (attached?.length) this.attachmentsAdded(actor, row, attached, id);
         this.touchUpdated(row.id);
         return {
-          note: { id, issue: `${row.project_key}-${row.number}`, author: actor.username, kind: input.kind, visibility: input.visibility, body: input.body },
+          note: {
+            id, issue: `${row.project_key}-${row.number}`, author: actor.username, kind: input.kind, visibility: input.visibility, body: input.body,
+            attachments: this.attachments.forIssue(row.id).notes.get(id) ?? [],
+          },
           revision: row.revision as number,
         };
       }),
@@ -1190,6 +1208,38 @@ export class Service {
         this.touchUpdated(row.id);
         const doc = this.docRows(row.id).find((d) => d.id === id)!;
         return { issue: `${row.project_key}-${row.number}`, doc: this.docDto(doc) };
+      }),
+    );
+  }
+
+  // ---------------------------------------------------------------- attachments
+
+  private attachmentsAdded(actor: Actor, row: Row, ids: string[], noteId: number | null) {
+    const names = ids.map((id) => ({ id, filename: (this.db.prepare('SELECT filename FROM attachments WHERE public_id = ?').get(id) as Row).filename as string }));
+    this.event(actor, row.project_id, row.id, 'attachment_added', 'attachments', null, names.map((n) => n.filename).join(', '), {
+      attachments: names, ...(noteId != null ? { note_id: noteId } : {}),
+    });
+  }
+
+  /** Called when an issue's attachment is hidden or restored: record it and move updated_at. */
+  attachmentChanged(actor: Actor, issueId: number, type: 'attachment_hidden' | 'attachment_restored', filename: string, id: string) {
+    const row = this.db.prepare('SELECT id, project_id FROM issues WHERE id = ?').get(issueId) as Row;
+    this.event(actor, row.project_id, row.id, type, 'attachments', type === 'attachment_hidden' ? filename : null, type === 'attachment_hidden' ? null : filename, { attachment: id });
+    this.touchUpdated(row.id);
+  }
+
+  /** Attach uploads to the issue itself (not to a note). Same role as adding a note: reporter or higher. */
+  attachToIssue(actor: Actor, ref: string, input: In<typeof S.AttachFiles>, idempotencyKey?: IdemKey) {
+    this.need(actor, 'write');
+    return this.idempotent(actor, idempotencyKey, () =>
+      tx(this.db, () => {
+        const { row, project } = this.issueRow(actor, ref);
+        this.requireRole(actor, project.id, 'reporter', 'attach files');
+        const attached = this.attachments.attach(actor, input.attachment_ids, { issue: row.id })!;
+        this.attachmentsAdded(actor, row, attached, null);
+        this.touchUpdated(row.id);
+        const all = this.attachments.forIssue(row.id).issue;
+        return { issue: `${row.project_key}-${row.number}`, attached, attachments: all };
       }),
     );
   }

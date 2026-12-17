@@ -306,6 +306,46 @@ const MIGRATIONS: string[] = [
   ALTER TABLE idempotency ADD COLUMN route TEXT;
   ALTER TABLE idempotency ADD COLUMN request_hash TEXT;
   `,
+  // Attachments (files and photos on chat messages, issues and notes). The bytes live on disk under <data dir>/files,
+  // content-addressed by SHA-256; rows here are metadata. An upload is pending (no target) until attached; pending rows
+  // older than 24 h are swept, which is the only deletion. Attached files are hidden, never removed.
+  // settings holds server secrets such as the key that signs file URLs, made here on first start.
+  `
+  CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  INSERT INTO settings (key, value) VALUES ('file_url_key', lower(hex(randomblob(32))));
+  CREATE TABLE attachments (
+    id INTEGER PRIMARY KEY,
+    public_id TEXT NOT NULL UNIQUE,
+    sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    mime TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('image','text','file')),
+    filename TEXT NOT NULL,
+    width INTEGER,
+    height INTEGER,
+    thumb_sha256 TEXT,
+    thumb_size INTEGER,
+    uploader_id INTEGER NOT NULL REFERENCES users(id),
+    message_id INTEGER REFERENCES chat_messages(id),
+    issue_id INTEGER REFERENCES issues(id),
+    note_id INTEGER REFERENCES notes(id),
+    attached_at TEXT,
+    hidden_at TEXT,
+    hidden_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    CHECK (note_id IS NULL OR issue_id IS NOT NULL),
+    CHECK (message_id IS NULL OR issue_id IS NULL)
+  );
+  CREATE INDEX attachments_message ON attachments (message_id) WHERE message_id IS NOT NULL;
+  CREATE INDEX attachments_issue ON attachments (issue_id, note_id) WHERE issue_id IS NOT NULL;
+  CREATE INDEX attachments_pending ON attachments (created_at) WHERE message_id IS NULL AND issue_id IS NULL;
+  CREATE INDEX attachments_uploader ON attachments (uploader_id, created_at);
+  CREATE INDEX attachments_sha ON attachments (sha256);
+  CREATE INDEX attachments_thumb ON attachments (thumb_sha256) WHERE thumb_sha256 IS NOT NULL;
+  `,
 ];
 
 export function openDb(path: string): DB {

@@ -8,6 +8,11 @@ const name = z.string().trim().min(1).max(100);
 const username = z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/, 'letters, digits, dot, dash, underscore; 2-64 chars');
 const sha = z.string().trim().regex(/^[0-9a-f]{7,64}$/i, 'a hex commit SHA');
 const bool = z.boolean();
+/** Ids of your own pending uploads (POST /api/v1/attachments) to attach; at most 10. */
+const attachmentIds = z
+  .array(z.string().regex(/^att_[A-Za-z0-9_-]{16,40}$/, 'an attachment id from POST /api/v1/attachments, e.g. att_...'))
+  .max(10)
+  .describe('Ids of files you uploaded (upload first; each upload attaches once), at most 10');
 
 export const CreateUser = z.object({
   username,
@@ -72,6 +77,7 @@ export const ReportIssue = z.object({
   commit_sha: sha.optional(),
   branch: text(200).optional(),
   handler: username.optional(),
+  attachment_ids: attachmentIds.optional().describe('Files you uploaded, attached to the issue (to the occurrence note when the report is deduplicated)'),
 });
 
 export const UpdateIssue = z.object({
@@ -104,10 +110,18 @@ export const Transition = z.object({
   expected_revision: z.number().int().optional(),
 });
 
-export const AddNote = z.object({
-  body: z.string().trim().min(1).max(50000),
-  kind: z.enum(NOTE_KINDS).default('comment'),
-  visibility: z.enum(['public', 'private']).default('public'),
+export const AddNote = z
+  .object({
+    body: z.string().trim().max(50000).default('').describe('Markdown; may be empty when attachment_ids are given'),
+    kind: z.enum(NOTE_KINDS).default('comment'),
+    visibility: z.enum(['public', 'private']).default('public'),
+    attachment_ids: attachmentIds.optional().describe('Files you uploaded, attached to this note (a private note keeps its files private)'),
+  })
+  .refine((n) => n.body.length > 0 || (n.attachment_ids?.length ?? 0) > 0, { message: 'a note needs some text or an attachment', path: ['body'] });
+
+export const AttachFiles = z.object({ attachment_ids: attachmentIds.min(1) });
+export const HideAttachment = z.object({
+  hidden: z.boolean().default(true).describe('true hides the file from everyone but administrators; false shows it again'),
 });
 
 /** Test output kept per run: the last this many characters (the end of a test log is where failures show). */
@@ -211,7 +225,7 @@ const channelSlug = z
   .regex(/^[a-z0-9][a-z0-9-]{1,39}$/, '2-40 lowercase letters, digits or dashes, starting with a letter or digit, e.g. "release-notes"');
 const channelName = z.string().trim().min(1).max(80);
 const channelTopic = z.string().trim().max(250);
-const messageBody = z.string().trim().min(1, 'a message needs some text').max(8000);
+const messageBody = z.string().trim().max(8000);
 const messageId = z.number().int().min(1);
 
 export const ChatChannelsQuery = z.object({
@@ -242,12 +256,22 @@ export const ChatMessagesQuery = z.object({
   limit: z.number().int().min(1).max(100).default(50),
 });
 
-export const PostMessage = z.object({
-  body: messageBody.describe('Markdown. @username mentions a person or agent, @channel everyone in the channel; issue keys like YT-12 are linked'),
-  parent_id: messageId.optional().describe('Reply in the thread of this message (a reply to a reply goes to its root)'),
-});
+export const PostMessage = z
+  .object({
+    body: messageBody
+      .default('')
+      .describe('Markdown. @username mentions a person or agent, @channel everyone in the channel; issue keys like YT-12 are linked. May be empty when attachment_ids are given'),
+    parent_id: messageId.optional().describe('Reply in the thread of this message (a reply to a reply goes to its root)'),
+    attachment_ids: attachmentIds.optional().describe('Files you uploaded, shown with the message (at most 10 per message)'),
+  })
+  .refine((m) => m.body.length > 0 || (m.attachment_ids?.length ?? 0) > 0, { message: 'a message needs some text or an attachment', path: ['body'] });
 
-export const EditMessage = z.object({ body: messageBody });
+export const EditMessage = z
+  .object({
+    body: messageBody.optional().describe('The new text; omit to keep it'),
+    attachment_ids: attachmentIds.optional().describe('More of your uploads to add to the message (remove one with POST /api/v1/attachments/<id>/hide)'),
+  })
+  .refine((m) => m.body !== undefined || (m.attachment_ids?.length ?? 0) > 0, { message: 'give a new body or attachment_ids', path: ['body'] });
 
 export const React = z.object({
   emoji: z.enum(CHAT_EMOJI).describe(`One of ${CHAT_EMOJI.join(' ')}`),

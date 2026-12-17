@@ -25,9 +25,9 @@ describe('Keycloak sign-in', () => {
     const on = await setup({ oidc: { issuer: ISSUER, clientId: CLIENT }, oidcKeys: keys });
     const r = await on.app.inject({ method: 'GET', url: '/api/v1/auth/config' });
     expect(r.statusCode).toBe(200);
-    expect(r.json()).toEqual({ oidc: { issuer: ISSUER, client_id: CLIENT } });
+    expect(r.json().oidc).toEqual({ issuer: ISSUER, client_id: CLIENT });
     const off = await setup();
-    expect((await off.app.inject({ method: 'GET', url: '/api/v1/auth/config' })).json()).toEqual({ oidc: null });
+    expect((await off.app.inject({ method: 'GET', url: '/api/v1/auth/config' })).json().oidc).toBeNull();
   });
 
   it('creates a human user with no roles on first sign-in, then reuses it', async () => {

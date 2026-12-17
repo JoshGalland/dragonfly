@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // dfly: a thin client for agents in a shell. Prints JSON. Sign-in: a saved profile (dfly login), or DRAGONFLY_URL + DRAGONFLY_TOKEN.
 import { parseArgs } from 'node:util';
-import { readFileSync } from 'node:fs';
+import { existsSync, openAsBlob, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { relative, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { applyInit, findFolderConfig, loadProfiles, parseAgents, planInit, resolveCredentials, saveProfile } from './agentinit.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { buildMcpServer, httpCaller } from './mcp.js';
+import { buildMcpServer, httpCaller, type Caller, type CallResult } from './mcp.js';
 
 const USAGE = `dfly: Dragonfly client
 Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DRAGONFLY_PROFILE; the nearest .dragonfly.json; the default profile.
@@ -22,11 +22,11 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
   dfly search [--project YT] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--limit 20]
   dfly show YT-12
   dfly report --project YT --summary "..." [--description ..] [--steps ..] [--actual ..] [--severity major]
-              [--priority high] [--fingerprint F] [--tag t]... [--env '{"os":"16"}'] [--commit SHA] [--key IDEMPOTENCY_KEY]
+              [--priority high] [--fingerprint F] [--tag t]... [--env '{"os":"16"}'] [--commit SHA] [--key IDEMPOTENCY_KEY] [--file F]...
   dfly update YT-12 --json '{"priority":"high","expected_revision":3}'
   dfly next [--project YT] [--tag lane-web] [--exclude-tag t]... [--include-feedback] [--include-blocked] [--ttl 1800]
   dfly claim YT-12 [--ttl 1800] | dfly release YT-12 [--note "handoff"]
-  dfly note YT-12 "text" [--kind analysis|fix|handoff|comment] [--private]
+  dfly note YT-12 "text" [--kind analysis|fix|handoff|comment] [--private] [--file F]...
   dfly transition YT-12 confirmed [--note ..]
   dfly resolve YT-12 [--resolution fixed] [--commit SHA] [--version 0.3.2] [--note ..]
   dfly link YT-12 duplicate_of YT-3
@@ -38,8 +38,11 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
   dfly summary [--project YT]
   dfly chat channels [--all]                 channels and DMs with unread and mention counts
   dfly chat read <channel> [--limit 50] [--after ID] [--thread ID]
-  dfly chat post <channel> "text" [--parent ID] [--key IDEMPOTENCY_KEY]
+  dfly chat post <channel> ["text"] [--parent ID] [--key IDEMPOTENCY_KEY] [--file F]...
   dfly chat inbox                            mentions of you and unread DMs
+  dfly attach <file>... [--to-issue YT-12 | --to-message ID]
+              uploads files (screenshots, logs); without a target they wait 24 h for an attachment_ids reference
+  dfly download <attachment-id> [-o path]    saves an attachment (default: its file name, in this folder)
   dfly mcp          run an MCP server on stdio that talks to DRAGONFLY_URL`;
 
 const { values: o, positionals } = parseArgs({
@@ -58,6 +61,7 @@ const { values: o, positionals } = parseArgs({
     all: { type: 'boolean' }, thread: { type: 'string' }, parent: { type: 'string' },
     profile: { type: 'string' }, 'token-file': { type: 'string' }, default: { type: 'boolean' }, agents: { type: 'string' },
     dir: { type: 'string' }, 'dry-run': { type: 'boolean' }, remote: { type: 'boolean' }, 'token-env': { type: 'string' },
+    file: { type: 'string', multiple: true }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
   },
 });
 const [cmd, a1, a2, a3] = positionals;
@@ -143,6 +147,18 @@ async function init() {
   }, null, 2));
 }
 
+/** Upload local files (streamed from disk) and return their attachment ids; stops at the first refusal. */
+async function uploadFiles(call: Caller, files: readonly string[]): Promise<{ ids: string[]; failed?: CallResult }> {
+  const ids: string[] = [];
+  for (const f of files) {
+    if (!existsSync(f) || !statSync(f).isFile()) throw new Error(`no such file: ${f}`);
+    const res = await call('POST', `/api/v1/attachments?filename=${enc(basename(f))}`, await openAsBlob(f));
+    if (res.status >= 400) return { ids, failed: res };
+    ids.push(res.json.id);
+  }
+  return { ids };
+}
+
 async function main() {
   if (!cmd || o.help) return console.log(USAGE);
   if (cmd === 'login') return login();
@@ -152,12 +168,20 @@ async function main() {
   const call = httpCaller(url, token);
 
   if (cmd === 'mcp') {
-    await buildMcpServer(call).connect(new StdioServerTransport());
+    await buildMcpServer(call, { localFiles: true }).connect(new StdioServerTransport());
     return;
   }
 
+  /** Upload --file arguments first; their ids go in attachment_ids. */
+  const withFiles = async (send: (ids: string[] | undefined) => Promise<CallResult>): Promise<CallResult> => {
+    if (!o.file?.length) return send(undefined);
+    const up = await uploadFiles(call, o.file);
+    if (up.failed) return up.failed;
+    return send(up.ids);
+  };
+
   const ttl = num(o.ttl);
-  const req: Record<string, () => Promise<{ status: number; json: any }>> = {
+  const req: Record<string, () => Promise<CallResult>> = {
     whoami: () => call('GET', '/api/v1/me'),
     projects: () => call('GET', '/api/v1/projects'),
     project: () => call('GET', `/api/v1/projects/${enc(need(a1, 'project key'))}`),
@@ -165,23 +189,49 @@ async function main() {
       call('GET', `/api/v1/issues${qs({ project: o.project, status: o.status, open: o.open, text: o.text, handler: o.handler, tag: o.tag?.[0], exclude_tags: o['exclude-tag']?.join(','), limit: o.limit, offset: o.offset })}`),
     show: () => call('GET', `/api/v1/issues/${enc(need(a1, 'issue key'))}`),
     report: () =>
-      call(
-        'POST',
-        '/api/v1/issues',
-        clean({
-          project: need(o.project, '--project'), summary: need(o.summary, '--summary'), description: o.description, steps: o.steps,
-          expected: o.expected, actual: o.actual, severity: o.severity, priority: o.priority, fingerprint: o.fingerprint, tags: o.tag,
-          environment: o.env ? JSON.parse(o.env) : undefined, commit_sha: o.commit,
-        }),
-        o.key ? { 'idempotency-key': o.key } : undefined,
+      withFiles((ids) =>
+        call(
+          'POST',
+          '/api/v1/issues',
+          clean({
+            project: need(o.project, '--project'), summary: need(o.summary, '--summary'), description: o.description, steps: o.steps,
+            expected: o.expected, actual: o.actual, severity: o.severity, priority: o.priority, fingerprint: o.fingerprint, tags: o.tag,
+            environment: o.env ? JSON.parse(o.env) : undefined, commit_sha: o.commit, attachment_ids: ids,
+          }),
+          o.key ? { 'idempotency-key': o.key } : undefined,
+        ),
       ),
     update: () => call('PATCH', `/api/v1/issues/${enc(need(a1, 'issue key'))}`, JSON.parse(need(o.json, '--json'))),
     next: () => call('POST', '/api/v1/issues/next', clean({ project: o.project, tag: o.tag?.[0], exclude_tags: o['exclude-tag'], include_feedback: o['include-feedback'], include_blocked: o['include-blocked'], ttl_seconds: ttl })),
     claim: () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/claim`, clean({ ttl_seconds: ttl })),
     release: () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/release`, clean({ note: o.note })),
     note: () =>
-      call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/notes`, clean({ body: need(a2, 'note text'), kind: o.kind, visibility: o.private ? 'private' : undefined }),
-        o.key ? { 'idempotency-key': o.key } : undefined),
+      withFiles((ids) =>
+        call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/notes`,
+          clean({ body: ids?.length ? (a2 ?? '') : need(a2, 'note text'), kind: o.kind, visibility: o.private ? 'private' : undefined, attachment_ids: ids }),
+          o.key ? { 'idempotency-key': o.key } : undefined),
+      ),
+    attach: async () => {
+      const files = positionals.slice(1);
+      if (!files.length) need(undefined, 'file to attach');
+      if (o['to-issue'] && o['to-message']) throw new Error('give --to-issue or --to-message, not both');
+      const up = await uploadFiles(call, files);
+      if (up.failed) return up.failed;
+      if (o['to-issue']) return call('POST', `/api/v1/issues/${enc(o['to-issue'])}/attachments`, { attachment_ids: up.ids }, o.key ? { 'idempotency-key': o.key } : undefined);
+      if (o['to-message']) return call('PATCH', `/api/v1/chat/messages/${enc(o['to-message'])}`, { attachment_ids: up.ids });
+      return { status: 201, json: { pending: up.ids, hint: 'Attach within 24 hours: attachment_ids on a message, note or report, or dfly attach --to-issue.' } };
+    },
+    download: async () => {
+      const id = need(a1, 'attachment id');
+      const meta = await call('GET', `/api/v1/attachments/${enc(id)}`);
+      if (meta.status >= 400) return meta;
+      const res = await call('GET', `/api/v1/attachments/${enc(id)}/content`, undefined, undefined, { binary: true });
+      if (res.status >= 400 || !res.bytes) return res;
+      let out = o.out ?? meta.json.filename;
+      if (existsSync(out) && statSync(out).isDirectory()) out = join(out, meta.json.filename);
+      writeFileSync(out, res.bytes, { flag: o.out ? 'w' : 'wx' });
+      return { status: 200, json: { saved: out, bytes: res.bytes.length, mime: meta.json.mime } };
+    },
     transition: () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/transition`, clean({ status: need(a2, 'status'), resolution: o.resolution, note: o.note, commit_sha: o.commit })),
     resolve: () =>
       call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/transition`,
@@ -205,15 +255,18 @@ async function main() {
     events: () => call('GET', `/api/v1/events${qs({ after: o.after, project: o.project, limit: o.limit })}`),
     summary: () => call('GET', `/api/v1/summary${qs({ project: o.project })}`),
     chat: () => {
-      const sub: Record<string, () => Promise<{ status: number; json: any }>> = {
+      const sub: Record<string, () => Promise<CallResult>> = {
         channels: () => call('GET', `/api/v1/chat/channels${qs({ all: o.all })}`),
         read: () =>
           o.thread
             ? call('GET', `/api/v1/chat/messages/${enc(o.thread)}/thread`)
             : call('GET', `/api/v1/chat/channels/${enc(need(a2, 'channel'))}/messages${qs({ limit: o.limit, after: o.after })}`),
         post: () =>
-          call('POST', `/api/v1/chat/channels/${enc(need(a2, 'channel'))}/messages`, clean({ body: need(a3, 'message text'), parent_id: num(o.parent) }),
-            o.key ? { 'idempotency-key': o.key } : undefined),
+          withFiles((ids) =>
+            call('POST', `/api/v1/chat/channels/${enc(need(a2, 'channel'))}/messages`,
+              clean({ body: ids?.length ? (a3 ?? '') : need(a3, 'message text'), parent_id: num(o.parent), attachment_ids: ids }),
+              o.key ? { 'idempotency-key': o.key } : undefined),
+          ),
         inbox: () => call('GET', `/api/v1/chat/inbox${qs({ limit: o.limit })}`),
       };
       const go = sub[need(a1, 'chat subcommand (channels, read, post, inbox)')];

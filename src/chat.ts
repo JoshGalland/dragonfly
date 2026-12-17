@@ -121,6 +121,12 @@ export class ChatService {
     return { msg, ch };
   }
 
+  /** Can the actor see this message (its channel)? Used for attachment access. */
+  canSeeMessage(actor: Actor, messageId: number): boolean {
+    const ch = this.db.prepare('SELECT c.* FROM chat_messages m JOIN chat_channels c ON c.id = m.channel_id WHERE m.id = ?').get(messageId) as Row | undefined;
+    return !!ch && this.canSee(this.reader(actor), ch);
+  }
+
   /** Can this user (not the caller) see the channel? Used for @mentions. */
   private userCanSee(u: Row, ch: Row): boolean {
     if (u.disabled) return false;
@@ -269,6 +275,7 @@ export class ChatService {
       .prepare(`SELECT x.message_id, u.username FROM chat_mentions x JOIN users u ON u.id = x.user_id WHERE x.message_id IN (${marks}) ORDER BY u.username`)
       .all(...ids) as Row[])
       (mentions.get(x.message_id) ?? mentions.set(x.message_id, []).get(x.message_id)!).push(x.username);
+    const files = this.svc.attachments.forMessages(ids);
     return rows.map((m) => {
       const rx = reactions.get(m.id) ?? [];
       const grouped = CHAT_EMOJI.map((emoji) => {
@@ -296,6 +303,7 @@ export class ChatService {
           const issues = this.issueRefs(r, m.body);
           return { issue_refs: issues.map((i) => i.key), issues };
         })(),
+        attachments: files.get(m.id) ?? [],
         edited_at: (m.edited_at as string | null) ?? null,
         created_at: m.created_at as string,
       };
@@ -526,6 +534,7 @@ export class ChatService {
           .prepare('INSERT INTO chat_messages (channel_id, author_id, parent_id, body, created_at) VALUES (?, ?, ?, ?, ?)')
           .run(ch.id, actor.id, rootId, input.body, at);
         const id = Number(res.lastInsertRowid);
+        this.svc.attachments.attach(actor, input.attachment_ids, { message: id });
         addMentions(id);
         this.storeIssueRefs(id, input.body);
         if (rootId) this.db.prepare('UPDATE chat_messages SET reply_count = reply_count + 1, last_reply_at = ? WHERE id = ?').run(at, rootId);
@@ -546,13 +555,19 @@ export class ChatService {
     const { msg, ch } = this.messageRow(r, id);
     if (msg.author_id !== actor.id) throw forbidden('Only the author can edit a message', 'Reply in its thread instead.');
     this.requirePost(r, ch);
-    if (input.body === msg.body) return this.messageDto(r, id);
+    const body = input.body ?? msg.body;
+    const files = input.attachment_ids?.length ?? 0;
+    if (body === msg.body && !files) return this.messageDto(r, id);
     tx(this.db, () => {
+      if (files) this.svc.attachments.attach(actor, input.attachment_ids, { message: id });
+      const visible = (this.db.prepare('SELECT count(*) AS n FROM attachments WHERE message_id = ? AND hidden_at IS NULL').get(id) as Row).n as number;
+      if (!body && !visible) throw invalid('body', 'a message needs some text or an attachment');
+      if (body === msg.body) return;
       const at = this.ts();
       this.db.prepare('INSERT INTO chat_message_edits (message_id, body, edited_by, edited_at) VALUES (?, ?, ?, ?)').run(id, msg.body, actor.id, at);
-      this.db.prepare('UPDATE chat_messages SET body = ?, edited_at = ? WHERE id = ?').run(input.body, at, id);
-      this.storeMentions(ch, input.body, actor.id)(id);
-      this.storeIssueRefs(id, input.body);
+      this.db.prepare('UPDATE chat_messages SET body = ?, edited_at = ? WHERE id = ?').run(body, at, id);
+      this.storeMentions(ch, body, actor.id)(id);
+      this.storeIssueRefs(id, body);
     });
     this.emit({ type: 'message_updated', channelId: ch.id, messageId: id });
     return this.messageDto(r, id);

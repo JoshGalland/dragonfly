@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { dirname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +16,8 @@ import { buildMcpServer, type Caller } from './mcp.js';
 import * as S from './schemas.js';
 import { VERSION } from './version.js';
 import { OidcVerifier, oidcConfigFromEnv, type OidcConfig } from './oidc.js';
+import { MAX_ATTACHMENTS_PER_TARGET, type AttachmentKind } from './attachments.js';
+import { FileStore, INLINE_IMAGES, TooLarge, cleanFilename, previewImage, processImage, sniff } from './filestore.js';
 import { FailureLock, IpBlocks, WindowCounter, clientIp, clientIpModeFromEnv, ipKey, limitConfigFromEnv, type ClientIpMode, type LimitConfig } from './ratelimit.js';
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'PUT';
@@ -83,6 +85,7 @@ export const ROUTES: Route[] = [
   { method: 'PATCH', url: '/issues/:ref', tag: 'issues', summary: 'Update issue fields (not status: use /transition)', body: S.UpdateIssue, run: (s, c) => s.updateIssue(c.actor, c.params.ref!, c.body) },
   { method: 'POST', url: '/issues/:ref/transition', tag: 'issues', summary: 'Change status through the workflow', body: S.Transition, run: (s, c) => s.transitionIssue(c.actor, c.params.ref!, c.body) },
   { method: 'POST', url: '/issues/:ref/notes', tag: 'issues', summary: 'Add a note. Honours Idempotency-Key.', body: S.AddNote, status: 201, run: (s, c) => s.addNote(c.actor, c.params.ref!, c.body, c.idem) },
+  { method: 'POST', url: '/issues/:ref/attachments', tag: 'attachments', summary: 'Attach your uploads to the issue itself (reporter or higher). Honours Idempotency-Key.', body: S.AttachFiles, status: 201, run: (s, c) => s.attachToIssue(c.actor, c.params.ref!, c.body, c.idem) },
   { method: 'GET', url: '/issues/:ref/chat', tag: 'chat', summary: 'Chat messages that mention the issue key, newest first, from channels you can see', query: S.IssueChatQuery, run: (s, c) => s.chat.issueChat(c.actor, c.params.ref!, c.query.limit) },
   { method: 'GET', url: '/issues/:ref/tests', tag: 'verification', summary: "An issue's tests with every run (newest first) and its verification state", run: (s, c) => s.listTests(c.actor, c.params.ref!) },
   { method: 'POST', url: '/issues/:ref/tests', tag: 'verification', summary: 'Record a test run that verifies the fix; the first run of a name creates the test. Honours Idempotency-Key.', body: S.RecordTest, status: 201, run: (s, c) => s.recordTest(c.actor, c.params.ref!, c.body, c.idem) },
@@ -96,6 +99,9 @@ export const ROUTES: Route[] = [
   { method: 'GET', url: '/events', tag: 'agents', summary: 'Event feed; poll with ?after=<next_after>, or read newest first with ?order=desc&before=<next_before>', query: S.EventsQuery, run: (s, c) => s.events(c.actor, c.query) },
   { method: 'GET', url: '/queries', tag: 'issues', summary: 'Your saved queries', run: (s, c) => ({ queries: s.listQueries(c.actor) }) },
   { method: 'PUT', url: '/queries/:name', tag: 'issues', summary: 'Save a named search query', body: S.SaveQuery, run: (s, c) => s.saveQuery(c.actor, c.params.name!, c.body.query) },
+  // attachments (upload: POST /api/v1/attachments with the raw file; bytes: GET /api/v1/attachments/:id/content)
+  { method: 'GET', url: '/attachments/:id', tag: 'attachments', summary: 'An attachment you can see: metadata and fresh signed URLs', run: (s, c) => s.attachments.get(c.actor, c.params.id!) },
+  { method: 'POST', url: '/attachments/:id/hide', tag: 'attachments', summary: 'Remove (hide) an attached file, or show it again with hidden=false (uploader, project manager or admin)', body: S.HideAttachment, run: (s, c) => s.attachments.hide(c.actor, c.params.id!, c.body.hidden) },
   // chat (live updates: GET /api/v1/chat/stream, Server-Sent Events)
   { method: 'GET', url: '/chat/channels', tag: 'chat', summary: 'Channels and DMs you have joined (?all=true adds visible channels you have not; ?archived=true includes archived)', query: S.ChatChannelsQuery, run: (s, c) => s.chat.listChannels(c.actor, c.query) },
   { method: 'POST', url: '/chat/channels', tag: 'chat', summary: 'Create a channel (workspace: any user; project channel: developer or higher)', body: S.CreateChannel, status: 201, run: (s, c) => s.chat.createChannel(c.actor, c.body) },
@@ -177,6 +183,32 @@ export interface AppOptions {
   limits?: LimitConfig | null;
   /** Where the caller's IP comes from (limits and IP blocks). Defaults to DRAGONFLY_CLIENT_IP, else 'direct'. */
   clientIp?: ClientIpMode;
+  /** Directory for attachment files (content-addressed). Unset or null turns uploads off. */
+  filesDir?: string | null;
+  /** Largest upload in bytes. Defaults to DRAGONFLY_MAX_UPLOAD_MB (25) megabytes. */
+  maxUploadBytes?: number;
+  /** Sweep unattached uploads older than 24 hours every hour (default true when filesDir is set). */
+  sweep?: boolean;
+}
+
+export function maxUploadFromEnv(): number {
+  const mb = Number(process.env.DRAGONFLY_MAX_UPLOAD_MB ?? 25);
+  return Math.round((Number.isFinite(mb) && mb > 0 ? mb : 25) * 1024 * 1024);
+}
+
+/** Content-Disposition with a plain ASCII fallback and the exact UTF-8 name (RFC 6266). */
+function disposition(type: 'inline' | 'attachment', name: string) {
+  const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  const utf8 = encodeURIComponent(name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  return `${type}; filename="${ascii}"; filename*=UTF-8''${utf8}`;
+}
+
+/** Remove unattached uploads older than 24 hours, then their files if nothing else uses them. Returns how many rows went. */
+export function sweepAttachments(svc: Service, store: FileStore, nowMs = Date.now()) {
+  const { removed, unused } = svc.attachments.sweepPending();
+  store.remove(unused);
+  store.cleanTmp(nowMs);
+  return removed;
 }
 
 const defaultDocsRoot = () => {
@@ -208,7 +240,7 @@ const defaultWebRoot = () => {
 };
 
 /** API and MCP paths, which count against the per-IP rate limit. */
-const LIMITED_PATH = /^\/(api|mcp)(\/|$)/;
+const LIMITED_PATH = /^\/(api|mcp|files)(\/|$)/;
 
 /** A request path as the limiter sees it: query dropped, percent-decoded, repeated slashes collapsed, lowercased. */
 export function limitPath(url: string): string {
@@ -224,7 +256,7 @@ export function limitPath(url: string): string {
 }
 
 /** Paths the web UI never claims. */
-const SERVER_PATH = /^\/(api|mcp|healthz|docs)(\/|$|\?)/;
+const SERVER_PATH = /^\/(api|mcp|healthz|docs|files)(\/|$|\?)/;
 
 export function buildApp(opts: AppOptions): FastifyInstance {
   const svc = new Service(opts.db, opts.now);
@@ -235,6 +267,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const verifier = oidcConfig ? new OidcVerifier(oidcConfig, opts.oidcKeys, opts.now) : null;
   const webRoot = opts.webRoot === undefined ? defaultWebRoot() : opts.webRoot;
   const docsRoot = opts.docsRoot === undefined ? defaultDocsRoot() : opts.docsRoot;
+  const store = opts.filesDir ? new FileStore(opts.filesDir) : null;
+  const maxUpload = opts.maxUploadBytes ?? maxUploadFromEnv();
 
   // Per-IP protection. MCP tool calls re-enter the API through app.inject; those carry a per-process secret header
   // so they aren't counted twice (or as 127.0.0.1).
@@ -387,7 +421,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         ),
   );
   // Public: tells the web UI whether Keycloak sign-in is available.
-  app.get('/api/v1/auth/config', async () => ({ oidc: oidcConfig ? { issuer: oidcConfig.issuer, client_id: oidcConfig.clientId } : null }));
+  app.get('/api/v1/auth/config', async () => ({
+    oidc: oidcConfig ? { issuer: oidcConfig.issuer, client_id: oidcConfig.clientId } : null,
+    uploads: store ? { max_bytes: maxUpload, max_per_message: MAX_ATTACHMENTS_PER_TARGET } : null,
+  }));
 
   for (const r of ROUTES) {
     app.route({
@@ -416,6 +453,148 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         return reply.status(status).send(out);
       },
     });
+  }
+
+  // ---------------------------------------------------------------- attachments: upload and bytes
+
+  const uploadsOff = () =>
+    new DfError(503, 'UPLOADS_OFF', 'File uploads are not set up on this server', 'The administrator needs to give Dragonfly a writable data directory.');
+  const kindOf = (k: AttachmentKind, mime: string) => ({ kind: k, mime });
+
+  // Upload: the raw file is the request body (any Content-Type; the type is sniffed from the bytes), streamed to disk
+  // with a size cap, never buffered whole. The name comes from ?filename= (or an X-Filename header, URL-encoded).
+  app.register(async (inst) => {
+    inst.removeAllContentTypeParsers();
+    inst.addContentTypeParser('*', (_req, _payload, done) => done(null));
+    inst.post('/api/v1/attachments', async (req, reply) => {
+      const actor = await authenticate(bearer(req), req, reply);
+      svc.need(actor, 'write');
+      if (!store) throw uploadsOff();
+      svc.attachments.checkPendingQuota(actor);
+      const tooBig = () => {
+        reply.header('connection', 'close');
+        return new DfError(413, 'FILE_TOO_LARGE', `Files can be at most ${Math.round(maxUpload / 1024 / 1024)} MB`, 'Compress the file or share a smaller excerpt (for logs, the end usually matters).', 'file');
+      };
+      const declared = Number(req.headers['content-length'] ?? NaN);
+      if (Number.isFinite(declared) && declared > maxUpload) throw tooBig();
+      const q = (req.query ?? {}) as Record<string, string | undefined>;
+      let rawName = q.filename;
+      if (!rawName && typeof req.headers['x-filename'] === 'string') {
+        try {
+          rawName = decodeURIComponent(req.headers['x-filename']);
+        } catch {
+          rawName = req.headers['x-filename'];
+        }
+      }
+      let got: Awaited<ReturnType<FileStore['receive']>>;
+      try {
+        got = await store.receive(req.raw, maxUpload);
+      } catch (e) {
+        if (e instanceof TooLarge) throw tooBig();
+        throw new DfError(400, 'UPLOAD_FAILED', 'The upload did not complete', 'Retry the upload.');
+      }
+      try {
+        if (!got.size) throw new DfError(400, 'EMPTY_FILE', 'The file is empty', 'Send the file as the request body.', 'file');
+        let type = sniff(store.head(got.tmp));
+        const filename = cleanFilename(rawName, type);
+        if (type.kind === 'image') {
+          const img = await processImage(got.tmp, type.mime).catch(() => null);
+          if (img) {
+            // From here to the insert everything is synchronous, so the sweep can't remove a file in between.
+            let main = { sha256: got.sha256, size: got.size };
+            if (img.data) main = store.put(img.data);
+            else store.commit(got.tmp, got.sha256);
+            const thumb = store.put(img.thumb);
+            const dto = svc.attachments.insert(actor, {
+              ...main, ...kindOf('image', type.mime), filename, width: img.width, height: img.height, thumbSha256: thumb.sha256, thumbSize: thumb.size,
+            });
+            return reply.status(201).send(dto);
+          }
+          // Claims to be an image but doesn't decode: keep it as a plain download.
+          type = { mime: 'application/octet-stream', kind: 'file' };
+        }
+        store.commit(got.tmp, got.sha256);
+        return reply.status(201).send(svc.attachments.insert(actor, { sha256: got.sha256, size: got.size, ...kindOf(type.kind, type.mime), filename }));
+      } finally {
+        rmSync(got.tmp, { force: true });
+      }
+    });
+  });
+
+  /**
+   * Send an attachment's bytes. Only PNG, JPEG, WebP and GIF images are shown inline; every other file (SVG, HTML,
+   * PDF, logs, archives) is a download, text as text/plain and the rest as application/octet-stream. Every file
+   * response carries a sandboxing CSP and nosniff, so nothing served here can run in Dragonfly's origin.
+   */
+  const sendAttachment = async (reply: FastifyReply, a: Record<string, any>, variant: string, download: boolean, cache: string) => {
+    if (!store) throw uploadsOff();
+    let sha: string = a.sha256;
+    let mime: string = a.mime;
+    let body: Buffer | null = null;
+    let name: string = a.filename;
+    if (variant === 'thumb') {
+      if (!a.thumb_sha256) throw new DfError(404, 'NO_THUMBNAIL', 'Only images have thumbnails', 'Use variant=full.', 'variant');
+      sha = a.thumb_sha256;
+      mime = 'image/webp';
+      name = name.replace(/\.[^.]*$/, '') + '.thumb.webp';
+    } else if (variant === 'preview' && a.kind === 'image') {
+      if (!store.has(sha)) throw new DfError(404, 'FILE_MISSING', 'The file is missing from storage', 'Ask the administrator to restore it from a backup.');
+      body = await previewImage(store.path(sha));
+      mime = 'image/webp';
+      name = name.replace(/\.[^.]*$/, '') + '.preview.webp';
+    } else if (variant !== 'full' && variant !== 'preview') throw new DfError(400, 'INVALID_INPUT', `Unknown variant '${variant}'`, 'Use full, thumb or preview.', 'variant');
+    if (!body && !store.has(sha)) throw new DfError(404, 'FILE_MISSING', 'The file is missing from storage', 'Ask the administrator to restore it from a backup.');
+    const image = a.kind === 'image' && INLINE_IMAGES.has(mime);
+    const type = image ? mime : a.kind === 'text' ? 'text/plain; charset=utf-8' : 'application/octet-stream';
+    reply
+      .header('Content-Type', type)
+      .header('Content-Disposition', disposition(image && !download ? 'inline' : 'attachment', name))
+      .header('Content-Security-Policy', "default-src 'none'; sandbox")
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Cross-Origin-Resource-Policy', 'same-origin')
+      .header('Cache-Control', cache);
+    if (body) return reply.header('Content-Length', String(body.length)).send(body);
+    const f = store.open(sha);
+    return reply.header('Content-Length', String(f.size)).send(f.stream);
+  };
+
+  // With a bearer token (agents and API clients): ?variant=full (default), thumb, or preview (an image scaled to at
+  // most 1568 px, WebP); ?download=1 forces a download.
+  app.get('/api/v1/attachments/:id/content', async (req, reply) => {
+    const actor = await authenticate(bearer(req), req, reply);
+    svc.need(actor, 'read');
+    const a = svc.attachments.readable(actor, (req.params as { id: string }).id);
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    return sendAttachment(reply, a, q.variant ?? 'full', q.download === '1' || q.download === 'true', 'private, max-age=300');
+  });
+
+  // Signed URLs from listings, for <img> and download links (no token): valid until exp, for this id and variant only.
+  app.get('/files/:id/:variant', async (req, reply) => {
+    const { id, variant } = req.params as { id: string; variant: string };
+    const q = (req.query ?? {}) as Record<string, string | undefined>;
+    if (!svc.attachments.verify(id, variant, q.exp, q.sig)) {
+      const expired = !!q.exp && /^\d+$/.test(q.exp) && Number(q.exp) * 1000 < clockMs();
+      throw new DfError(403, expired ? 'URL_EXPIRED' : 'BAD_SIGNATURE', expired ? 'This file link has expired' : 'This file link is not valid', 'Reload the page (or fetch the message or issue again) for a fresh link.');
+    }
+    const a = svc.attachments.row(id);
+    if (!a || a.hidden_at) throw new DfError(404, 'NOT_FOUND', 'Attachment not found', 'It may have been removed.');
+    const left = Math.max(0, Number(q.exp) - Math.floor(clockMs() / 1000));
+    return sendAttachment(reply, a, variant, q.download === '1', `private, max-age=${left}`);
+  });
+
+  if (store && opts.sweep !== false) {
+    const run = () => {
+      try {
+        const n = sweepAttachments(svc, store, clockMs());
+        if (n) app.log.info({ removed: n }, 'swept unattached uploads');
+      } catch (err) {
+        app.log.warn({ err }, 'attachment sweep failed');
+      }
+    };
+    const timer = setInterval(run, 3600_000);
+    timer.unref();
+    app.addHook('onReady', async () => run());
+    app.addHook('onClose', async () => clearInterval(timer));
   }
 
   // Chat live updates: Server-Sent Events. Hijacked, so Fastify neither buffers nor times it out and the onSend hook
@@ -508,13 +687,19 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     }
     const token = bearer(req);
     await authenticate(token, req, reply); // fail fast with 401 before speaking MCP
-    const call: Caller = async (method, url, body, headers) => {
+    const call: Caller = async (method, url, body, headers, opts) => {
+      const binary = Buffer.isBuffer(body);
       const res = await app.inject({
         method: method as any,
         url,
         payload: body === undefined ? undefined : (body as any),
-        headers: { authorization: `Bearer ${token}`, 'x-dragonfly-internal': INTERNAL, ...(headers ?? {}) },
+        headers: {
+          authorization: `Bearer ${token}`, 'x-dragonfly-internal': INTERNAL,
+          ...(binary ? { 'content-type': 'application/octet-stream' } : {}), ...(headers ?? {}),
+        },
       });
+      if (opts?.binary && res.statusCode < 400)
+        return { status: res.statusCode, json: null, bytes: res.rawPayload, contentType: String(res.headers['content-type'] ?? '') };
       return { status: res.statusCode, json: res.body ? JSON.parse(res.body) : null };
     };
     const server = buildMcpServer(call);
@@ -527,7 +712,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     await server.connect(transport);
     await transport.handleRequest(req.raw, reply.raw, req.body);
   };
-  app.post('/mcp', mcpHandler);
+  // Tool calls can carry a base64 upload (upload_attachment), so /mcp takes bigger bodies than the API's JSON routes.
+  app.post('/mcp', { bodyLimit: 8 * 1024 * 1024 }, mcpHandler);
   app.get('/mcp', async (_req, reply) =>
     reply.status(405).send(new DfError(405, 'METHOD_NOT_ALLOWED', 'This MCP endpoint is stateless', 'POST JSON-RPC messages to /mcp.').toJSON()),
   );

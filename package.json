@@ -44,6 +44,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "fastify": "^5.12.9",
     "jose": "^6.3.1",
+    "sharp": "^0.35.6",
     "zod": "^4.6.7"
   },
   "devDependencies": {

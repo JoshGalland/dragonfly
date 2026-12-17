@@ -64,7 +64,7 @@ describe('auth and access', () => {
 
   it('migration gives tokens without an expiry one 12 months after creation', () => {
     const db = openDb(':memory:');
-    db.exec('ALTER TABLE idempotency DROP COLUMN method; ALTER TABLE idempotency DROP COLUMN route; ALTER TABLE idempotency DROP COLUMN request_hash; DROP TABLE chat_issue_refs; DROP TABLE chat_mentions; DROP TABLE chat_reactions; DROP TABLE chat_message_edits; DROP TABLE chat_messages; DROP TABLE chat_members; DROP TABLE chat_channels; ' +
+    db.exec('DROP TABLE attachments; DROP TABLE settings; ALTER TABLE idempotency DROP COLUMN method; ALTER TABLE idempotency DROP COLUMN route; ALTER TABLE idempotency DROP COLUMN request_hash; DROP TABLE chat_issue_refs; DROP TABLE chat_mentions; DROP TABLE chat_reactions; DROP TABLE chat_message_edits; DROP TABLE chat_messages; DROP TABLE chat_members; DROP TABLE chat_channels; ' +
       'DROP TABLE issue_docs; DROP TABLE test_runs; DROP TABLE issue_tests; DROP TABLE ip_blocks; PRAGMA user_version = 2'); // pretend the backfill hasn't run
     db.prepare("INSERT INTO users (username, display_name, kind, created_at) VALUES ('old', 'old', 'agent', '2026-12-01T03:04:05.678Z')").run();
     db.prepare("INSERT INTO api_tokens (user_id, name, hash, scopes, created_at) VALUES (1, 'legacy', 'h', '[\"read\"]', '2026-12-01T03:04:05.678Z')").run();

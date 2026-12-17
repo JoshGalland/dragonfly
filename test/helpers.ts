@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { openDb } from '../src/db.js';
 import { buildApp, type AppOptions } from '../src/http.js';
 import { Service } from '../src/service.js';
@@ -6,7 +9,8 @@ export async function setup(opts: Partial<AppOptions> = {}) {
   const db = openDb(':memory:');
   const clock = { t: new Date('2026-12-15T00:00:00Z').getTime() };
   const now = () => new Date(clock.t);
-  const app = buildApp({ db, now, oidc: null, webRoot: null, docsRoot: null, clientIp: 'cf-connecting-ip', ...opts });
+  const filesDir = mkdtempSync(join(tmpdir(), 'dfly-files-'));
+  const app = buildApp({ db, now, oidc: null, webRoot: null, docsRoot: null, clientIp: 'cf-connecting-ip', filesDir, sweep: false, ...opts });
   await app.ready();
   const svc = new Service(db, now);
   svc.createUser(null, { username: 'josh', kind: 'human', is_admin: true });
@@ -33,5 +37,5 @@ export async function setup(opts: Partial<AppOptions> = {}) {
 
   const yt = await asAdmin('POST', '/projects', { key: 'YT', name: 'Yall Talk' });
   if (yt.status !== 201) throw new Error(JSON.stringify(yt.body));
-  return { app, db, clock, svc, admin, asAdmin, client, member };
+  return { app, db, clock, svc, admin, asAdmin, client, member, filesDir };
 }

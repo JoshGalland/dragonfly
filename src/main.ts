@@ -1,26 +1,31 @@
 #!/usr/bin/env node
 // Dragonfly server and local admin commands (these open the database directly, so run them where the data lives).
 import { parseArgs } from 'node:util';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { openDb } from './db.js';
-import { buildApp } from './http.js';
+import { buildApp, maxUploadFromEnv } from './http.js';
 import { Service } from './service.js';
 import { VERSION } from './version.js';
 
 const USAGE = `dragonfly ${VERSION}
   dragonfly serve                                   start the API and web UI (env: DRAGONFLY_DB, PORT, HOST,
-                                                    DRAGONFLY_OIDC_ISSUER, DRAGONFLY_OIDC_CLIENT_ID)
+                                                    DRAGONFLY_OIDC_ISSUER, DRAGONFLY_OIDC_CLIENT_ID, DRAGONFLY_MAX_UPLOAD_MB)
   dragonfly bootstrap <username>                    first admin user + admin token (empty database only)
   dragonfly create-user <username> [--agent] [--admin] [--display-name NAME]
   dragonfly token <username> --name NAME [--scopes read,write] [--days N (1-365, default 365)]
   dragonfly grant-admin <username>                  make a user an administrator (e.g. after their first Keycloak sign-in)
   dragonfly set-role <username> <PROJECT> <role>    set a project role: viewer, reporter, updater, developer, manager
-  dragonfly backup <file>                           consistent copy of the database (VACUUM INTO)
+  dragonfly backup <dir>/                           the database (dragonfly.db) and attachment files (files.tar) into a directory
+  dragonfly backup <file> [--files <file.tar>]      consistent copy of the database (VACUUM INTO), and optionally the files
   dragonfly block-ip <ip|cidr> [--days N] [--reason TEXT]   refuse the whole site to an IP or range (in force within 10 s)
   dragonfly unblock-ip <ip|cidr>                    lift a block
   dragonfly blocks                                  list blocks in force
 Limits (env): DRAGONFLY_RATE_LIMIT API/MCP requests per IP per minute (600); DRAGONFLY_AUTH_FAIL_LIMIT failed
   sign-ins per IP (15) within DRAGONFLY_LOCKOUT_MINUTES (5), which then refuse that IP's failing sign-ins for as long.
   DRAGONFLY_CLIENT_IP says where the caller's IP comes from: direct (default), x-forwarded-for, cf-connecting-ip.
+Attachments are stored beside the database in <data dir>/files (DRAGONFLY_FILES overrides); back both up.
 Tokens are printed once: store them in a password manager.`;
 
 const { values, positionals } = parseArgs({
@@ -33,11 +38,13 @@ const { values, positionals } = parseArgs({
     scopes: { type: 'string', default: 'read,write' },
     days: { type: 'string' },
     reason: { type: 'string' },
+    files: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   },
 });
 const [cmd, arg, arg2, arg3] = positionals;
 const dbPath = process.env.DRAGONFLY_DB ?? './data/dragonfly.db';
+const filesDir = process.env.DRAGONFLY_FILES ?? join(dirname(dbPath), 'files');
 const print = (v: unknown) => console.log(JSON.stringify(v, null, 2));
 
 async function main() {
@@ -46,7 +53,8 @@ async function main() {
   const svc = new Service(db);
   switch (cmd) {
     case 'serve': {
-      const app = buildApp({ db, logger: true });
+      mkdirSync(filesDir, { recursive: true });
+      const app = buildApp({ db, logger: true, filesDir, maxUploadBytes: maxUploadFromEnv() });
       const port = Number(process.env.PORT ?? 8080);
       await app.listen({ port, host: process.env.HOST ?? '0.0.0.0' });
       const stop = async () => {
@@ -84,9 +92,24 @@ async function main() {
       return print(svc.setRole(arg, arg2, arg3 as any));
     }
     case 'backup': {
-      if (!arg) throw new Error('usage: dragonfly backup <file>');
-      db.prepare('VACUUM INTO ?').run(arg);
-      return print({ backup: arg });
+      if (!arg) throw new Error('usage: dragonfly backup <dir>/ | dragonfly backup <file> [--files <file.tar>]');
+      const toDir = arg.endsWith('/') || (existsSync(arg) && statSync(arg).isDirectory());
+      const dbFile = toDir ? join(arg, 'dragonfly.db') : arg;
+      const tarFile = toDir ? join(arg, 'files.tar') : values.files;
+      if (toDir) mkdirSync(arg, { recursive: true });
+      // The database first, then the files: files are never removed once attached, so the archive holds every file
+      // the database copy refers to.
+      db.prepare('VACUUM INTO ?').run(dbFile);
+      const hasFiles = existsSync(filesDir) && readdirSync(filesDir).some((f) => f !== 'tmp');
+      if (tarFile && hasFiles) {
+        const r = spawnSync('tar', ['-cf', tarFile, `--exclude=${basename(filesDir)}/tmp`, '-C', dirname(filesDir), basename(filesDir)], { stdio: ['ignore', 'ignore', 'pipe'] });
+        if (r.status !== 0) throw new Error(`tar failed: ${r.stderr?.toString() || r.error?.message}`);
+      }
+      return print({
+        backup: dbFile,
+        files: tarFile && hasFiles ? tarFile : null,
+        ...(!tarFile && hasFiles ? { warning: `Attachments in ${filesDir} were not copied: use a directory (dragonfly backup <dir>/) or --files <file.tar>.` } : {}),
+      });
     }
     case 'block-ip': {
       if (!arg) throw new Error('usage: dragonfly block-ip <ip|cidr> [--days N] [--reason TEXT]');

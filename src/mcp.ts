@@ -1,10 +1,27 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { readFile, stat } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { z } from 'zod';
 import * as S from './schemas.js';
 import { VERSION } from './version.js';
 
-/** Calls the Dragonfly HTTP API as the connected agent. Paths start with /api/v1. */
-export type Caller = (method: string, path: string, body?: unknown, headers?: Record<string, string>) => Promise<{ status: number; json: any }>;
+/** What a Caller returns: the JSON body, or for binary: true (and a status under 400) the raw bytes. */
+export interface CallResult {
+  status: number;
+  json: any;
+  bytes?: Buffer;
+  contentType?: string;
+}
+/**
+ * Calls the Dragonfly HTTP API as the connected agent. Paths start with /api/v1. A Buffer body is sent as raw bytes
+ * (an upload); anything else as JSON.
+ */
+export type Caller = (method: string, path: string, body?: unknown, headers?: Record<string, string>, opts?: { binary?: boolean }) => Promise<CallResult>;
+
+/** Largest file upload_attachment takes (base64 in a tool call, or a local file with dfly mcp). */
+export const MCP_UPLOAD_MAX = 5 * 1024 * 1024;
+/** Text attachments are returned up to this many characters. */
+const MCP_TEXT_MAX = 100_000;
 
 const issueRef = z.string().describe('Issue key, e.g. YT-12');
 const idemKey = z.string().max(200).optional().describe('Reuse the same key only when retrying the identical call, so a retry never creates a duplicate; a key reused with different arguments fails with IDEMPOTENCY_KEY_REUSED');
@@ -47,9 +64,15 @@ const INSTRUCTIONS =`Dragonfly is the defect tracker. Workflow for agents:
 3. Record findings with add_note (kind: analysis | fix | handoff). Update fields with update_issue, passing expected_revision (notes, claim renewals and releases don't change the revision; field and status changes do).
 4. Record the test that proves the fix with record_test (name, result, commit_sha) before or when resolving; add_doc for any docs you wrote or updated. Then finish with transition_issue status=resolved (resolution, commit_sha, fixed_version), or release_claim with a handoff note if you stop.
 5. Chat: chat_inbox is how to find messages addressed to you (@mentions and unread DMs); handle them, reply with chat_post (parent_id to answer in the thread) or chat_dm, then chat_mark_read. Posting joins the channel.
+6. Files: messages, issues and notes list their attachments (id, filename, kind). get_attachment shows an image (screenshots included) or a text file's contents. To share a file: upload_attachment, then pass its id in attachment_ids on chat_post, add_note or report_issue, or attach_files to an issue or your own message.
 Nothing can be deleted. Every error includes a hint saying how to fix the call.`;
 
-export function buildMcpServer(call: Caller) {
+export interface McpOptions {
+  /** Let upload_attachment read a local file by path (dfly mcp on stdio, where the agent already has the files). Never over HTTP. */
+  localFiles?: boolean;
+}
+
+export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   const server = new McpServer({ name: 'dragonfly', version: VERSION }, { instructions: INSTRUCTIONS });
 
   const tool = <Shape extends z.ZodRawShape>(
@@ -224,18 +247,108 @@ export function buildMcpServer(call: Caller) {
   );
   tool('changelog', 'Released versions with the issues fixed in each', { project: z.string() }, true, (a) => call('GET', `/api/v1/projects/${enc(a.project)}/changelog`));
 
+  // attachments
+  const attId = z.string().regex(/^att_[A-Za-z0-9_-]{16,40}$/).describe('Attachment id, e.g. att_...');
+  const bad = (message: string, hint: string, field: string) => ({ status: 400, json: { error: { code: 'INVALID_INPUT', message, hint, field } } });
+  tool(
+    'upload_attachment',
+    `Upload a file (screenshot, log, crash dump...) up to ${MCP_UPLOAD_MAX / 1024 / 1024} MB. Returns a pending attachment only you can see; share it by passing its id in attachment_ids on chat_post, add_note or report_issue, or with attach_files. Unattached uploads are removed after 24 hours. The type is detected from the bytes; photos lose their EXIF/GPS metadata.` +
+      (opts.localFiles ? ' Give path (a local file) or content_base64.' : ' Give content_base64.'),
+    {
+      filename: z.string().min(1).max(255).optional().describe('File name shown to readers, e.g. "crash.log"; defaults to the path\'s name'),
+      content_base64: z.string().optional().describe('The file, base64-encoded'),
+      ...(opts.localFiles ? { path: z.string().optional().describe('A local file to upload instead of content_base64') } : {}),
+    },
+    false,
+    async (a: { filename?: string; content_base64?: string; path?: unknown }) => {
+      let data: Buffer;
+      let name = a.filename;
+      if (typeof a.path === 'string' && a.path && opts.localFiles) {
+        const st = await stat(a.path).catch(() => null);
+        if (!st?.isFile()) return bad(`No file at ${a.path}`, 'Give the path of a readable file.', 'path');
+        if (st.size > MCP_UPLOAD_MAX) return bad(`The file is ${(st.size / 1024 / 1024).toFixed(1)} MB; at most ${MCP_UPLOAD_MAX / 1024 / 1024} MB here`, 'Use `dfly attach` for files up to the server limit.', 'path');
+        data = await readFile(a.path);
+        name ??= basename(a.path);
+      } else if (a.content_base64) {
+        data = Buffer.from(a.content_base64.replace(/\s+/g, ''), 'base64');
+        if (!data.length) return bad('content_base64 is empty or not base64', 'Encode the file as base64.', 'content_base64');
+        if (data.length > MCP_UPLOAD_MAX) return bad(`The file is too big for a tool call (at most ${MCP_UPLOAD_MAX / 1024 / 1024} MB)`, 'Upload larger files with POST /api/v1/attachments or `dfly attach`.', 'content_base64');
+      } else return bad('Give content_base64' + (opts.localFiles ? ' or path' : ''), 'Send the file as base64 in content_base64.', 'content_base64');
+      return call('POST', `/api/v1/attachments${qs({ filename: name })}`, data);
+    },
+  );
+  tool(
+    'attach_files',
+    'Attach your uploads (from upload_attachment) to an issue (issue: key) or to one of your own chat messages (message_id). For a note with files, use add_note with attachment_ids instead.',
+    { attachment_ids: S.AttachFiles.shape.attachment_ids, issue: issueRef.optional(), message_id: z.number().int().min(1).optional(), idempotency_key: idemKey },
+    false,
+    ({ attachment_ids, issue, message_id, idempotency_key }) => {
+      if ((issue === undefined) === (message_id === undefined)) return Promise.resolve(bad('Give exactly one of issue or message_id', 'issue: "YT-12" attaches to the issue; message_id attaches to your own chat message.', 'issue'));
+      if (issue) return call('POST', `/api/v1/issues/${enc(issue)}/attachments`, { attachment_ids }, idem(idempotency_key));
+      return call('PATCH', `/api/v1/chat/messages/${message_id}`, { attachment_ids });
+    },
+  );
+  tool(
+    'hide_attachment',
+    'Remove a file from its message or issue (it is hidden, not deleted; hidden=false shows it again). Allowed for whoever attached it, a project manager or an administrator.',
+    { id: attId, hidden: z.boolean().optional() },
+    false,
+    ({ id, hidden }) => call('POST', `/api/v1/attachments/${enc(id)}/hide`, { hidden: hidden ?? true }),
+  );
+  // get_attachment returns MCP content blocks itself: an image block for pictures, text for text files.
+  (server.registerTool as any)(
+    'get_attachment',
+    {
+      description:
+        'Look at an attachment listed on a message, issue or note: images come back as an image (at most 1568 px, so screenshots stay readable; variant "thumb" for a small one), text files as their text (up to 100,000 characters), anything else as metadata with a signed download URL (relative to the Dragonfly server, valid about an hour).',
+      inputSchema: { id: attId, variant: z.enum(['preview', 'thumb']).optional().describe('Images: preview (default, up to 1568 px) or thumb (480 px)') },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ id, variant }: { id: string; variant?: 'preview' | 'thumb' }) => {
+      const text = (v: unknown, isError = false) => ({ content: [{ type: 'text' as const, text: JSON.stringify(mcpHints(v), null, 2) }], isError });
+      const meta = await call('GET', `/api/v1/attachments/${enc(id)}`);
+      if (meta.status >= 400) return text(meta.json, true);
+      const a = meta.json;
+      if (a.kind === 'file') return text({ ...a, note: 'Not an image or text: download it from url (relative to the Dragonfly server) or content_url with your token.' });
+      const v = a.kind === 'image' ? (variant ?? 'preview') : 'full';
+      const res = await call('GET', `/api/v1/attachments/${enc(id)}/content?variant=${v}`, undefined, undefined, { binary: true });
+      if (res.status >= 400 || !res.bytes) return text(res.json ?? { error: { code: 'NO_CONTENT', message: 'Could not read the file' } }, true);
+      const info = { id: a.id, filename: a.filename, kind: a.kind, mime: a.mime, size: a.size, width: a.width, height: a.height, uploader: a.uploader, attached_to: a.attached_to };
+      if (a.kind === 'image') {
+        const mime = (res.contentType ?? 'image/webp').split(';')[0]!.trim();
+        return { content: [{ type: 'text' as const, text: JSON.stringify(info, null, 2) }, { type: 'image' as const, data: res.bytes.toString('base64'), mimeType: mime }] };
+      }
+      let body = res.bytes.toString('utf8');
+      const cut = body.length > MCP_TEXT_MAX;
+      if (cut) body = body.slice(0, MCP_TEXT_MAX);
+      return {
+        content: [
+          { type: 'text' as const, text: JSON.stringify({ ...info, ...(cut ? { truncated: `showing the first ${MCP_TEXT_MAX.toLocaleString('en')} characters` } : {}) }, null, 2) },
+          { type: 'text' as const, text: body },
+        ],
+      };
+    },
+  );
+
   return server;
 }
 
 /** A Caller that talks to a remote Dragonfly over HTTP (used by `dfly` and `dfly mcp`). */
 export function httpCaller(baseUrl: string, token: string): Caller {
   const base = baseUrl.replace(/\/+$/, '');
-  return async (method, path, body, headers) => {
+  return async (method, path, body, headers, opts) => {
+    // Raw bytes (an upload): a Buffer, or a Blob from fs.openAsBlob so a big file streams from disk.
+    const raw = Buffer.isBuffer(body) || body instanceof Blob;
     const res = await fetch(base + path, {
       method,
-      headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(headers ?? {}) },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(body !== undefined ? { 'content-type': raw ? 'application/octet-stream' : 'application/json' } : {}),
+        ...(headers ?? {}),
+      },
+      body: body === undefined ? undefined : raw ? (body as any) : JSON.stringify(body),
     });
+    if (opts?.binary && res.ok) return { status: res.status, json: null, bytes: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get('content-type') ?? '' };
     const text = await res.text();
     let json: any = null;
     try {
