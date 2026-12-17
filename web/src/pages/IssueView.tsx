@@ -1,8 +1,10 @@
-import { For, Match, Show, Switch, createMemo, createResource, createSignal } from 'solid-js';
+import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, on } from 'solid-js';
 import { A, useLocation, useParams } from '@solidjs/router';
 import {
-  Bell, BellOff, Bot, ChevronLeft, GitBranch, History, Link2, Lock, MessageSquare, Pencil, Plus, Repeat, TriangleAlert,
+  Bell, BellOff, Bot, ChevronLeft, GitBranch, History, Link2, Lock, MessageSquare, Paperclip, Pencil, Plus, Repeat, TriangleAlert,
 } from 'lucide-solid';
+import { createUploads, filesFrom, type Attachment } from '../lib/attachments';
+import { AttachButtons, AttachmentList, UploadTray, createDropTarget } from '../components/Attachments';
 import {
   api, enc, ApiError, LINK_TYPES, NOTE_KINDS, PRIORITIES, REPRODUCIBILITY, RESOLUTIONS, ROLE_LEVEL, SEVERITIES,
   type IssueDetail, type Note, type Project, type Status,
@@ -172,6 +174,7 @@ export function IssueView() {
                 <div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
                   <div class="flex min-w-0 flex-col gap-6">
                     <Body issue={it()} />
+                    <IssueAttachments issue={it()} onChange={refetch} />
                     <IssueTests issue={it()} />
                     <IssueDocs issue={it()} />
                     <Notes issue={it()} onAdded={refetch} />
@@ -357,7 +360,11 @@ const KIND_STYLE: Record<string, string> = {
   occurrence: 'bg-amber-50 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300',
 };
 
-function NoteItem(props: { note: Note }) {
+/** Who may remove a file: whoever attached it, a project manager, an administrator. */
+const canHideOn = (project: string) => (a: Attachment) =>
+  canWrite() && (a.uploader === store.me()?.username || !!store.me()?.is_admin || can(project, 'manager'));
+
+function NoteItem(props: { note: Note; project: string; onChange: () => void }) {
   const n = () => props.note;
   return (
     <li class="flex gap-3">
@@ -383,9 +390,76 @@ function NoteItem(props: { note: Note }) {
             {ago(n().created_at, now())}
           </span>
         </div>
-        <Markdown text={n().body} />
+        <Show when={n().body.trim()}>
+          <Markdown text={n().body} />
+        </Show>
+        <AttachmentList items={n().attachments} canHide={canHideOn(props.project)} onHidden={props.onChange} />
       </div>
     </li>
+  );
+}
+
+/** Files on the issue itself: thumbnails and file cards, plus Add files (reporter or higher), drop and paste. */
+function IssueAttachments(props: { issue: IssueDetail; onChange: () => void }) {
+  const uploads = createUploads(() => 10);
+  const canAdd = () => canWrite() && can(props.issue.project, 'reporter');
+  const [busy, setBusy] = createSignal(false);
+  const add = (files: File[]) => {
+    if (!canAdd()) return;
+    const problem = uploads.add(files);
+    if (problem) toast(problem, 'error');
+  };
+  const drop = createDropTarget(add);
+  // Once everything picked has uploaded (and nothing failed), attach it to the issue.
+  createEffect(
+    on(
+      () => [uploads.items().length, uploads.busy(), uploads.failed()] as const,
+      async ([n, uploading, failed]) => {
+        if (!n || uploading || failed || busy()) return;
+        const ids = uploads.ready().map((a) => a.id);
+        if (!ids.length) return;
+        setBusy(true);
+        try {
+          await api.post(`/issues/${enc(props.issue.key)}/attachments`, { attachment_ids: ids }, { 'Idempotency-Key': crypto.randomUUID() });
+          uploads.clear();
+          props.onChange();
+          toast(ids.length === 1 ? 'File attached' : `${ids.length} files attached`);
+        } catch (e) {
+          toast(e instanceof Error ? e.message : String(e), 'error');
+        } finally {
+          setBusy(false);
+        }
+      },
+    ),
+  );
+  const count = () => props.issue.attachments?.length ?? 0;
+  return (
+    <Show when={count() || canAdd()}>
+      <section
+        aria-labelledby="files-h"
+        class={cx('relative rounded-2xl bg-surface px-4 py-3 shadow-card ring-1 ring-line sm:px-5', drop.over() && 'ring-2 ring-accent')}
+        {...drop.handlers}
+      >
+        <div class="flex items-center gap-2">
+          <h2 id="files-h" class="flex flex-1 items-center gap-2 text-[15px] font-semibold">
+            <Paperclip class="size-4.5 text-ink-3" aria-hidden="true" />
+            Attachments <span class="text-ink-3 tabular-nums">{count()}</span>
+          </h2>
+          <Show when={canAdd()}>
+            <AttachButtons onFiles={add} disabled={busy()} />
+          </Show>
+        </div>
+        <Show when={count()} fallback={<p class="mt-1 text-sm text-ink-3">Screenshots, logs and other files. Drop files here or use the paperclip.</p>}>
+          <AttachmentList items={props.issue.attachments} canHide={canHideOn(props.issue.project)} onHidden={props.onChange} class="mt-2" />
+        </Show>
+        <UploadTray uploads={uploads} class="mt-2" />
+        <Show when={drop.over()}>
+          <div class="pointer-events-none absolute inset-1 flex items-center justify-center rounded-xl border-2 border-dashed border-accent bg-accent-soft/80 text-[14px] font-medium text-accent-text">
+            Drop files to attach to {props.issue.key}
+          </div>
+        </Show>
+      </section>
+    </Show>
   );
 }
 
@@ -398,15 +472,26 @@ function Notes(props: { issue: IssueDetail; onAdded: () => void }) {
   const [mode, setMode] = createSignal<'write' | 'preview'>('write');
   const canNote = () => can(props.issue.project, 'reporter');
   const canPrivate = () => can(props.issue.project, 'developer');
+  const uploads = createUploads(() => 10);
+  const addFiles = (files: File[]) => {
+    const problem = uploads.add(files);
+    if (problem) toast(problem, 'error');
+  };
+  const drop = createDropTarget(addFiles);
+  const ready = () => (!!body().trim() || uploads.ready().length > 0) && !uploads.busy() && !uploads.failed();
   const submit = async (e: SubmitEvent) => {
     e.preventDefault();
-    if (!body().trim()) return;
+    if (!ready()) return;
     setBusy(true);
     setError(null);
     try {
-      await api.post(`/issues/${enc(props.issue.key)}/notes`, { body: body(), kind: kind(), visibility: priv() ? 'private' : 'public' }, {
-        'Idempotency-Key': crypto.randomUUID(),
-      });
+      const ids = uploads.ready().map((a) => a.id);
+      await api.post(
+        `/issues/${enc(props.issue.key)}/notes`,
+        { body: body(), kind: kind(), visibility: priv() ? 'private' : 'public', ...(ids.length ? { attachment_ids: ids } : {}) },
+        { 'Idempotency-Key': crypto.randomUUID() },
+      );
+      uploads.clear();
       setBody('');
       setPriv(false);
       setKind('comment');
@@ -427,11 +512,11 @@ function Notes(props: { issue: IssueDetail; onAdded: () => void }) {
       </h2>
       <Show when={props.issue.notes.length} fallback={<p class="px-1 text-[15px] text-ink-3">No notes yet. Agents post analysis, fixes and handoffs here.</p>}>
         <ol class="flex flex-col gap-3">
-          <For each={props.issue.notes}>{(n) => <NoteItem note={n} />}</For>
+          <For each={props.issue.notes}>{(n) => <NoteItem note={n} project={props.issue.project} onChange={props.onAdded} />}</For>
         </ol>
       </Show>
       <Show when={canNote()}>
-        <form onSubmit={submit} class="mt-1 rounded-2xl bg-surface p-3 shadow-card ring-1 ring-line">
+        <form onSubmit={submit} class={cx('mt-1 rounded-2xl bg-surface p-3 shadow-card ring-1 ring-line', drop.over() && 'ring-2 ring-accent')} {...drop.handlers}>
           <div class="mb-2 flex items-center gap-2">
             <Segmented
               label="Note editor"
@@ -452,7 +537,19 @@ function Notes(props: { issue: IssueDetail; onAdded: () => void }) {
                 <label for="note-body" class="sr-only">
                   Add a note
                 </label>
-                <TextArea id="note-body" placeholder="Add a note…" value={body()} onInput={(e) => setBody(e.currentTarget.value)} class="min-h-20" />
+                <TextArea
+                  id="note-body"
+                  placeholder="Add a note…"
+                  value={body()}
+                  onInput={(e) => setBody(e.currentTarget.value)}
+                  onPaste={(e) => {
+                    const files = filesFrom(e.clipboardData);
+                    if (!files.length) return;
+                    e.preventDefault();
+                    addFiles(files);
+                  }}
+                  class="min-h-20"
+                />
               </>
             }
           >
@@ -462,10 +559,12 @@ function Notes(props: { issue: IssueDetail; onAdded: () => void }) {
               </Show>
             </div>
           </Show>
+          <UploadTray uploads={uploads} class="mt-2" />
           <Show when={error()}>
             <ErrorBox error={error()} class="mt-2" />
           </Show>
           <div class="mt-2 flex flex-wrap items-center gap-2">
+            <AttachButtons onFiles={addFiles} />
             <label class="relative">
               <span class="sr-only">Note kind</span>
               <select
@@ -482,7 +581,7 @@ function Notes(props: { issue: IssueDetail; onAdded: () => void }) {
                 <Lock class="size-3.5" aria-hidden="true" /> Private
               </label>
             </Show>
-            <Button type="submit" variant="primary" size="sm" class="ml-auto" busy={busy()} disabled={!body().trim()}>
+            <Button type="submit" variant="primary" size="sm" class="ml-auto" busy={busy()} disabled={!ready()}>
               Add note
             </Button>
           </div>
@@ -516,6 +615,12 @@ function describeEvent(e: IssueDetail['history'][number]): string {
       return `removed tag #${e.old}`;
     case 'linked':
       return `linked ${String(e.new).replace(/_/g, ' ')}`;
+    case 'attachment_added':
+      return `attached ${e.new}${e.data?.note_id ? ' to a note' : ''}`;
+    case 'attachment_hidden':
+      return `removed the file ${e.old}`;
+    case 'attachment_restored':
+      return `restored the file ${e.new}`;
     default:
       return testEventText(e) ?? label(e.type).toLowerCase();
   }

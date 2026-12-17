@@ -5,7 +5,8 @@ import { chatApi } from '../../lib/chat';
 import { chat, type ChatMessage } from '../../lib/chatStore';
 import { renderMarkdown } from '../../lib/markdown';
 import { ago, dateTime, dayLabel, plural } from '../../lib/format';
-import { canWrite, now, store, toast } from '../../lib/store';
+import { can, canWrite, now, store, toast } from '../../lib/store';
+import { AttachmentList } from '../Attachments';
 import { Avatar, Button, Sheet, Spinner, cx, statusDot } from '../ui';
 import type { Status } from '../../lib/api';
 
@@ -244,6 +245,11 @@ export function MessageItem(props: {
         >
           <EditBox m={m()} onDone={() => setEditing(false)} />
         </Show>
+        <AttachmentList
+          items={m().attachments}
+          canHide={(a) => !m().pending && canWrite() && (a.uploader === me() || !!store.me()?.is_admin || can(chat.channel(m().channel)?.project ?? undefined, 'manager'))}
+          onHidden={(a) => chat.dropAttachment(m(), a.id)}
+        />
         <Show when={m().pending === 'failed'}>
           <p class="mt-1 flex items-center gap-2 text-[13px] text-danger" role="alert">
             <CircleAlert class="size-4" aria-hidden="true" /> Not sent.
@@ -336,7 +342,7 @@ function EditBox(props: { m: ChatMessage; onDone: () => void }) {
   });
   const save = async () => {
     const body = text().trim();
-    if (!body || body.length > MAX_BODY) return;
+    if ((!body && !props.m.attachments?.length) || body.length > MAX_BODY) return;
     if (body === props.m.body.trim()) return props.onDone();
     setBusy(true);
     try {
@@ -376,7 +382,7 @@ function EditBox(props: { m: ChatMessage; onDone: () => void }) {
         <Button size="sm" class="ml-auto" onClick={props.onDone}>
           Cancel
         </Button>
-        <Button size="sm" variant="primary" busy={busy()} disabled={!text().trim()} onClick={() => void save()}>
+        <Button size="sm" variant="primary" busy={busy()} disabled={!text().trim() && !props.m.attachments?.length} onClick={() => void save()}>
           Save
         </Button>
       </div>

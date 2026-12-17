@@ -4,12 +4,16 @@ import { MAX_BODY, issueQuery, mentionQuery, type ChatUser } from '../../lib/cha
 import { api, type Issue, type SearchResult } from '../../lib/api';
 import { label } from '../../lib/format';
 import { chat } from '../../lib/chatStore';
-import { canWrite, store } from '../../lib/store';
+import { canWrite, store, toast } from '../../lib/store';
 import { Avatar, cx, statusDot } from '../ui';
 import { AgentBadge } from './Message';
+import { createUploads, filesFrom, type Uploads } from '../../lib/attachments';
+import { AttachButtons, UploadTray, createDropTarget } from '../Attachments';
 
 /** Unsent text per channel and thread, kept while you move around the app. */
 const drafts = new Map<string, string>();
+/** Files added but not sent yet, per channel and thread, likewise. */
+const pendingFiles = new Map<string, Uploads>();
 
 export function Composer(props: {
   slug: string;
@@ -31,6 +35,18 @@ export function Composer(props: {
   let ta!: HTMLTextAreaElement;
 
   createEffect(on(draftKey, (k) => setText(drafts.get(k) ?? ''), { defer: true }));
+  const uploads = createMemo(() => {
+    const k = draftKey();
+    let u = pendingFiles.get(k);
+    if (!u) pendingFiles.set(k, (u = createUploads()));
+    return u;
+  });
+  const addFiles = (files: File[]) => {
+    if (reason()) return;
+    const problem = uploads().add(files);
+    if (problem) toast(problem, 'error');
+  };
+  const drop = createDropTarget(addFiles);
   createEffect(() => drafts.set(draftKey(), text()));
   /** Focus the box when it first appears (desktop only: on a phone that would pop the keyboard over the messages). */
   let focusedOnce = false;
@@ -152,10 +168,15 @@ export function Composer(props: {
 
   const syncCaret = () => setCaret(ta.selectionStart ?? text().length);
 
+  const canSend = () => {
+    const u = uploads();
+    return (!!text().trim() || u.ready().length > 0) && !over() && !u.busy() && !u.failed();
+  };
   const submit = () => {
     const body = text().trim();
-    if (!body || body.length > MAX_BODY || reason()) return;
-    chat.send(props.slug, body, props.parentId ?? null);
+    if (!canSend() || reason()) return;
+    chat.send(props.slug, body, props.parentId ?? null, uploads().ready());
+    uploads().clear();
     setText('');
     setCaret(0);
     props.onSent?.();
@@ -192,7 +213,12 @@ export function Composer(props: {
   const lines = () => Math.min(8, text().split('\n').length);
 
   return (
-    <div class="shrink-0 border-t border-line bg-surface px-3 pt-2 pb-2.5 lg:px-4 lg:pb-3">
+    <div class="relative shrink-0 border-t border-line bg-surface px-3 pt-2 pb-2.5 lg:px-4 lg:pb-3" {...drop.handlers}>
+      <Show when={drop.over() && !reason()}>
+        <div class="pointer-events-none absolute inset-1 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-accent bg-accent-soft/80 text-[14px] font-medium text-accent-text">
+          Drop files to attach
+        </div>
+      </Show>
       <Show
         when={!reason()}
         fallback={
@@ -263,13 +289,15 @@ export function Composer(props: {
               </For>
             </ul>
           </Show>
+          <UploadTray uploads={uploads()} class="mb-2" />
           <div
             class={cx(
-              'flex items-end gap-2 rounded-[22px] bg-fill py-1.5 pr-1.5 pl-4 ring-1 ring-transparent transition',
+              'flex items-end gap-1 rounded-[22px] bg-fill py-1.5 pr-1.5 pl-1.5 ring-1 ring-transparent transition',
               'focus-within:bg-surface focus-within:ring-2 focus-within:ring-accent',
               over() && 'ring-2 ring-danger! focus-within:ring-danger!',
             )}
           >
+            <AttachButtons onFiles={addFiles} class="self-end" />
             <textarea
               ref={attach}
               rows={lines()}
@@ -289,6 +317,12 @@ export function Composer(props: {
                 syncCaret();
               }}
               onKeyDown={onKeyDown}
+              onPaste={(e) => {
+                const files = filesFrom(e.clipboardData);
+                if (!files.length) return;
+                e.preventDefault();
+                addFiles(files);
+              }}
               onKeyUp={syncCaret}
               onClick={syncCaret}
               onBlur={() => setDismissed(trigger()?.start ?? null)}
@@ -296,12 +330,12 @@ export function Composer(props: {
                 setDismissed(null);
                 syncCaret();
               }}
-              class="field-sizing-content block max-h-48 min-h-6 flex-1 resize-none self-center bg-transparent py-1 text-[16px] leading-6 sm:text-[15px] text-ink outline-none placeholder:text-ink-3"
+              class="field-sizing-content block max-h-48 min-h-6 flex-1 resize-none self-center bg-transparent py-1 pl-1 text-[16px] leading-6 sm:text-[15px] text-ink outline-none placeholder:text-ink-3"
             />
             <button
               type="button"
               onClick={submit}
-              disabled={!text().trim() || over()}
+              disabled={!canSend()}
               aria-label="Send"
               class="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent shadow-sm transition hover:bg-accent-hover disabled:bg-fill-strong disabled:text-ink-3 disabled:shadow-none"
             >
@@ -315,7 +349,7 @@ export function Composer(props: {
             class={cx('mt-1 hidden justify-between gap-3 px-2 text-[11px] text-ink-3 sm:flex', props.compact && 'invisible overflow-hidden whitespace-nowrap')}
           >
             <span>
-              <kbd class="font-sans">Enter</kbd> to send, <kbd class="font-sans">Shift Enter</kbd> for a new line. Markdown, @mentions and #issues work.
+              <kbd class="font-sans">Enter</kbd> to send, <kbd class="font-sans">Shift Enter</kbd> for a new line. Markdown, @mentions and #issues work; paste or drop files to attach.
             </span>
             <Show when={text().length > MAX_BODY - 1000}>
               <span class={cx('tabular-nums', over() && 'font-medium text-danger')}>

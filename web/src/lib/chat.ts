@@ -1,5 +1,6 @@
 // Chat: types and calls for the /api/v1/chat routes (see CHAT.md), plus pure helpers the chat UI shares.
 import { api, enc, type Priority, type Severity, type Status } from './api';
+import type { Attachment } from './attachments';
 
 export const REACTIONS = ['👍', '👎', '✅', '👀', '🎉', '❤️', '😄', '🙏', '🚀', '🔥'] as const;
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
@@ -60,6 +61,8 @@ export interface Message {
   issue_refs: string[];
   /** The issues behind issue_refs that the reader can see, same order. */
   issues?: IssueRef[];
+  /** Files and photos (hidden ones are left out). */
+  attachments?: Attachment[];
   edited_at: string | null;
   created_at: string;
 }
@@ -101,8 +104,12 @@ export const chatApi = {
   messages: (slug: string, q: { before?: number; after?: number; limit?: number } = {}) =>
     api.get<MessagePage>(`/chat/channels/${enc(slug)}/messages`, q),
   thread: (id: number) => api.get<Thread>(`/chat/messages/${id}/thread`),
-  post: (slug: string, body: string, parentId: number | null, idempotencyKey: string) =>
-    api.post<Message>(`/chat/channels/${enc(slug)}/messages`, { body, ...(parentId ? { parent_id: parentId } : {}) }, { 'Idempotency-Key': idempotencyKey }),
+  post: (slug: string, body: string, parentId: number | null, idempotencyKey: string, attachmentIds: string[] = []) =>
+    api.post<Message>(
+      `/chat/channels/${enc(slug)}/messages`,
+      { body, ...(parentId ? { parent_id: parentId } : {}), ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}) },
+      { 'Idempotency-Key': idempotencyKey },
+    ),
   edit: (id: number, body: string) => api.patch<Message>(`/chat/messages/${id}`, { body }),
   edits: (id: number) => api.get<{ edits: MessageEdit[] }>(`/chat/messages/${id}/edits`).then((r) => r.edits),
   react: (id: number, emoji: string, on: boolean) => api.put<Message>(`/chat/messages/${id}/reactions`, { emoji, on }),
@@ -315,9 +322,9 @@ export function insertionIndex(list: readonly { id: number; pending?: unknown }[
 
 export const timeOfDay = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
-/** One line of plain text from a Markdown body, for result lists. */
-export const excerpt = (body: string) =>
-  body
+/** One line of plain text from a message, for result lists (a message with only files names them). */
+export const excerpt = (body: string, attachments?: readonly { filename: string }[]) =>
+  (body.trim() ? body : (attachments ?? []).map((a) => `📎 ${a.filename}`).join(' '))
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/[`*_>#~]/g, '')

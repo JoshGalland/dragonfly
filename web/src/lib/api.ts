@@ -1,5 +1,6 @@
 // Typed client for the Dragonfly REST API (/api/v1). Every call carries the current session's bearer token.
 import { currentToken, handleUnauthorized } from './auth';
+import type { Attachment } from './attachments';
 
 export const STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'resolved', 'closed'] as const;
 export const OPEN_STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned'] as const;
@@ -74,6 +75,8 @@ export interface Note {
   visibility: 'public' | 'private';
   body: string;
   created_at: string;
+  /** Files on this note (a private note's files are as private as the note). */
+  attachments?: Attachment[];
 }
 export interface IssueLink {
   id: number;
@@ -142,6 +145,8 @@ export interface IssueDoc {
 export interface IssueDetail extends Issue {
   /** Present on a transition response when the change went through but deserves attention, e.g. resolved without a passing test. */
   warnings?: { code: string; message: string; hint: string }[];
+  /** Files attached to the issue itself (notes carry their own). */
+  attachments?: Attachment[];
   notes: Note[];
   links: IssueLink[];
   watchers: string[];

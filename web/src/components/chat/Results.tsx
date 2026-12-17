@@ -17,7 +17,7 @@ const where = (m: Message) => {
 };
 
 function Hit(props: { m: Message & { unread?: boolean }; q?: string; current?: boolean }) {
-  const text = () => excerpt(props.m.body);
+  const text = () => excerpt(props.m.body, props.m.attachments);
   const parts = () => aroundMatch(text(), props.q ?? '');
   return (
     <li>

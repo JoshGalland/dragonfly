@@ -108,7 +108,7 @@ export function MentionedInChat(props: { issueKey: string }) {
                           {ago(m.created_at, now())}
                         </span>
                       </span>
-                      <span class="block truncate text-[14px] text-ink-2">{excerpt(m.body)}</span>
+                      <span class="block truncate text-[14px] text-ink-2">{excerpt(m.body, m.attachments)}</span>
                     </span>
                   </A>
                 </li>

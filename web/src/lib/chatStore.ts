@@ -5,6 +5,7 @@ import { createStore, produce, reconcile } from 'solid-js/store';
 import { ApiError } from './api';
 import { currentToken, handleUnauthorized, signedIn } from './auth';
 import { chatApi, insertionIndex, mentionsMe, type Channel, type Message } from './chat';
+import type { Attachment } from './attachments';
 import { SseParser } from './sse';
 import { store as appStore, toast } from './store';
 
@@ -14,6 +15,12 @@ export interface ChatMessage extends Message {
   /** The Idempotency-Key of an optimistic message, reused on retry so it is never posted twice. */
   client_key?: string;
 }
+/** Whether a confirmed message is the server's copy of an optimistic one: same text and the same files. */
+function sameContent(a: Pick<Message, 'body' | 'attachments'>, b: Pick<Message, 'body' | 'attachments'>) {
+  const ids = (m: Pick<Message, 'attachments'>) => (m.attachments ?? []).map((x) => x.id).sort().join(',');
+  return a.body.trim() === b.body.trim() && ids(a) === ids(b);
+}
+
 export interface ChanState {
   messages: ChatMessage[];
   hasMoreBefore: boolean;
@@ -162,8 +169,7 @@ export const chat = createRoot(() => {
     }
     if (!insertIfMissing) return;
     if (m.author.username === me()) {
-      const body = m.body.trim();
-      const p = list.findIndex((x) => x.pending && x.body.trim() === body);
+      const p = list.findIndex((x) => x.pending && sameContent(x, m));
       if (p >= 0) {
         replacePending(ref, p, m);
         return;
@@ -228,7 +234,7 @@ export const chat = createRoot(() => {
     const oldestFetched = messages[0]?.id ?? Infinity;
     // A gap between what we have and the newest page (or nothing loaded yet): start over from this page.
     if (!cur?.loaded || (hasMoreBefore && oldestFetched > newest)) {
-      setState('chans', key, { ...emptyChan(), messages: [...messages, ...pending.filter((p) => !messages.some((x) => x.author.username === me() && x.body.trim() === p.body.trim()))], hasMoreBefore, loaded: true });
+      setState('chans', key, { ...emptyChan(), messages: [...messages, ...pending.filter((p) => !messages.some((x) => x.author.username === me() && sameContent(x, p)))], hasMoreBefore, loaded: true });
       return;
     }
     batch(() => {
@@ -296,7 +302,7 @@ export const chat = createRoot(() => {
       const pending = state.threads[key]?.replies.filter((x) => x.pending) ?? [];
       setState('threads', key, {
         root: t.root,
-        replies: [...t.replies, ...pending.filter((p) => !t.replies.some((r) => r.author.username === me() && r.body.trim() === p.body.trim()))],
+        replies: [...t.replies, ...pending.filter((p) => !t.replies.some((r) => r.author.username === me() && sameContent(r, p)))],
         loaded: true,
         error: null,
       });
@@ -307,7 +313,7 @@ export const chat = createRoot(() => {
 
   // ------------------------------------------------------------ writes
 
-  const send = (slug: string, body: string, parentId: number | null = null) => {
+  const send = (slug: string, body: string, parentId: number | null = null, attachments: Attachment[] = []) => {
     const user = appStore.me();
     if (!user) return;
     const key = crypto.randomUUID();
@@ -323,6 +329,7 @@ export const chat = createRoot(() => {
       reactions: [],
       mentions: [],
       issue_refs: [],
+      attachments,
       edited_at: null,
       created_at: new Date().toISOString(),
       pending: 'sending',
@@ -350,7 +357,7 @@ export const chat = createRoot(() => {
     };
     setPending('sending');
     try {
-      const m = await chatApi.post(slug, draft.body, draft.parent_id, key);
+      const m = await chatApi.post(slug, draft.body, draft.parent_id, key, (draft.attachments ?? []).map((a) => a.id));
       batch(() => {
         const i = find();
         const exists = listOf(ref)?.some((x) => x.id === m.id);
@@ -375,6 +382,9 @@ export const chat = createRoot(() => {
     if (!m.client_key) return;
     void deliver(m.channel, refFor(m), m.client_key);
   };
+
+  /** A file was removed from a message: drop it now (the live stream confirms it). */
+  const dropAttachment = (m: ChatMessage, id: string) => applyUpdated({ ...m, attachments: (m.attachments ?? []).filter((a) => a.id !== id) });
 
   const edit = async (m: ChatMessage, body: string) => {
     const m2 = await chatApi.edit(m.id, body);
@@ -683,6 +693,7 @@ export const chat = createRoot(() => {
     send,
     retry,
     edit,
+    dropAttachment,
     react,
     markRead,
     createChannel,
