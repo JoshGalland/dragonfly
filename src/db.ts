@@ -472,6 +472,36 @@ const MIGRATIONS: string[] = [
   ALTER TABLE projects ADD COLUMN agreement_updated_at TEXT;
   ALTER TABLE projects ADD COLUMN agreement_updated_by INTEGER;
   `,
+  // 0.10.1: links pointing at an issue (blocked_by, has_duplicate, child_of, related_to from the other side), so an
+  // issue's links and the "blocked by an open issue" checks don't scan every relationship.
+  `
+  CREATE INDEX relationships_target ON relationships (target_id, type);
+  `,
+  // 0.10.1: acceptance criteria are searchable. The issue index is rebuilt with the extra column (an FTS5 table can't
+  // gain a column), with triggers that keep it in step as before.
+  `
+  DROP TRIGGER IF EXISTS issue_fts_ai;
+  DROP TRIGGER IF EXISTS issue_fts_au;
+  DROP TRIGGER IF EXISTS issue_fts_ad;
+  DROP TABLE IF EXISTS issue_fts;
+  CREATE VIRTUAL TABLE issue_fts USING fts5(summary, description, steps, expected, actual, acceptance_criteria,
+    content = 'issues', content_rowid = 'id', tokenize = 'unicode61 remove_diacritics 2');
+  CREATE TRIGGER issue_fts_ai AFTER INSERT ON issues BEGIN
+    INSERT INTO issue_fts (rowid, summary, description, steps, expected, actual, acceptance_criteria)
+      VALUES (new.id, new.summary, new.description, new.steps, new.expected, new.actual, new.acceptance_criteria);
+  END;
+  CREATE TRIGGER issue_fts_au AFTER UPDATE OF summary, description, steps, expected, actual, acceptance_criteria ON issues BEGIN
+    INSERT INTO issue_fts (issue_fts, rowid, summary, description, steps, expected, actual, acceptance_criteria)
+      VALUES ('delete', old.id, old.summary, old.description, old.steps, old.expected, old.actual, old.acceptance_criteria);
+    INSERT INTO issue_fts (rowid, summary, description, steps, expected, actual, acceptance_criteria)
+      VALUES (new.id, new.summary, new.description, new.steps, new.expected, new.actual, new.acceptance_criteria);
+  END;
+  CREATE TRIGGER issue_fts_ad AFTER DELETE ON issues BEGIN
+    INSERT INTO issue_fts (issue_fts, rowid, summary, description, steps, expected, actual, acceptance_criteria)
+      VALUES ('delete', old.id, old.summary, old.description, old.steps, old.expected, old.actual, old.acceptance_criteria);
+  END;
+  INSERT INTO issue_fts (issue_fts) VALUES ('rebuild');
+  `,
 ];
 
 export function openDb(path: string): DB {
@@ -493,19 +523,34 @@ export function migrate(db: DB) {
 }
 
 let depth = 0;
-/** Run fn in one transaction; nested calls join the outer one. */
+let onCommit: (() => void)[] = [];
+/** Run fn in one transaction; nested calls join the outer one. Callbacks queued with afterCommit run once it commits. */
 export function tx<T>(db: DB, fn: () => T): T {
   if (depth > 0) return fn();
   db.exec('BEGIN IMMEDIATE');
   depth++;
+  let out: T;
   try {
-    const out = fn();
+    out = fn();
     db.exec('COMMIT');
-    return out;
   } catch (e) {
+    onCommit = [];
     db.exec('ROLLBACK');
     throw e;
   } finally {
     depth--;
   }
+  const run = onCommit;
+  onCommit = [];
+  for (const f of run) f();
+  return out;
+}
+
+/**
+ * Run fn once the current transaction commits, or now when there is none; dropped if it rolls back. For side effects
+ * other readers must not see before the data is there, such as live chat events.
+ */
+export function afterCommit(fn: () => void) {
+  if (depth > 0) onCommit.push(fn);
+  else fn();
 }

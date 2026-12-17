@@ -179,7 +179,7 @@ export interface Review {
 }
 /** Where a full-text search matched: plain text with [start, end) highlight ranges. */
 export interface SearchMatch {
-  field: 'summary' | 'description' | 'steps' | 'expected' | 'actual' | 'note';
+  field: 'summary' | 'description' | 'steps' | 'expected' | 'actual' | 'acceptance_criteria' | 'note';
   snippet: string;
   highlights: [number, number][];
   /** Highlight ranges in the summary. */

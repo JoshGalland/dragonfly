@@ -2,9 +2,10 @@
 // EventEmitter is enough. Events carry ids only: each stream renders them for its own reader (reactions' "mine",
 // issue_refs and unread counts differ per user) after checking the reader can see the channel.
 import { EventEmitter } from 'node:events';
+import { afterCommit } from './db.js';
 
 export type ChatEvent =
-  | { type: 'message' | 'message_updated'; channelId: number; messageId: number }
+  | { type: 'message' | 'message_updated'; channelId: number; messageId: number; /** The poster's Idempotency-Key, echoed to their own streams. */ clientKey?: string }
   /** Created, renamed, archived; with userId, a membership change that only that user hears about. */
   | { type: 'channel'; channelId: number; userId?: number }
   /** The user's own read marker moved (other tabs clear badges). */
@@ -26,8 +27,10 @@ export class ChatHub {
     this.emitter.setMaxListeners(0);
   }
 
+  /** Announce a write. Inside a transaction it waits for the commit (and is dropped on a rollback), so a stream never
+   * renders a message that isn't there yet or never will be. */
   emit(e: ChatEvent) {
-    this.emitter.emit('chat', e);
+    afterCommit(() => this.emitter.emit('chat', e));
   }
 
   /** Listen to every chat event; returns the unsubscribe function. */

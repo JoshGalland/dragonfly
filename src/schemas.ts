@@ -206,9 +206,13 @@ export const Release = z.object({ note: text(50000).optional().describe('Handoff
 
 export const Link = z.object({ type: z.enum(LINK_TYPES), target: z.string().describe('Issue key, e.g. YT-12') });
 
-export const SearchQuery = z.object({
+/**
+ * Search filters as a caller sends them: nothing filled in, so a saved query's own sort, order and limit survive when
+ * the request doesn't give its own. SearchQuery below is the same with the defaults applied.
+ */
+export const SearchFilters = z.object({
   project: z.string().optional(),
-  include_subprojects: bool.default(true),
+  include_subprojects: bool.optional().describe('Include subprojects of project (default true)'),
   status: z.array(z.enum(STATUSES)).optional(),
   open: bool.optional().describe('true = new..review, false = resolved/closed'),
   handler: z.string().optional().describe('username, "me" or "none"'),
@@ -225,7 +229,7 @@ export const SearchQuery = z.object({
     .max(200)
     .optional()
     .describe(
-      'Full-text search over summary, description, steps, expected, actual and the notes you can read. Words must all match (any order); "quoted phrases" match in order; word* matches a prefix (the last word always does). Results carry match: the field, a snippet and highlight ranges. Sorted by relevance unless sort is given.',
+      'Full-text search over summary, description, steps, expected, actual, acceptance criteria and the notes you can read. Words must all match (any order); "quoted phrases" match in order; word* matches a prefix (the last word always does). Results carry match: the field, a snippet and highlight ranges. Sorted by relevance unless sort is given.',
     ),
   claimed: bool.optional(),
   blocked: bool.optional().describe('true = only issues blocked by an open issue (a blocked_by link to one not resolved or closed), false = only issues with no such blocker'),
@@ -236,12 +240,21 @@ export const SearchQuery = z.object({
     .enum(['relevance', 'priority', 'severity', 'updated', 'created', 'number'])
     .optional()
     .describe('Default: relevance when text is given, else priority'),
+  order: z.enum(['asc', 'desc']).optional().describe('Default desc'),
+  limit: z.number().int().min(1).max(200).optional().describe('Default 50'),
+  offset: z.number().int().min(0).optional().describe('Default 0'),
+  saved: z.string().optional().describe('Name of one of your saved queries; parameters you give override its own'),
+});
+export const SearchQuery = SearchFilters.extend({
+  include_subprojects: bool.default(true),
   order: z.enum(['asc', 'desc']).default('desc'),
   limit: z.number().int().min(1).max(200).default(50),
   offset: z.number().int().min(0).default(0),
-  saved: z.string().optional().describe('Name of one of your saved queries; other parameters override it'),
 });
 export type SearchQueryT = z.infer<typeof SearchQuery>;
+export type SearchInput = z.input<typeof SearchQuery>;
+/** A saved search: any search filters (not another saved query); unknown fields are refused so typos don't save. */
+export const SavedSearch = SearchFilters.omit({ saved: true }).strict();
 
 export const NextIssue = SearchQuery.pick({
   project: true, include_subprojects: true, min_severity: true, min_priority: true, tag: true, exclude_tags: true, category: true, text: true,
@@ -264,7 +277,7 @@ export const EventsQuery = z.object({
   limit: z.number().int().min(1).max(500).default(100),
 });
 
-export const SaveQuery = z.object({ query: z.record(z.string(), z.unknown()) });
+export const SaveQuery = z.object({ query: SavedSearch.describe('Search filters, as GET /issues takes them') });
 export const SummaryQuery = z.object({ project: z.string().optional() });
 
 // ---------------------------------------------------------------- chat (CHAT.md)

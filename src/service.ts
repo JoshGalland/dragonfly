@@ -7,7 +7,7 @@ import {
 } from './enums.js';
 import { DfError, conflict, forbidden, invalid, notFound } from './errors.js';
 import type * as S from './schemas.js';
-import { TEST_OUTPUT_KEEP, TOKEN_MAX_DAYS } from './schemas.js';
+import { SearchFilters, SearchQuery, TEST_OUTPUT_KEEP, TOKEN_MAX_DAYS } from './schemas.js';
 import { parseCidr } from './ratelimit.js';
 import type { OidcIdentity } from './oidc.js';
 import { ChatService } from './chat.js';
@@ -696,7 +696,8 @@ export class Service {
     return { id: row.review_id as number, requested_by: row.review_requester as string, requested_at: row.review_requested_at as string, note: row.review_note as string };
   }
 
-  private issueDto(row: Row, role: number, tests?: Row[]) {
+  /** pre: the issue's tests and fix-cycle start when already loaded (searchIssues loads them for a whole page at once). */
+  private issueDto(row: Row, role: number, tests?: Row[], cycle?: { at: string; reopened: boolean }) {
     const now = this.ts();
     const claimed = row.claim_user_id && row.claim_expires_at > now;
     return {
@@ -734,7 +735,7 @@ export class Service {
       ready: this.readiness(row),
       /** Set while the issue is in review. */
       review: this.reviewDto(row),
-      verification: this.verification(row, tests),
+      verification: this.verification(row, tests, cycle),
       allowed_transitions: role >= ROLES.developer ? WORKFLOW[row.status as Status] : [],
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -779,7 +780,7 @@ export class Service {
     const watchers = (this.db.prepare('SELECT u.username FROM monitors m JOIN users u ON u.id = m.user_id WHERE m.issue_id = ? ORDER BY u.username').all(row.id) as Row[]).map(
       (w) => w.username,
     );
-    const history = this.historyFor(row.id, 50);
+    const history = this.historyFor(actor, row.id, 50);
     const tests = this.testRows(row.id);
     return {
       ...this.issueDto(row, role, tests), attachments: files.issue, notes, links, watchers, history,
@@ -849,10 +850,11 @@ export class Service {
           attachments: files.notes.get(n.id) ?? [],
         });
     const events = new Map<number, unknown>();
+    const linked = this.linkedNames(actor);
     const eventIds = ids('event');
     if (eventIds.length)
       for (const e of this.db.prepare(`SELECT e.*, u.username AS actor FROM events e JOIN users u ON u.id = e.actor_id WHERE e.id IN (${marks(eventIds)})`).all(...eventIds) as Row[])
-        events.set(e.id, this.eventDto(e));
+        events.set(e.id, this.eventDto(e, linked));
     const runs = new Map<number, unknown>();
     const runIds = ids('test_run');
     if (runIds.length)
@@ -907,17 +909,53 @@ export class Service {
       }));
   }
 
-  private historyFor(issueId: number, limit: number) {
+  private historyFor(actor: Actor, issueId: number, limit: number) {
+    const linked = this.linkedNames(actor);
     return (
       this.db
         .prepare(`SELECT e.*, u.username AS actor FROM events e JOIN users u ON u.id = e.actor_id WHERE e.issue_id = ? ORDER BY e.id DESC LIMIT ?`)
         .all(issueId, limit) as Row[]
     )
       .reverse()
-      .map((e) => this.eventDto(e));
+      .map((e) => this.eventDto(e, linked));
   }
 
-  private eventDto(e: Row) {
+  /**
+   * How a 'linked' event names the other issue for this reader: its key when they can see its project, else a
+   * placeholder, so an event in a project they can read never reveals an issue in one they can't. Events store the
+   * other issue's id (since 0.10.1); older ones only have the text "<type> <KEY>", resolved by key. Cached per call.
+   */
+  private linkedNames(actor: Actor) {
+    let roles: Map<number, number> | undefined;
+    const byId = this.db.prepare('SELECT i.project_id, p.key, i.number FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.id = ?');
+    const byKey = this.db.prepare('SELECT i.project_id, p.key, i.number FROM issues i JOIN projects p ON p.id = i.project_id WHERE p.key = ? AND i.number = ?');
+    const seen = new Map<string, string | null>();
+    return (e: Row, data: Record<string, unknown> | undefined): { text: string; key: string | null } => {
+      const m = /^(\w+) ([A-Za-z][A-Za-z0-9]*)-(\d+)$/.exec(String(e.new_value ?? ''));
+      const type = (data?.link_type as string | undefined) ?? m?.[1] ?? 'linked';
+      const id = typeof data?.issue_id === 'number' ? data.issue_id : null;
+      const cacheKey = id != null ? `#${id}` : m ? `${m[2]}-${m[3]}` : '';
+      if (!seen.has(cacheKey)) {
+        const r = (id != null ? byId.get(id) : m ? byKey.get(m[2]!, Number(m[3])) : undefined) as Row | undefined;
+        roles ??= this.roles(actor);
+        seen.set(cacheKey, r && roles.has(r.project_id) ? `${r.key}-${r.number}` : null);
+      }
+      const key = seen.get(cacheKey)!;
+      return { text: key ? `${type} ${key}` : `${type} an issue you can't see`, key };
+    };
+  }
+
+  private eventDto(e: Row, linked: ReturnType<Service['linkedNames']>) {
+    let data = e.data ? JSON.parse(e.data) : undefined;
+    let newValue = e.new_value ?? undefined;
+    if (e.type === 'linked') {
+      const { text, key } = linked(e, data);
+      newValue = text;
+      if (data) {
+        const { issue_id: _id, ...rest } = data;
+        data = { ...rest, issue: key };
+      }
+    }
     return {
       id: e.id,
       type: e.type,
@@ -926,8 +964,8 @@ export class Service {
       actor: e.actor,
       field: e.field ?? undefined,
       old: e.old_value ?? undefined,
-      new: e.new_value ?? undefined,
-      data: e.data ? JSON.parse(e.data) : undefined,
+      new: newValue,
+      data,
       at: e.created_at,
     };
   }
@@ -936,14 +974,28 @@ export class Service {
    * `within` limits the search to these project ids (used by nextIssue to search only projects the actor can work in);
    * `extra` adds SQL conditions on i (issues) and p (projects), also for nextIssue.
    */
-  searchIssues(actor: Actor, q: S.SearchQueryT, within?: Set<number>, extra?: { where: string[]; args: unknown[] }) {
+  searchIssues(actor: Actor, input: S.SearchInput, within?: Set<number>, extra?: { where: string[]; args: unknown[] }) {
     this.need(actor, 'read');
-    if (q.saved) {
-      const s = this.db.prepare('SELECT query FROM saved_queries WHERE user_id = ? AND name = ?').get(actor.id, q.saved) as Row | undefined;
-      if (!s) throw notFound('Saved query', q.saved, 'List them with GET /api/v1/queries.');
-      const explicit = Object.fromEntries(Object.entries(q).filter(([k, v]) => v !== undefined && k !== 'saved'));
-      q = { ...(JSON.parse(s.query) as S.SearchQueryT), ...explicit, saved: undefined } as S.SearchQueryT;
+    let raw: S.SearchInput = input;
+    if (input.saved) {
+      // The saved filters, overridden by what this request gives (defaults are applied after, so they never override).
+      const s = this.db.prepare('SELECT query FROM saved_queries WHERE user_id = ? AND name = ?').get(actor.id, input.saved) as Row | undefined;
+      if (!s) throw notFound('Saved query', input.saved, 'List them with GET /api/v1/queries.');
+      const hint = `Save it again with PUT /api/v1/queries/${input.saved}.`;
+      let saved: unknown;
+      try {
+        saved = JSON.parse(s.query);
+      } catch {
+        throw invalid('saved', `Saved query '${input.saved}' can't be read`, hint);
+      }
+      const ok = SearchFilters.omit({ saved: true }).safeParse(saved);
+      if (!ok.success) throw invalid('saved', `Saved query '${input.saved}' is no longer valid: ${ok.error.issues[0]?.path.join('.') || 'query'}: ${ok.error.issues[0]?.message}`, hint);
+      const given = Object.fromEntries(Object.entries(input).filter(([k, v]) => v !== undefined && k !== 'saved'));
+      raw = { ...ok.data, ...given };
     }
+    const parsed = SearchQuery.safeParse({ ...raw, saved: undefined });
+    if (!parsed.success) throw invalid(String(parsed.error.issues[0]?.path[0] ?? 'query'), parsed.error.issues[0]?.message ?? 'Invalid search');
+    const q = parsed.data;
     const roles = this.roles(actor);
     let projectIds = [...roles.keys()];
     if (within) projectIds = projectIds.filter((id) => within.has(id));
@@ -1007,7 +1059,7 @@ export class Service {
       if (!fts) return { issues: [], total: 0, next_offset: null };
       const dev = projectIds.filter((id) => (roles.get(id) ?? 0) >= ROLES.developer);
       cte = `WITH fm AS (SELECT issue_id, min(score) AS score FROM (
-          SELECT rowid AS issue_id, bm25(issue_fts, 8.0, 3.0, 2.0, 1.0, 2.0) AS score FROM issue_fts WHERE issue_fts MATCH ?
+          SELECT rowid AS issue_id, bm25(issue_fts, 8.0, 3.0, 2.0, 1.0, 2.0, 2.0) AS score FROM issue_fts WHERE issue_fts MATCH ?
           UNION ALL
           SELECT n.issue_id, bm25(note_fts) AS score FROM note_fts JOIN notes n ON n.id = note_fts.rowid JOIN issues ni ON ni.id = n.issue_id
             WHERE note_fts MATCH ? AND (n.visibility = 'public' OR n.author_id = ? OR ni.project_id IN (${dev.map(() => '?').join(',') || 'NULL'}))
@@ -1030,10 +1082,14 @@ export class Service {
     const rows = this.db
       .prepare(`${cte}${this.issueSelect}${join} WHERE ${where.join(' AND ')} ORDER BY ${order}, i.id ASC LIMIT ? OFFSET ?`)
       .all(...cteArgs, ...args, q.limit, q.offset) as Row[];
+    // Tests, fix cycles and match snippets for the whole page at once, not a few queries per row.
+    const tests = this.testRowsFor(rows.map((r) => r.id as number));
+    const cycles = this.cycleStarts(rows);
+    const matches = fts ? this.issueMatches(rows, fts, roles, actor.id) : null;
     return {
       issues: rows.map((r) => {
-        const dto = this.issueDto(r, roles.get(r.project_id) ?? 0);
-        return fts ? { ...dto, match: this.issueMatch(r, fts, (roles.get(r.project_id) ?? 0) >= ROLES.developer, actor.id) } : dto;
+        const dto = this.issueDto(r, roles.get(r.project_id) ?? 0, tests.get(r.id), cycles.get(r.id));
+        return matches ? { ...dto, match: matches.get(r.id)! } : dto;
       }),
       total,
       next_offset: q.offset + rows.length < total ? q.offset + rows.length : null,
@@ -1041,28 +1097,53 @@ export class Service {
   }
 
   /**
-   * Where a search matched an issue, for showing it: the best field's snippet with highlight ranges (an issue field,
-   * else the best note the actor can read), plus highlight ranges in the summary.
+   * Where a search matched each issue, for showing it: the best field's snippet with highlight ranges (an issue field,
+   * else the best note the actor can read), plus highlight ranges in the summary. One query for the issue fields and
+   * one for notes, for the whole page.
    */
-  private issueMatch(row: Row, fts: string, seePrivate: boolean, actorId: number) {
-    const cols = ['summary', 'description', 'steps', 'expected', 'actual'] as const;
-    const r = this.db
+  private issueMatches(rows: Row[], fts: string, roles: Map<number, number>, actorId: number) {
+    const cols = ['summary', 'description', 'steps', 'expected', 'actual', 'acceptance_criteria'] as const;
+    type Match = { field: string; snippet: string; highlights: [number, number][]; summary: [number, number][]; note_id?: number };
+    const out = new Map<number, Match>();
+    if (!rows.length) return out;
+    const ids = JSON.stringify(rows.map((r) => r.id));
+    const fields = new Map<number, Row>();
+    for (const r of this.db
       .prepare(
-        `SELECT highlight(issue_fts, 0, ?, ?) AS c0, ${cols.slice(1).map((_, k) => `snippet(issue_fts, ${k + 1}, ?, ?, '…', 16) AS c${k + 1}`).join(', ')}
-         FROM issue_fts WHERE issue_fts MATCH ? AND rowid = CAST(? AS INTEGER)`, // node:sqlite binds numbers as REAL, which FTS5 ignores as a rowid
+        `SELECT rowid AS id, highlight(issue_fts, 0, ?, ?) AS c0, ${cols.slice(1).map((_, k) => `snippet(issue_fts, ${k + 1}, ?, ?, '…', 16) AS c${k + 1}`).join(', ')}
+         FROM issue_fts WHERE issue_fts MATCH ? AND rowid IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`, // FTS5 ignores a REAL rowid
       )
-      .get(...Array(cols.length).fill([MARK_OPEN, MARK_CLOSE]).flat(), fts, row.id) as Row | undefined;
-    const summary = r && hasMark(r.c0) ? parseSnippet(r.c0).highlights : [];
-    for (let k = 1; k < cols.length; k++)
-      if (r && hasMark(r[`c${k}`])) return { field: cols[k], ...parseSnippet(r[`c${k}`]), summary };
-    const n = this.db
-      .prepare(
-        `SELECT n.id, n.visibility, snippet(note_fts, 0, ?, ?, '…', 16) AS s FROM note_fts JOIN notes n ON n.id = note_fts.rowid
-         WHERE note_fts MATCH ? AND n.issue_id = ? AND (n.visibility = 'public' OR n.author_id = ? OR ?) ORDER BY bm25(note_fts) LIMIT 1`,
-      )
-      .get(MARK_OPEN, MARK_CLOSE, fts, row.id, actorId, seePrivate ? 1 : 0) as Row | undefined;
-    if (n && hasMark(n.s)) return { field: 'note', note_id: n.id as number, ...parseSnippet(n.s), summary };
-    return { field: 'summary', snippet: row.summary as string, highlights: summary, summary };
+      .all(...Array(cols.length).fill([MARK_OPEN, MARK_CLOSE]).flat(), fts, ids) as Row[])
+      fields.set(r.id, r);
+    const needNote: Row[] = [];
+    for (const row of rows) {
+      const r = fields.get(row.id);
+      const summary = r && hasMark(r.c0) ? parseSnippet(r.c0).highlights : [];
+      let found = false;
+      for (let k = 1; k < cols.length && !found; k++)
+        if (r && hasMark(r[`c${k}`])) (out.set(row.id, { field: cols[k]!, ...parseSnippet(r[`c${k}`]), summary }), (found = true));
+      if (!found) {
+        out.set(row.id, { field: 'summary', snippet: row.summary as string, highlights: summary, summary });
+        needNote.push(row);
+      }
+    }
+    if (needNote.length) {
+      const dev = needNote.filter((r) => (roles.get(r.project_id) ?? 0) >= ROLES.developer).map((r) => r.id);
+      const best = new Set<number>();
+      for (const n of this.db
+        .prepare(
+          `SELECT n.id, n.issue_id, snippet(note_fts, 0, ?, ?, '…', 16) AS s FROM note_fts JOIN notes n ON n.id = note_fts.rowid
+           WHERE note_fts MATCH ? AND n.issue_id IN (SELECT value FROM json_each(?))
+             AND (n.visibility = 'public' OR n.author_id = ? OR n.issue_id IN (SELECT value FROM json_each(?)))
+           ORDER BY bm25(note_fts), n.id`,
+        )
+        .all(MARK_OPEN, MARK_CLOSE, fts, JSON.stringify(needNote.map((r) => r.id)), actorId, JSON.stringify(dev)) as Row[]) {
+        if (best.has(n.issue_id)) continue;
+        best.add(n.issue_id);
+        if (hasMark(n.s)) out.set(n.issue_id, { field: 'note', note_id: n.id as number, ...parseSnippet(n.s), summary: out.get(n.issue_id)!.summary });
+      }
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------- issues: writing
@@ -1491,27 +1572,44 @@ export class Service {
 
   /** Start of the current fix attempt: the last time the issue was reopened (or came back as a regression), else its creation. */
   private cycleStart(row: Row): { at: string; reopened: boolean } {
-    const r = this.db
-      .prepare(
-        `SELECT max(created_at) AS at FROM events WHERE issue_id = ? AND type = 'status_changed'
-           AND old_value IN ('resolved','closed') AND new_value NOT IN ('resolved','closed')`,
-      )
-      .get(row.id) as Row;
-    return r.at ? { at: r.at, reopened: true } : { at: row.created_at, reopened: false };
+    return this.cycleStarts([row]).get(row.id)!;
+  }
+
+  /** cycleStart for many issues in one query. */
+  private cycleStarts(rows: Row[]): Map<number, { at: string; reopened: boolean }> {
+    const reopened = new Map<number, string>();
+    if (rows.length)
+      for (const r of this.db
+        .prepare(
+          `SELECT issue_id, max(created_at) AS at FROM events WHERE issue_id IN (SELECT value FROM json_each(?)) AND type = 'status_changed'
+             AND old_value IN ('resolved','closed') AND new_value NOT IN ('resolved','closed') GROUP BY issue_id`,
+        )
+        .all(JSON.stringify(rows.map((r) => r.id))) as Row[])
+        reopened.set(r.issue_id, r.at);
+    return new Map(rows.map((r) => [r.id as number, reopened.has(r.id) ? { at: reopened.get(r.id)!, reopened: true } : { at: r.created_at as string, reopened: false }]));
   }
 
   /** Each test of an issue with its latest run. */
   private testRows(issueId: number): Row[] {
-    return this.db
+    return this.testRowsFor([issueId]).get(issueId) ?? [];
+  }
+
+  /** testRows for many issues in one query. */
+  private testRowsFor(issueIds: number[]): Map<number, Row[]> {
+    const out = new Map<number, Row[]>(issueIds.map((id) => [id, []]));
+    if (!issueIds.length) return out;
+    const rows = this.db
       .prepare(
         `SELECT t.*, r.result, r.commit_sha AS run_commit, r.run_at, u.username AS run_by,
            (SELECT count(*) FROM test_runs x WHERE x.test_id = t.id) AS run_count
          FROM issue_tests t
            LEFT JOIN test_runs r ON r.id = (SELECT max(x.id) FROM test_runs x WHERE x.test_id = t.id)
            LEFT JOIN users u ON u.id = r.run_by
-         WHERE t.issue_id = ? ORDER BY t.id`,
+         WHERE t.issue_id IN (SELECT value FROM json_each(?)) ORDER BY t.issue_id, t.id`,
       )
-      .all(issueId) as Row[];
+      .all(JSON.stringify(issueIds)) as Row[];
+    for (const t of rows) out.get(t.issue_id)?.push(t);
+    return out;
   }
 
   private testDto(t: Row) {
@@ -1535,9 +1633,8 @@ export class Service {
    *   means earlier passes didn't prove the fix).
    * - pending: otherwise (a skipped latest run, or passes from before the last reopen).
    */
-  verification(row: Row, tests: Row[] = this.testRows(row.id)): Verification {
+  verification(row: Row, tests: Row[] = this.testRows(row.id), cycle = this.cycleStart(row)): Verification {
     const active = tests.filter((t) => !t.retired_at && t.result);
-    const cycle = this.cycleStart(row);
     const failing = active.filter((t) => t.result === 'fail').length;
     const passing = active.filter((t) => t.result === 'pass').length;
     const skipped = active.filter((t) => t.result === 'skipped').length;
@@ -1891,23 +1988,61 @@ export class Service {
     return tx(this.db, () => {
       const a = this.issueRow(actor, ref);
       const b = this.issueRow(actor, input.target);
+      // A link changes both issues (each lists it, and blocks/blocked_by decides what next_issue hands out).
       this.requireRole(actor, a.project.id, 'updater', 'link issues');
+      if (b.project.id !== a.project.id) this.requireRole(actor, b.project.id, 'updater', `link issues to ${b.row.project_key} issues`);
       if (a.row.id === b.row.id) throw invalid('target', "An issue can't be linked to itself");
       let [src, dst, type] = [a.row, b.row, input.type as LinkType];
       if (!CANONICAL_LINKS.includes(type)) [src, dst, type] = [b.row, a.row, LINK_INVERSE[type]];
       if (type === 'related_to' && src.id > dst.id) [src, dst] = [dst, src];
       const exists = this.db.prepare('SELECT id FROM relationships WHERE source_id = ? AND target_id = ? AND type = ?').get(src.id, dst.id, type);
       if (!exists) {
+        if (type === 'blocks') this.refuseBlockingCycle(actor, src, dst);
         this.db.prepare('INSERT INTO relationships (source_id, target_id, type, created_by, created_at) VALUES (?, ?, ?, ?, ?)').run(src.id, dst.id, type, actor.id, this.ts());
         const aKey = `${a.row.project_key}-${a.row.number}`;
         const bKey = `${b.row.project_key}-${b.row.number}`;
-        this.event(actor, a.project.id, a.row.id, 'linked', 'links', null, `${input.type} ${bKey}`);
-        this.event(actor, b.project.id, b.row.id, 'linked', 'links', null, `${LINK_INVERSE[input.type]} ${aKey}`);
+        // The other issue is kept by id and named when the event is read, only to readers who can see it.
+        this.event(actor, a.project.id, a.row.id, 'linked', 'links', null, `${input.type} ${bKey}`, { link_type: input.type, issue_id: b.row.id });
+        this.event(actor, b.project.id, b.row.id, 'linked', 'links', null, `${LINK_INVERSE[input.type]} ${aKey}`, { link_type: LINK_INVERSE[input.type], issue_id: a.row.id });
         this.touchUpdated(a.row.id);
         this.touchUpdated(b.row.id);
       }
       return { links: this.linksFor(actor, a.row.id) };
     });
+  }
+
+  /**
+   * Refuse src blocks dst when dst already blocks src, directly or through other issues: every issue in such a loop
+   * would wait on another forever, and next_issue would never hand any of them out. Follows links in every project,
+   * since a loop is a loop whoever can see it; issues the actor can't see are not named.
+   */
+  private refuseBlockingCycle(actor: Actor, src: Row, dst: Row) {
+    const path = this.db
+      .prepare(
+        `WITH RECURSIVE walk(id, path, depth) AS (
+           SELECT CAST(? AS INTEGER), ',' || ? || ',', 0
+           UNION
+           SELECT rl.target_id, walk.path || rl.target_id || ',', walk.depth + 1 FROM walk JOIN relationships rl ON rl.source_id = walk.id AND rl.type = 'blocks'
+           WHERE walk.depth < 10000 AND instr(walk.path, ',' || rl.target_id || ',') = 0
+         )
+         SELECT path FROM walk WHERE id = CAST(? AS INTEGER) ORDER BY depth LIMIT 1`,
+      )
+      .get(dst.id, dst.id, src.id) as Row | undefined;
+    if (!path) return;
+    const ids = String(path.path).split(',').filter(Boolean).map(Number);
+    const roles = this.roles(actor);
+    const keyOf = this.db.prepare('SELECT i.project_id, p.key, i.number FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.id = ?');
+    const names = ids.map((id) => {
+      const r = keyOf.get(id) as Row;
+      return roles.has(r.project_id) ? `${r.key}-${r.number}` : 'an issue you can’t see';
+    });
+    const srcKey = `${src.project_key}-${src.number}`;
+    throw conflict(
+      'LINK_CYCLE',
+      `${srcKey} can't block ${dst.project_key}-${dst.number}: that would make a blocking cycle (${srcKey} → ${names.join(' → ')})`,
+      'Issues in a blocking cycle wait on each other forever, and next_issue never hands them out. Remove the loop: link only the real dependency, or use related_to.',
+      { cycle: [srcKey, ...names] },
+    );
   }
 
   watch(actor: Actor, ref: string, on: boolean) {
@@ -1943,7 +2078,8 @@ export class Service {
          WHERE ${where.join(' AND ')} ORDER BY e.id ${desc ? 'DESC' : 'ASC'} LIMIT ?`,
       )
       .all(...args, q.limit) as Row[];
-    const events = rows.map((e) => this.eventDto(e));
+    const linked = this.linkedNames(actor);
+    const events = rows.map((e) => this.eventDto(e, linked));
     if (desc)
       return {
         events,
@@ -2003,12 +2139,18 @@ export class Service {
 
   listQueries(actor: Actor) {
     this.need(actor, 'read');
-    return (this.db.prepare('SELECT name, query, updated_at FROM saved_queries WHERE user_id = ? ORDER BY name').all(actor.id) as Row[]).map((q) => ({
-      ...q, query: JSON.parse(q.query),
-    }));
+    return (this.db.prepare('SELECT name, query, updated_at FROM saved_queries WHERE user_id = ? ORDER BY name').all(actor.id) as Row[]).map((q) => {
+      let query: unknown = null;
+      try {
+        query = JSON.parse(q.query);
+      } catch {
+        // stored by hand or damaged: listed with query null, so it can be seen and saved again
+      }
+      return { ...q, query };
+    });
   }
 
-  saveQuery(actor: Actor, name: string, query: Record<string, unknown>) {
+  saveQuery(actor: Actor, name: string, query: In<typeof S.SavedSearch>) {
     this.need(actor, 'write');
     if (!/^[\w.-]{1,64}$/.test(name)) throw invalid('name', 'Query names are 1-64 letters, digits, dot, dash or underscore');
     this.db

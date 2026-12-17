@@ -40,8 +40,21 @@ export async function setup(opts: Partial<AppOptions> = {}) {
   return { app, db, clock, svc, admin, asAdmin, client, member, filesDir };
 }
 
-/** SQL that undoes the 0.10.0 migrations (skills and their revisions, project working agreement). */
+/** SQL that undoes the 0.10.1 migrations: the relationships target index, and the issue index back to 0.8.0's columns. */
+export const UNDO_0101 =
+  'DROP INDEX relationships_target; DROP TRIGGER issue_fts_ai; DROP TRIGGER issue_fts_au; DROP TRIGGER issue_fts_ad; DROP TABLE issue_fts; ' +
+  "CREATE VIRTUAL TABLE issue_fts USING fts5(summary, description, steps, expected, actual, content = 'issues', content_rowid = 'id', tokenize = 'unicode61 remove_diacritics 2'); " +
+  'CREATE TRIGGER issue_fts_ai AFTER INSERT ON issues BEGIN INSERT INTO issue_fts (rowid, summary, description, steps, expected, actual) VALUES (new.id, new.summary, new.description, new.steps, new.expected, new.actual); END; ' +
+  'CREATE TRIGGER issue_fts_au AFTER UPDATE OF summary, description, steps, expected, actual ON issues BEGIN ' +
+  "INSERT INTO issue_fts (issue_fts, rowid, summary, description, steps, expected, actual) VALUES ('delete', old.id, old.summary, old.description, old.steps, old.expected, old.actual); " +
+  'INSERT INTO issue_fts (rowid, summary, description, steps, expected, actual) VALUES (new.id, new.summary, new.description, new.steps, new.expected, new.actual); END; ' +
+  'CREATE TRIGGER issue_fts_ad AFTER DELETE ON issues BEGIN ' +
+  "INSERT INTO issue_fts (issue_fts, rowid, summary, description, steps, expected, actual) VALUES ('delete', old.id, old.summary, old.description, old.steps, old.expected, old.actual); END; " +
+  "INSERT INTO issue_fts (issue_fts) VALUES ('rebuild'); ";
+
+/** SQL that undoes the 0.10.0 migrations (and the later ones) (skills and their revisions, project working agreement). */
 export const UNDO_0100 =
+  UNDO_0101 +
   'DROP TABLE skill_revisions; DROP TABLE skills; ALTER TABLE projects DROP COLUMN instructions; ALTER TABLE projects DROP COLUMN definition_of_done; ' +
   'ALTER TABLE projects DROP COLUMN no_go_areas; ALTER TABLE projects DROP COLUMN agreement_updated_at; ALTER TABLE projects DROP COLUMN agreement_updated_by; ';
 

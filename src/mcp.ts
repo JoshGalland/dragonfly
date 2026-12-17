@@ -110,7 +110,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
     false,
     ({ project, ...body }) => call('PATCH', `/api/v1/projects/${enc(project)}`, body),
   );
-  tool('search_issues', 'Search issues. Defaults: most urgent first (best match first when text is given), 50 per page; follow next_offset to page. text is full-text search over fields and the notes you can read; each hit then has match (field, snippet, highlights).', S.SearchQuery.shape, true, (a) =>
+  tool('search_issues', 'Search issues. Defaults: most urgent first (best match first when text is given), 50 per page; follow next_offset to page. text is full-text search over fields and the notes you can read; each hit then has match (field, snippet, highlights).', S.SearchFilters.shape, true, (a) =>
     call('GET', `/api/v1/issues${qs(a)}`),
   );
   tool('get_issue', 'Full issue: fields (acceptance_criteria included), readiness, notes, links, tests (latest run each) and verification, docs, reviews, watchers, claim, history and allowed_transitions', { issue: issueRef }, true, (a) =>

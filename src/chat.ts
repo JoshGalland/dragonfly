@@ -320,8 +320,8 @@ export class ChatService {
     return this.messageDtos(r, [this.db.prepare('SELECT * FROM chat_messages WHERE id = ?').get(id) as Row])[0]!;
   }
 
-  /** Store @username and @channel mentions (never the author). */
-  private storeMentions(ch: Row, body: string, authorId: number) {
+  /** Who a body mentions: @username (people who can see the channel) and @channel (its members), never the author. */
+  private mentionedIds(ch: Row, body: string, authorId: number): Set<number> {
     const userIds = new Set<number>();
     const find = this.db.prepare('SELECT * FROM users WHERE username = ? AND disabled = 0');
     for (const m of body.matchAll(MENTION)) {
@@ -335,19 +335,48 @@ export class ChatService {
       if (u && this.userCanSee(u, ch)) userIds.add(u.id);
     }
     userIds.delete(authorId);
+    return userIds;
+  }
+
+  /**
+   * Record that a message mentions these people. Someone mentioned in a channel they can see but have never joined is
+   * added to it, read up to just before the mention, so it shows in their list with the mention unread. Someone who
+   * left keeps out (Mentions still has it). Everyone affected hears about it, since their mention count changed.
+   */
+  private addMentions(ch: Row, messageId: number, userIds: Iterable<number>) {
     const ins = this.db.prepare('INSERT OR IGNORE INTO chat_mentions (message_id, user_id) VALUES (?, ?)');
-    // Someone mentioned in a channel they can see but have never joined is added to it, read up to just before the
-    // mention, so it shows in their list with the mention unread. Someone who left keeps out (Mentions still has it).
     const add = this.db.prepare(
       `INSERT OR IGNORE INTO chat_members (channel_id, user_id, joined_at, last_read_id)
        SELECT ?, ?, ?, COALESCE((SELECT MAX(id) FROM chat_messages WHERE channel_id = ? AND id < ?), 0)`,
     );
-    return (messageId: number) => {
-      for (const id of userIds) {
-        ins.run(messageId, id);
-        if (Number(add.run(ch.id, id, this.ts(), ch.id, messageId).changes)) this.emit({ type: 'channel', channelId: ch.id, userId: id });
+    for (const id of userIds) {
+      ins.run(messageId, id);
+      add.run(ch.id, id, this.ts(), ch.id, messageId);
+      this.emit({ type: 'channel', channelId: ch.id, userId: id });
+    }
+  }
+
+  /** Store a new message's @username and @channel mentions (never the author); returns the step to run once it exists. */
+  private storeMentions(ch: Row, body: string, authorId: number) {
+    const userIds = this.mentionedIds(ch, body, authorId);
+    return (messageId: number) => this.addMentions(ch, messageId, userIds);
+  }
+
+  /**
+   * After an edit: mentions match the new body. Ones no longer in it are removed; new ones are added as for a new
+   * message. A newly mentioned member who has already read past the message isn't wound back (that would mark everything
+   * after it unread too); they find it in Mentions, read.
+   */
+  private rebuildMentions(ch: Row, messageId: number, body: string, authorId: number) {
+    const want = this.mentionedIds(ch, body, authorId);
+    const had = new Set((this.db.prepare('SELECT user_id FROM chat_mentions WHERE message_id = ?').all(messageId) as Row[]).map((r) => r.user_id as number));
+    const del = this.db.prepare('DELETE FROM chat_mentions WHERE message_id = ? AND user_id = ?');
+    for (const id of had)
+      if (!want.has(id)) {
+        del.run(messageId, id);
+        this.emit({ type: 'channel', channelId: ch.id, userId: id });
       }
-    };
+    this.addMentions(ch, messageId, [...want].filter((id) => !had.has(id)));
   }
 
   // ---------------------------------------------------------------- channels
@@ -546,7 +575,9 @@ export class ChatService {
         if (rootId) this.db.prepare('UPDATE chat_messages SET reply_count = reply_count + 1, last_reply_at = ? WHERE id = ?').run(at, rootId);
         const joined = this.join(ch.id, actor.id);
         this.db.prepare('UPDATE chat_members SET last_read_id = max(last_read_id, ?) WHERE channel_id = ? AND user_id = ?').run(id, ch.id, actor.id);
-        this.emit({ type: 'message', channelId: ch.id, messageId: id });
+        // The Idempotency-Key goes back to the poster's own streams as client_key, so the tab that sent it can swap its
+        // unsent copy for this one by key (never by matching text, which another tab could repeat).
+        this.emit({ type: 'message', channelId: ch.id, messageId: id, ...(idempotencyKey ? { clientKey: idempotencyKey.key } : {}) });
         if (rootId) this.emit({ type: 'message_updated', channelId: ch.id, messageId: rootId });
         if (joined) this.emit({ type: 'channel', channelId: ch.id, userId: actor.id });
         this.emit({ type: 'read', channelId: ch.id, userId: actor.id, slug: ch.slug, lastReadId: id });
@@ -573,7 +604,7 @@ export class ChatService {
       const at = this.ts();
       this.db.prepare('INSERT INTO chat_message_edits (message_id, body, edited_by, edited_at) VALUES (?, ?, ?, ?)').run(id, msg.body, actor.id, at);
       this.db.prepare('UPDATE chat_messages SET body = ?, edited_at = ? WHERE id = ?').run(body, at, id);
-      this.storeMentions(ch, body, actor.id)(id);
+      this.rebuildMentions(ch, id, body, actor.id);
       this.storeIssueRefs(id, body);
     });
     this.emit({ type: 'message_updated', channelId: ch.id, messageId: id });
@@ -602,7 +633,7 @@ export class ChatService {
     return this.messageDto(r, id);
   }
 
-  /** Move your read marker forward (never back). Works on channels you haven't joined without joining them. */
+  /** Move your read marker forward (never back). On a channel you never joined it does nothing (and doesn't join it). */
   markRead(actor: Actor, slug: string, input: In<typeof S.MarkRead>) {
     this.svc.need(actor, 'write');
     this.autoJoinGeneral(actor);
@@ -611,11 +642,12 @@ export class ChatService {
     const latest = ((this.db.prepare('SELECT max(id) AS id FROM chat_messages WHERE channel_id = ?').get(ch.id) as Row).id as number | null) ?? 0;
     const target = Math.min(input.last_read_id, latest);
     const before = this.memberRow(ch.id, actor.id);
-    if (!before)
-      this.db.prepare('INSERT INTO chat_members (channel_id, user_id, joined_at, left_at, last_read_id) VALUES (?, ?, ?, ?, ?)').run(ch.id, actor.id, this.ts(), this.ts(), target);
-    else if (target > before.last_read_id) this.db.prepare('UPDATE chat_members SET last_read_id = ? WHERE channel_id = ? AND user_id = ?').run(target, ch.id, actor.id);
+    // A channel you never joined keeps no marker: a stored row would count as having left it, and people who left are
+    // never added back by an @mention.
+    if (!before) return { channel: ch.slug as string, last_read_id: 0, unread: 0 };
+    if (target > before.last_read_id) this.db.prepare('UPDATE chat_members SET last_read_id = ? WHERE channel_id = ? AND user_id = ?').run(target, ch.id, actor.id);
     const after = this.memberRow(ch.id, actor.id)!;
-    if (after.last_read_id !== (before?.last_read_id ?? -1))
+    if (after.last_read_id !== before.last_read_id)
       this.emit({ type: 'read', channelId: ch.id, userId: actor.id, slug: ch.slug, lastReadId: after.last_read_id });
     const member = !after.left_at;
     return { channel: ch.slug as string, last_read_id: after.last_read_id as number, unread: member ? this.unreadCount(ch.id, actor.id, after.last_read_id) : 0 };
@@ -808,7 +840,8 @@ export class ChatService {
     if (e.type === 'channel') return { event: 'channel', data: { channel: this.channelDto(r, ch) } };
     const msg = this.db.prepare('SELECT * FROM chat_messages WHERE id = ?').get(e.messageId) as Row | undefined;
     if (!msg || msg.channel_id !== ch.id) return null;
-    return { event: e.type, data: { message: this.messageDtos(r, [msg])[0] } };
+    const message = this.messageDtos(r, [msg])[0]!;
+    return { event: e.type, data: { message: e.clientKey && msg.author_id === actor.id ? { ...message, client_key: e.clientKey } : message } };
   }
 
   /** The `ready` event's user. */

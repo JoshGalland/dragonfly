@@ -78,7 +78,7 @@ export const ROUTES: Route[] = [
   { method: 'GET', url: '/projects/:key/changelog', tag: 'reports', summary: 'Released versions and the issues fixed in them', run: (s, c) => s.changelog(c.actor, c.params.key!) },
   { method: 'GET', url: '/summary', tag: 'reports', summary: 'Counts by status, severity, handler and project', query: S.SummaryQuery, run: (s, c) => s.summary(c.actor, c.query.project) },
   // issues
-  { method: 'GET', url: '/issues', tag: 'issues', summary: 'Search issues', query: S.SearchQuery, run: (s, c) => s.searchIssues(c.actor, c.query) },
+  { method: 'GET', url: '/issues', tag: 'issues', summary: 'Search issues', query: S.SearchFilters, run: (s, c) => s.searchIssues(c.actor, c.query) },
   { method: 'POST', url: '/issues', tag: 'issues', summary: 'Report an issue; deduplicates by fingerprint. Honours Idempotency-Key.', body: S.ReportIssue, status: 201, run: (s, c) => s.reportIssue(c.actor, c.body, c.idem) },
   { method: 'POST', url: '/issues/next', tag: 'agents', summary: 'Claim the most urgent open, unclaimed job matching a filter: work, or a review of work you did not do', body: S.NextIssue, run: (s, c) => s.nextIssue(c.actor, c.body) },
   { method: 'GET', url: '/issues/:ref', tag: 'issues', summary: 'Get an issue with notes, links, tests, docs, watchers and history', run: (s, c) => s.getIssue(c.actor, c.params.ref!) },
