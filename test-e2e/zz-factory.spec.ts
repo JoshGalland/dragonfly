@@ -72,11 +72,36 @@ test('diagram: every stage from live data, loops in each phase, review gate, Git
   await expect(lane('shipped')).toContainText('version 2.4.0 released');
   await expect(page.getByText('acme/app', { exact: true })).toBeVisible();
 
+  // Sign-off (0.12.0) is live: waiting requests with who asked and why, recent decisions, each linking to its issue.
+  const so = page.getByTestId('factory-signoff');
+  await expect(so).toHaveAttribute('data-part-status', 'live');
+  await expect(so).toContainText('2 waiting');
+  await expect(so).toContainText('A person approves #release, Migration');
+  const waiting = so.getByRole('list', { name: 'Waiting for sign-off' }).getByRole('listitem');
+  await expect(waiting).toHaveCount(2);
+  await expect(waiting.first()).toContainText('Badge count stays after reading');
+  await expect(waiting.first()).toContainText(/codex asked .* · tag release/);
+  await expect(waiting.nth(1)).toContainText(/gemini asked .* · category Migration/);
+  const decided = so.getByRole('list', { name: 'Recent sign-off decisions' }).getByRole('listitem');
+  await expect(decided).toHaveCount(2);
+  await expect(decided.filter({ hasText: 'approved by sam' })).toHaveCount(1);
+  await expect(decided.filter({ hasText: 'declined by sam' })).toHaveCount(1);
+  await expect(so.getByRole('link', { name: 'Decide in Waiting on you' })).toHaveAttribute('href', '/waiting');
+  // The Definition of Done on review and ready-to-push items: met, or how many rules fail.
+  const badge = review.locator('a[title*="Badge count"]');
+  await expect(badge.locator('[data-done]')).toHaveAttribute('data-done', 'failing');
+  await expect(badge.getByLabel('sign-off pending')).toBeVisible();
+  await expect(lane('ready_to_push').locator('[data-done]')).toHaveCount(2);
+
   // Parts with no data source say so; none hides.
-  await expect(page.locator('[data-part-status="not_built"]')).toHaveCount(5); // runner, sign-off, deploys, lessons, intake
+  await expect(page.locator('[data-part-status="not_built"]')).toHaveCount(4); // runner, deploys, lessons, intake
   await expect(page.locator('[data-part-status="offline"]')).toHaveCount(0);
   expect(await noSideways(page)).toBe(0);
   await shot(page, 'factory-1440-light.png');
+  // The review gate on its own (clipped from the full page, so the sticky header doesn't cover it).
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const box = (await page.locator('section[aria-labelledby="f-review"]').boundingBox())!;
+  await page.screenshot({ path: `${SHOTS}/factory-review-gate-1440-light.png`, fullPage: true, animations: 'disabled', clip: { x: box.x - 8, y: box.y - 8, width: box.width + 16, height: box.height + 16 } });
 
   // Everything is a link to its issue.
   await loops.filter({ hasText: 'Timezone shifts' }).getByRole('link').first().click();
@@ -125,7 +150,11 @@ test('table version: the same data as text, for screen readers and keyboards', a
   const claims = t.getByRole('table', { name: 'Active claims' });
   await expect(claims.getByRole('row', { name: /Retry failed uploads.*gemini \(agent\).*verify/ })).toBeVisible();
   await expect(t.getByRole('table', { name: 'Resolved fixes by where they are' }).getByRole('row', { name: /Calls drop.*In a pull request.*PR #42, checks pass, approved/ })).toBeVisible();
-  await expect(t).toContainText('Sign-off: Not built yet: sign-off by a person');
+  await expect(t).toContainText('Sign-off: Live');
+  const so = t.getByRole('table', { name: 'Sign-off: waiting and recently decided' });
+  await expect(so.getByRole('row', { name: /Badge count stays after reading.*Waiting.*codex.*tag release/ })).toBeVisible();
+  await expect(so.getByRole('row', { name: /Declined by sam: Show the size limit in the UI first/ })).toBeVisible();
+  await expect(t.getByRole('table', { name: 'Waiting for review' }).getByRole('row', { name: /Badge count.*No commit recorded.*sign-off pending/ })).toBeVisible();
   await expect(t).not.toContainText('Not built yet: Not built yet');
   await shot(page, 'factory-table-1440-light.png');
   expect(problems).toEqual([]);
@@ -136,13 +165,14 @@ test('offline and not-built parts: a project without GitHub', async ({ browser }
   const { ctx, page, problems } = await open(browser, '/factory?project=FOFF');
   await expect(page.getByRole('heading', { name: 'Stage 1: Context' })).toBeVisible();
   const offline = page.locator('[data-part-status="offline"]');
-  // The GitHub notice and the three lanes only GitHub can fill.
-  await expect(offline).toHaveCount(4);
-  await expect(offline.first()).toContainText('GitHub not connected');
+  // The GitHub notice, the three lanes only GitHub can fill, and sign-off (this project asks for none).
+  await expect(offline).toHaveCount(5);
+  await expect(offline.filter({ hasText: 'GitHub not connected' })).toHaveCount(1);
   for (const s of ['ready_to_push', 'in_pr', 'merged']) await expect(page.locator(`[data-lane="${s}"]`)).toContainText('Offline: needs GitHub');
   await expect(page.locator('[data-lane="ready_to_push"]')).not.toContainText('None');
   await expect(page.getByText('Not tracked (1)')).toBeVisible();
-  await expect(page.locator('[data-part-status="not_built"]')).toHaveCount(5);
+  await expect(page.locator('[data-part-status="not_built"]')).toHaveCount(4);
+  await expect(offline.filter({ hasText: 'Sign-off' })).toContainText('no tags or categories need sign-off');
   await expect(page.getByText('No working agreement yet')).toBeVisible();
   await shot(page, 'factory-offline-1440-light.png');
   expect(problems).toEqual([]);

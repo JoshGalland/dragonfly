@@ -112,6 +112,23 @@ export async function seedFactory(base: string, adminToken: string) {
   await report('FAC', 'NullPointerException in SyncWorker.run', { severity: 'crash', fingerprint: 'sync-npe' });
   await report('FAC', 'NullPointerException in SyncWorker.run', { severity: 'crash', fingerprint: 'sync-npe' });
 
+  // Quality gates (0.12.0): release-tagged and Migration issues need a person's sign-off; the Definition of Done also
+  // asks for a commit. Set last, so the fixes above resolve as before.
+  await a('POST', '/projects/FAC/categories', { name: 'Migration' });
+  await a('PATCH', '/projects/FAC', { signoff: { tags: ['release'], categories: ['Migration'] }, done: { rules: { commit_recorded: true } } });
+  await a('PATCH', `/issues/${rev2}`, { tags: ['release'] });
+  await codex('POST', `/issues/${rev2}/signoff`, { note: 'Ships in 2.5.0; check the badge on both platforms.' });
+  await a('PATCH', `/issues/${q[1]}`, { category: 'Migration' });
+  await gemini('POST', `/issues/${q[1]}/signoff`, { note: 'Adds a column to the local store.' });
+  for (const [k, who, verdict, note] of [
+    [q[4], claude, 'approve', 'Copy checked.'],
+    [q[13], codex, 'decline', 'Show the size limit in the UI first.'],
+  ] as const) {
+    await a('PATCH', `/issues/${k}`, { tags: ['release'] });
+    await who('POST', `/issues/${k}/signoff`, {});
+    await sam('POST', `/issues/${k}/signoff/decide`, { verdict, note });
+  }
+
   // FOFF: some work, no GitHub.
   const o1 = await report('FOFF', 'Offline project issue', { severity: 'minor' });
   await codex('POST', `/issues/${o1}/claim`, {});
