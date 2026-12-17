@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util';
 import { existsSync, openAsBlob, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { basename, join, relative, resolve } from 'node:path';
-import { applyInit, findFolderConfig, loadProfiles, parseAgents, planInit, resolveCredentials, saveProfile } from './agentinit.js';
+import { AGENTS, applyInit, findFolderConfig, loadProfiles, parseAgents, planInit, planSync, resolveCredentials, saveProfile, type Agreement, type SyncSkill } from './agentinit.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { buildMcpServer, httpCaller, type Caller, type CallResult } from './mcp.js';
 
@@ -13,11 +13,18 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
   dfly login --url https://dragonfly.example.com [--profile NAME] [--token-file F] [--default]
               saves a sign-in (token read from --token-file, else stdin) after checking it; NAME defaults to the username
   dfly profiles                              saved sign-ins (tokens hidden)
-  dfly init --project YT [--profile NAME] [--agents all|claude,codex,gemini,cursor] [--dir .] [--dry-run]
-              points every coding agent in a folder at Dragonfly: .dragonfly.json, AGENTS.md, and MCP config for each agent
+  dfly init --project YT [--profile NAME] [--agents all|claude,codex,gemini,cursor] [--dir .] [--dry-run] [--no-sync]
+              points every coding agent in a folder at Dragonfly: .dragonfly.json, AGENTS.md, and MCP config for each agent,
+              then runs dfly sync (skip with --no-sync)
   dfly init --project YT --remote [--token-env DRAGONFLY_TOKEN]
               the same, but agents connect straight to the server's /mcp and read the token from that variable
               (for machines without Node; the folder still holds no token)
+  dfly sync [--dir .] [--dry-run] [--force] [--agents ...]
+              in a folder set up by dfly init: writes the project's skills into each agent's skill folder
+              (.claude/skills, .agents/skills) and its working agreement into AGENTS.md; removes archived skills.
+              Touches only skill folders it wrote (listed in .dragonfly-skills.json)
+  dfly skills [--project YT] [--archived]   skills you can read (with --project: those that apply there)
+  dfly skill <id> | dfly skill --project YT --name NAME     one skill with its body
   dfly whoami | projects | project KEY
   dfly flow KEY [--wip assigned=5,review=3,new=none] [--wip-mode warn|enforce] [--require-ready on|off]
               shows (and, as a manager, changes) a project's WIP limits per column and its Ready gate
@@ -75,7 +82,7 @@ const { values: o, positionals } = parseArgs({
     profile: { type: 'string' }, 'token-file': { type: 'string' }, default: { type: 'boolean' }, agents: { type: 'string' },
     dir: { type: 'string' }, 'dry-run': { type: 'boolean' }, remote: { type: 'boolean' }, 'token-env': { type: 'string' },
     work: { type: 'boolean' }, review: { type: 'boolean' }, ready: { type: 'boolean' }, 'not-ready': { type: 'boolean' },
-    wip: { type: 'string' }, 'wip-mode': { type: 'string' }, 'require-ready': { type: 'string' },
+    wip: { type: 'string' }, 'wip-mode': { type: 'string' }, 'require-ready': { type: 'string' }, 'no-sync': { type: 'boolean' }, force: { type: 'boolean' }, archived: { type: 'boolean' },
     file: { type: 'string', multiple: true }, cursor: { type: 'string' }, desc: { type: 'boolean' }, channel: { type: 'string' }, newest: { type: 'boolean' }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
   },
 });
@@ -129,6 +136,34 @@ function profiles() {
   console.log(JSON.stringify(list, null, 2));
 }
 
+/** What dfly sync needs from the server: the working agreement and the skills that apply to the project. */
+async function syncData(call: Caller, project: string, proj?: CallResult): Promise<{ agreement: Agreement; skills: SyncSkill[] }> {
+  const [p, sk] = await Promise.all([proj ?? call('GET', `/api/v1/projects/${enc(project)}`), call('GET', `/api/v1/skills?project=${enc(project)}&include_body=true`)]);
+  if (p.status !== 200) throw new Error(`project ${project}: ${p.json?.error?.message ?? p.status}`);
+  if (sk.status !== 200) throw new Error(`skills for ${project}: ${sk.json?.error?.message ?? sk.status}${sk.status === 404 ? ' (is the server older than 0.10.0?)' : ''}`);
+  return { agreement: p.json.working_agreement ?? {}, skills: sk.json.skills };
+}
+
+const rel = (p: string) => relative(process.cwd(), p) || p;
+
+async function sync() {
+  const found = findFolderConfig(resolve(o.dir ?? '.'));
+  if (!found?.config.project) throw new Error('no .dragonfly.json with a project here or above; run dfly init --project KEY first');
+  const { dir, config } = found;
+  const project = config.project!.toUpperCase();
+  const agents = o.agents ? parseAgents(o.agents) : (config.agents ?? [...AGENTS]);
+  const creds = resolveCredentials({ profile: o.profile, cwd: dir });
+  const call = httpCaller(creds.url, creds.token);
+  const { agreement, skills } = await syncData(call, project);
+  const plan = planSync({ dir, project, agents, skills, agreement, force: o.force });
+  if (!o['dry-run']) applyInit(plan.changes);
+  console.log(JSON.stringify({
+    dry_run: !!o['dry-run'], project, dir: relative(process.cwd(), dir) || '.', agents, skills: skills.map((s) => s.name),
+    files: plan.changes.map((c) => ({ path: rel(c.path), action: c.action, what: c.note })),
+    ...(plan.skipped.length ? { skipped: plan.skipped } : {}),
+  }, null, 2));
+}
+
 async function init() {
   const dir = resolve(o.dir ?? '.');
   const project = need(o.project, '--project').toUpperCase();
@@ -144,20 +179,26 @@ async function init() {
   if (proj.status !== 200) throw new Error(`project ${project}: ${proj.json?.error?.message ?? proj.status}`);
   const role: string | undefined = me.json.projects?.find((p: { key: string }) => p.key === project)?.role;
   const canWork = me.json.is_admin || ['developer', 'manager'].includes(role ?? '');
-  const changes = planInit({ dir, url: creds.url, profile: creds.profile ?? '', project, agents, remoteTokenEnv: tokenEnv });
+  const synced = o['no-sync'] ? null : await syncData(call, project, proj);
+  const changes = planInit({ dir, url: creds.url, profile: creds.profile ?? '', project, agents, remoteTokenEnv: tokenEnv, agreement: synced?.agreement });
+  const plan = synced ? planSync({ dir, project, agents, skills: synced.skills, agreement: synced.agreement, agentsMd: false, force: o.force }) : null;
+  if (plan) changes.push(...plan.changes);
   if (!o['dry-run']) applyInit(changes);
   console.log(JSON.stringify({
     dry_run: !!o['dry-run'], project, mode: remote ? 'remote' : 'local', profile: remote ? undefined : creds.profile, token_env: tokenEnv, username: me.json.username, role: me.json.is_admin ? 'admin' : role ?? null, agents,
     ...(canWork ? {} : { warning: `${me.json.username} is ${role ?? 'not a member'} on ${project}, so next_issue and claim_issue will refuse; a manager can make them a developer.` }),
-    files: changes.map((c) => ({ path: relative(process.cwd(), c.path) || c.path, action: c.action, what: c.note })),
+    files: changes.map((c) => ({ path: rel(c.path), action: c.action, what: c.note })),
+    synced: synced ? { skills: synced.skills.map((s) => s.name), ...(plan!.skipped.length ? { skipped: plan!.skipped } : {}) } : false,
     next: remote ? [
       `Agents connect to ${creds.url.replace(/\/+$/, '')}/mcp and send the token from $${tokenEnv}: set it in the shell you start them from (a password manager CLI or direnv works well). The identity is whoever that token belongs to.`,
       'Commit .dragonfly.json, AGENTS.md, CLAUDE.md and the agent config files if you like; they hold no token. Keep .claude/settings.local.json out of git.',
       'Codex loads .codex/config.toml only once you trust the project.',
+      'Run dfly sync here whenever the project\'s skills or working agreement change in Dragonfly.',
     ] : [
       'Agents start the MCP server with `dfly mcp --profile ' + creds.profile + '`, so dfly must be on their PATH.',
       'Commit .dragonfly.json, AGENTS.md, CLAUDE.md and the agent config files if you like; they hold no token. Keep .claude/settings.local.json out of git.',
       'Codex loads .codex/config.toml only once you trust the project.',
+      'Run dfly sync here whenever the project\'s skills or working agreement change in Dragonfly.',
     ],
   }, null, 2));
 }
@@ -179,11 +220,13 @@ async function main() {
   if (cmd === 'login') return login();
   if (cmd === 'profiles') return profiles();
   if (cmd === 'init') return init();
+  if (cmd === 'sync') return sync();
   const { url, token } = resolveCredentials({ profile: o.profile });
   const call = httpCaller(url, token);
 
   if (cmd === 'mcp') {
-    await buildMcpServer(call, { localFiles: true }).connect(new StdioServerTransport());
+    const project = o.project ?? findFolderConfig(process.cwd())?.config.project;
+    await buildMcpServer(call, { localFiles: true, project }).connect(new StdioServerTransport());
     return;
   }
 
@@ -311,6 +354,14 @@ async function main() {
     doc: () =>
       call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/docs`,
         clean({ title: need(o.title, '--title'), url: o.url, path: o.path, kind: o.kind, note: o.note }), o.key ? { 'idempotency-key': o.key } : undefined),
+    skills: () => call('GET', `/api/v1/skills${qs({ project: o.project, archived: o.archived })}`),
+    skill: async () => {
+      if (a1) return call('GET', `/api/v1/skills/${enc(a1)}`);
+      const res = await call('GET', `/api/v1/skills${qs({ project: o.project, name: need(o.name, 'skill id, or --name'), include_body: true })}`);
+      if (res.status >= 400) return res;
+      const hit = res.json.skills[0];
+      return hit ? { status: 200, json: hit } : { status: 404, json: { error: { code: 'NOT_FOUND', message: `Skill '${o.name}' not found`, hint: 'List skills with dfly skills.' } } };
+    },
     events: () => call('GET', `/api/v1/events${qs({ after: o.after, project: o.project, limit: o.limit })}`),
     summary: () => call('GET', `/api/v1/summary${qs({ project: o.project })}`),
     chat: () => {

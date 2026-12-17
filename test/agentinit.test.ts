@@ -13,7 +13,7 @@ describe('dfly init', () => {
     const dir = tmp();
     applyInit(planInit({ dir, ...base }));
     const server = { command: 'dfly', args: ['mcp', '--profile', 'yt-web'] };
-    expect(JSON.parse(read(dir, '.dragonfly.json'))).toEqual({ url: base.url, profile: 'yt-web', project: 'YT' });
+    expect(JSON.parse(read(dir, '.dragonfly.json'))).toEqual({ url: base.url, profile: 'yt-web', project: 'YT', agents: ['claude', 'codex', 'gemini', 'cursor'] });
     expect(JSON.parse(read(dir, '.mcp.json')).mcpServers.dragonfly).toEqual({ type: 'stdio', ...server });
     expect(JSON.parse(read(dir, '.cursor/mcp.json')).mcpServers.dragonfly).toEqual(server);
     const gemini = JSON.parse(read(dir, '.gemini/settings.json'));
@@ -61,14 +61,14 @@ describe('dfly init', () => {
     applyInit(planInit({ dir, ...base }));
     applyInit(planInit({ dir, ...base, url: 'https://df.example.com/', remoteTokenEnv: 'YT_WEB_TOKEN' }));
     const url = 'https://df.example.com/mcp';
-    expect(JSON.parse(read(dir, '.dragonfly.json'))).toEqual({ url: 'https://df.example.com/', project: 'YT', token_env: 'YT_WEB_TOKEN' });
+    expect(JSON.parse(read(dir, '.dragonfly.json'))).toEqual({ url: 'https://df.example.com/', project: 'YT', token_env: 'YT_WEB_TOKEN', agents: ['claude', 'codex', 'gemini', 'cursor'] });
     expect(JSON.parse(read(dir, '.mcp.json')).mcpServers.dragonfly).toEqual({ type: 'http', url, headers: { Authorization: 'Bearer ${YT_WEB_TOKEN}' } });
     expect(JSON.parse(read(dir, '.cursor/mcp.json')).mcpServers.dragonfly).toEqual({ url, headers: { Authorization: 'Bearer ${env:YT_WEB_TOKEN}' } });
     expect(JSON.parse(read(dir, '.gemini/settings.json')).mcpServers.dragonfly).toEqual({ httpUrl: url, headers: { Authorization: 'Bearer ${YT_WEB_TOKEN}' } });
     expect(read(dir, '.codex/config.toml')).toBe(`[mcp_servers.dragonfly]\nurl = "${url}"\nbearer_token_env_var = "YT_WEB_TOKEN"\n`);
 
     applyInit(planInit({ dir, ...base }));
-    expect(JSON.parse(read(dir, '.dragonfly.json'))).toEqual({ url: base.url, project: 'YT', profile: 'yt-web' });
+    expect(JSON.parse(read(dir, '.dragonfly.json'))).toEqual({ url: base.url, project: 'YT', profile: 'yt-web', agents: ['claude', 'codex', 'gemini', 'cursor'] });
     expect(read(dir, '.codex/config.toml')).toBe('[mcp_servers.dragonfly]\ncommand = "dfly"\nargs = ["mcp", "--profile", "yt-web"]\n');
     expect(() => planInit({ dir, ...base, remoteTokenEnv: 'bad name' })).toThrow(/not an environment variable/);
   });

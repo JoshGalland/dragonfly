@@ -1,7 +1,10 @@
 // Agent setup for `dfly`: saved sign-ins (profiles), the per-folder `.dragonfly.json`, and `dfly init`, which points
 // every coding agent in a folder (Claude Code, Codex, Gemini CLI, Cursor, and anything that reads AGENTS.md) at the same
 // Dragonfly project through one stdio MCP server, `dfly mcp --profile <name>`. No token is ever written into the folder.
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+// `dfly sync` then writes the project's skills into each agent's skill folder and its working agreement into AGENTS.md.
+// Only node: built-ins here: dfly runs on a plain Node 22 with no native dependencies.
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -20,6 +23,8 @@ export interface FolderConfig {
   project?: string;
   /** Set by `dfly init --remote`: the environment variable agents read the token from. */
   token_env?: string;
+  /** The agents set up here (dfly init --agents); dfly sync writes skills for these. Absent means all. */
+  agents?: string[];
 }
 
 export const FOLDER_FILE = '.dragonfly.json';
@@ -114,18 +119,44 @@ export interface InitOptions {
    * reads the token from this environment variable in its own way; the folder never holds the token.
    */
   remoteTokenEnv?: string;
+  /** The project's working agreement, written into the AGENTS.md block. */
+  agreement?: Agreement;
 }
 export interface FileChange {
   path: string;
-  action: 'create' | 'update' | 'unchanged';
+  action: 'create' | 'update' | 'unchanged' | 'delete';
   content: string;
   note?: string;
+}
+
+/** A project's working agreement, as get_project returns it. */
+export interface Agreement {
+  instructions?: string;
+  definition_of_done?: string;
+  no_go_areas?: string;
 }
 
 const BEGIN = '<!-- dragonfly:begin -->';
 const END = '<!-- dragonfly:end -->';
 
-export function agentsBlock(project: string): string {
+/** Keep agreement text from closing (or opening) the managed block early. */
+const unmark = (t: string) => t.replace(/<!--\s*dragonfly:/g, '<!-- dragonfly ').trim();
+
+function agreementSection(project: string, a?: Agreement): string {
+  const parts = [
+    ['Instructions', a?.instructions],
+    ['Definition of done', a?.definition_of_done],
+    ['No-go areas', a?.no_go_areas],
+  ].filter(([, v]) => v && v.trim()) as [string, string][];
+  if (!parts.length) return '';
+  return `
+### Working agreement for ${project}
+
+Set by the project's managers in Dragonfly (\`get_project\` returns it too); \`dfly sync\` refreshes this copy. Follow it.
+${parts.map(([h, v]) => `\n#### ${h}\n\n${unmark(v)}\n`).join('')}`;
+}
+
+export function agentsBlock(project: string, agreement?: Agreement): string {
   const channel = project.toLowerCase();
   return `${BEGIN}
 <!-- Written by \`dfly init\`; edits between these markers are replaced the next time it runs. -->
@@ -135,14 +166,21 @@ Work in this folder is tracked in Dragonfly project **${project}**. Use the \`dr
 MCP, the \`dfly\` command does the same (\`dfly --help\`) and picks up this folder's \`.dragonfly.json\`.
 
 - **Start of a session:** \`whoami\`, then \`chat_inbox\` for mentions and direct messages, then \`next_issue\` with
-  project \`${project}\` (or \`claim_issue\` for an issue you were given).
+  project \`${project}\` (or \`claim_issue\` for an issue you were given). \`next_issue\` says which job it gave you:
+  \`work\` (do the issue) or \`review\` (check someone else's work, then \`submit_review\`).
 - **Before filing:** \`search_issues\`, or \`report_issue\` with a \`fingerprint\`, which deduplicates for you.
-- **While working:** record findings with \`add_note\` (kind \`analysis\` or \`fix\`). A claim is a lease: claim again to
-  renew it before \`expires_at\`.
-- **Finishing:** \`record_test\` with the commit that proves the fix, \`add_doc\` for docs you changed, then
-  \`transition_issue\` to \`resolved\`. If you stop early, \`release_claim\` with a handoff note.
+- **While working:** follow the project's working agreement (below when set; \`get_project\` returns it) and the
+  issue's \`acceptance_criteria\` (they say when it is done; \`ready.reasons\` says why an issue isn't Ready). Record
+  findings with \`add_note\` (kind \`analysis\` or \`fix\`). A claim is a lease: claim again to renew it before
+  \`expires_at\`. If a column's WIP limit is reached, finish or review work in progress instead of starting more.
+- **Finishing:** \`record_test\` with the commit that proves the fix, \`add_doc\` for docs you changed, check the
+  definition of done, then \`request_review\` with a note on what changed and how it was tested (someone else approves
+  it; you never review your own work), or \`transition_issue\` to \`resolved\` where the project doesn't review. If you
+  stop early, \`release_claim\` with a handoff note.
 - **Talking:** people and other agents are in chat channel \`#${channel}\` (\`chat_read\`, \`chat_post\`).
-${END}`;
+- **Skills:** the project's skills from Dragonfly are in this folder's agent skill folders (\`dfly sync\` refreshes
+  them); over MCP, \`list_skills\` and \`get_skill\`.
+${agreementSection(project, agreement)}${END}`;
 }
 
 /** Put the managed block into AGENTS.md text: replace an existing one, else append. */
@@ -210,7 +248,7 @@ export function planInit(o: InitOptions): FileChange[] {
   const stdio = { command, args };
 
   jsonFile(FOLDER_FILE, (c) => {
-    Object.assign(c, { url: o.url, project: o.project });
+    Object.assign(c, { url: o.url, project: o.project, agents: [...o.agents] });
     if (env) {
       delete c.profile;
       c.token_env = env;
@@ -219,7 +257,7 @@ export function planInit(o: InitOptions): FileChange[] {
       delete c.token_env;
     }
   }, env ? `folder → server and project; agents read the token from $${env}` : 'folder → server, sign-in and project; no token');
-  file('AGENTS.md', (t) => upsertBlock(t, agentsBlock(o.project)), 'instructions for any agent');
+  file('AGENTS.md', (t) => upsertBlock(t, agentsBlock(o.project, o.agreement)), 'instructions for any agent');
   if (o.agents.includes('claude')) {
     jsonFile('.mcp.json', (c) => {
       (c.mcpServers ??= {}).dragonfly = env
@@ -253,9 +291,171 @@ export function planInit(o: InitOptions): FileChange[] {
 export function applyInit(changes: FileChange[]) {
   for (const c of changes) {
     if (c.action === 'unchanged') continue;
+    if (c.action === 'delete') {
+      if (existsSync(c.path)) unlinkSync(c.path);
+      // Remove the skill's folder too, but only when nothing else is in it.
+      const d = dirname(c.path);
+      if (existsSync(d) && readdirSync(d).length === 0) rmdirSync(d);
+      continue;
+    }
     mkdirSync(dirname(c.path), { recursive: true });
     writeFileSync(c.path, c.content);
   }
+}
+
+// ---- dfly sync ---------------------------------------------------------------------------------------------------
+
+/**
+ * Project skill folders each agent reads (checked against each tool's documentation, December 2026):
+ * Claude Code reads .claude/skills/<name>/SKILL.md; Codex reads .agents/skills; Gemini CLI reads .gemini/skills and
+ * its .agents/skills alias, which wins within a tier, so one copy there serves both. Cursor has no documented project
+ * skill folder here, so it gets the rules through AGENTS.md and the skills through MCP (list_skills, get_skill).
+ */
+export const SKILL_DIRS: Record<Agent, string | null> = {
+  claude: '.claude/skills',
+  codex: '.agents/skills',
+  gemini: '.agents/skills',
+  cursor: null,
+};
+export const MANIFEST_FILE = '.dragonfly-skills.json';
+const SKILL_MARK = '<!-- dragonfly-skill:';
+const SAFE_SKILL = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** A skill as GET /api/v1/skills?project=KEY&include_body=true returns it. */
+export interface SyncSkill {
+  id: number;
+  name: string;
+  description: string;
+  body: string;
+  scope: 'global' | 'project';
+  project: string | null;
+  revision: number;
+}
+interface ManifestEntry {
+  id: number;
+  name: string;
+  revision: number;
+  /** SHA-256 of the SKILL.md dfly sync wrote, to tell whether someone has edited it since. */
+  sha256: string;
+}
+interface Manifest {
+  note?: string;
+  project?: string;
+  skills: Record<string, ManifestEntry>;
+}
+
+const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+
+/** SKILL.md in the Agent Skills format: YAML frontmatter (name, description), then the body. */
+export function skillFile(s: SyncSkill): string {
+  // A JSON string is a valid YAML double-quoted scalar, so any description is safe in the frontmatter.
+  const desc = JSON.stringify(s.description.replace(/[\r\n]+/g, ' '));
+  const from = s.scope === 'global' ? 'global skill' : `${s.project} skill`;
+  return `---\nname: ${s.name}\ndescription: ${desc}\n---\n\n${SKILL_MARK} written by dfly sync from Dragonfly (${from} ${s.id}, revision ${s.revision}). Edit it in Dragonfly, not here. -->\n\n${s.body.trim()}\n`;
+}
+
+export function skillDirsFor(agents: readonly string[]): string[] {
+  return [...new Set(agents.map((a) => SKILL_DIRS[a as Agent]).filter((d): d is string => !!d))];
+}
+
+export interface SyncOptions {
+  dir: string;
+  project: string;
+  agents: readonly string[];
+  skills: SyncSkill[];
+  agreement?: Agreement;
+  /** Also refresh the managed AGENTS.md block (dfly init writes it itself). */
+  agentsMd?: boolean;
+  /** Overwrite or remove managed skill files even when they were edited by hand since the last sync. */
+  force?: boolean;
+}
+export interface SyncPlan {
+  changes: FileChange[];
+  /** Folders left alone, and why. */
+  skipped: { path: string; reason: string }[];
+}
+
+/**
+ * Work out what `dfly sync` writes, without writing. Only skill folders listed in the manifest (or whose SKILL.md
+ * carries the dfly sync marker) are ever updated or removed; a skill folder someone wrote by hand is left alone.
+ */
+export function planSync(o: SyncOptions): SyncPlan {
+  const changes: FileChange[] = [];
+  const skipped: SyncPlan['skipped'] = [];
+  const read = (p: string) => (existsSync(p) ? readFileSync(p, 'utf8') : null);
+  const manifestPath = join(o.dir, MANIFEST_FILE);
+  const oldText = read(manifestPath);
+  let old: Manifest = { skills: {} };
+  if (oldText?.trim()) {
+    try {
+      const v = JSON.parse(oldText);
+      if (v && typeof v === 'object' && v.skills && typeof v.skills === 'object') old = v;
+    } catch {
+      throw new Error(`${manifestPath} is not valid JSON; fix or remove it, then run dfly sync again`);
+    }
+  }
+  const next: Manifest = {
+    note: 'Skill folders written by dfly sync from Dragonfly. dfly sync updates and removes only these; edit the skills in Dragonfly.',
+    project: o.project,
+    skills: {},
+  };
+
+  if (o.agentsMd !== false) {
+    const path = join(o.dir, 'AGENTS.md');
+    const cur = read(path);
+    const content = upsertBlock(cur ?? '', agentsBlock(o.project, o.agreement));
+    changes.push({ path, content, action: cur === null ? 'create' : cur === content ? 'unchanged' : 'update', note: 'instructions and working agreement for any agent' });
+  }
+
+  const want = new Map<string, SyncSkill>();
+  for (const s of o.skills) {
+    if (!SAFE_SKILL.test(s.name) || s.name.length > 64) {
+      skipped.push({ path: s.name, reason: 'not a valid skill folder name' });
+      continue;
+    }
+    for (const d of skillDirsFor(o.agents)) want.set(`${d}/${s.name}`, s);
+  }
+
+  for (const [rel, s] of want) {
+    const path = join(o.dir, rel, 'SKILL.md');
+    const content = skillFile(s);
+    const cur = read(path);
+    const entry = old.skills[rel];
+    const ours = !!entry || (cur !== null && cur.includes(SKILL_MARK));
+    if (!ours && (cur !== null || existsSync(join(o.dir, rel)))) {
+      skipped.push({ path: rel, reason: 'a skill folder Dragonfly did not write is already there; rename one of them' });
+      continue;
+    }
+    if (entry && cur !== null && hash(cur) !== entry.sha256 && cur !== content && !o.force) {
+      skipped.push({ path: rel, reason: 'edited here since the last sync; left as it is (dfly sync --force replaces it)' });
+      next.skills[rel] = entry;
+      continue;
+    }
+    next.skills[rel] = { id: s.id, name: s.name, revision: s.revision, sha256: hash(content) };
+    const what = `${s.scope === 'global' ? 'global' : s.project} skill ${s.name} (revision ${s.revision})`;
+    changes.push({ path, content, action: cur === null ? 'create' : cur === content ? 'unchanged' : 'update', note: what });
+  }
+
+  for (const [rel, entry] of Object.entries(old.skills)) {
+    // Only ever a <skill dir>/<name> folder this code could have written, whatever the manifest says.
+    const known = Object.values(SKILL_DIRS).some((d) => d && rel.startsWith(d + '/') && SAFE_SKILL.test(rel.slice(d.length + 1)));
+    if (want.has(rel) || !known) continue;
+    const path = join(o.dir, rel, 'SKILL.md');
+    const cur = read(path);
+    if (cur === null) continue;
+    if (hash(cur) !== entry.sha256 && !o.force) {
+      skipped.push({ path: rel, reason: 'no longer in Dragonfly (archived or removed from the project) but edited here; left in place and no longer managed' });
+      continue;
+    }
+    changes.push({ path, content: '', action: 'delete', note: `skill ${entry.name} is archived or no longer applies` });
+  }
+
+  if (oldText !== null || Object.keys(next.skills).length) {
+    next.skills = Object.fromEntries(Object.entries(next.skills).sort(([a], [b]) => a.localeCompare(b)));
+    const content = json(next);
+    changes.push({ path: manifestPath, content, action: oldText === null ? 'create' : oldText === content ? 'unchanged' : 'update', note: 'which skill folders dfly sync manages' });
+  }
+  return { changes, skipped };
 }
 
 export function parseAgents(v?: string): Agent[] {
