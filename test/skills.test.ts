@@ -146,6 +146,25 @@ describe('project working agreement', () => {
       ['instructions', 'Run `npm test` first.', 'Run `npm test` and `npm run typecheck` first.'],
     ]);
   });
+
+  it('one PATCH sets flow settings and the working agreement together; get_project returns both', async () => {
+    const { member } = await setup();
+    const manager = await member('mia', 'manager');
+    const dev = await member('dev', 'developer');
+    expect((await dev('PATCH', '/projects/YT', { require_ready: true, working_agreement: { instructions: 'x' } })).status).toBe(403);
+    const r = await manager('PATCH', '/projects/YT', {
+      wip_limits: { assigned: 2, review: 1 },
+      wip_mode: 'enforce',
+      require_ready: true,
+      working_agreement: { definition_of_done: '- [ ] reviewed' },
+    });
+    expect(r.status).toBe(200);
+    const p = (await dev('GET', '/projects/YT')).body;
+    expect(p.flow).toMatchObject({ wip_limits: { assigned: 2, review: 1 }, wip_mode: 'enforce', require_ready: true });
+    expect(p.working_agreement).toMatchObject({ instructions: '', definition_of_done: '- [ ] reviewed', updated_by: 'mia' });
+    const types = (await dev('GET', '/events?project=YT')).body.events.map((e: any) => `${e.type}:${e.field}`);
+    expect(types).toEqual(expect.arrayContaining(['project_updated:wip_limits', 'project_updated:wip_mode', 'project_updated:require_ready', 'agreement_updated:definition_of_done']));
+  });
 });
 
 let close: (() => Promise<void>) | undefined;
@@ -171,6 +190,11 @@ describe('skills over MCP', () => {
     expect(byName.list_skills?.annotations?.readOnlyHint).toBe(true);
     expect(byName.get_skill?.annotations?.readOnlyHint).toBe(true);
     expect(byName.save_skill?.annotations?.readOnlyHint).toBe(false);
+    expect(tools).toHaveLength(42); // the README's tool count
+    // update_project takes the flow settings and the working agreement in one call.
+    const up = parse(await c.callTool({ name: 'update_project', arguments: { project: 'YT', require_ready: true, working_agreement: { no_go_areas: 'No force pushes.' } } }));
+    expect(up.flow.require_ready).toBe(true);
+    expect(up.working_agreement).toMatchObject({ definition_of_done: '- [ ] e2e green', no_go_areas: 'No force pushes.' });
 
     const made = parse(await c.callTool({ name: 'save_skill', arguments: skill('deploy') }));
     expect(made).toMatchObject({ name: 'deploy', revision: 1, scope: 'global' });
