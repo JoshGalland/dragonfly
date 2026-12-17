@@ -14,6 +14,7 @@ import { ChatService } from './chat.js';
 import { ChatHub } from './chathub.js';
 import { AttachmentService } from './attachments.js';
 import { MARK_CLOSE, MARK_OPEN, ftsQuery, hasMark, parseSnippet } from './search.js';
+import { SkillService } from './skills.js';
 
 /** An Idempotency-Key bound to the request it came with. */
 export interface IdemKey {
@@ -90,6 +91,8 @@ export class Service {
   readonly chat: ChatService;
   /** Files and photos on messages, issues and notes (src/attachments.ts). */
   readonly attachments: AttachmentService;
+  /** Skills agents load on demand, global or per project (src/skills.ts). */
+  readonly skills: SkillService;
 
   constructor(
     private db: DB,
@@ -98,6 +101,7 @@ export class Service {
   ) {
     this.chat = new ChatService(db, now, this, hub);
     this.attachments = new AttachmentService(db, now, this);
+    this.skills = new SkillService(db, now, this);
   }
 
   private ts() {
@@ -425,6 +429,17 @@ export class Service {
         this.db.prepare('UPDATE projects SET require_ready = ? WHERE id = ?').run(input.require_ready ? 1 : 0, p.id);
         this.event(actor, p.id, null, 'project_updated', 'require_ready', String(before.require_ready), String(input.require_ready));
       }
+      const wa = input.working_agreement;
+      if (!wa) return;
+      // One event per changed part, carrying the old and new text, so earlier agreements are never lost.
+      const changed = (['instructions', 'definition_of_done', 'no_go_areas'] as const).filter((f) => wa[f] !== undefined && wa[f] !== p[f]);
+      if (!changed.length) return;
+      const now = this.ts();
+      for (const f of changed) {
+        this.db.prepare(`UPDATE projects SET ${f} = ? WHERE id = ?`).run(wa[f]!, p.id);
+        this.event(actor, p.id, null, 'agreement_updated', f, p[f], wa[f]);
+      }
+      this.db.prepare('UPDATE projects SET agreement_updated_at = ?, agreement_updated_by = ? WHERE id = ?').run(now, actor.id, p.id);
     });
     return this.getProject(actor, key);
   }
@@ -488,6 +503,11 @@ export class Service {
     };
   }
 
+  /** Record a project-level event (no issue), e.g. a skill change. */
+  projectEvent(actor: Actor, projectId: number, type: string, field: string | null, oldV: unknown, newV: unknown, data?: unknown) {
+    this.event(actor, projectId, null, type, field, oldV, newV, data);
+  }
+
   getProject(actor: Actor, key: string) {
     this.need(actor, 'read');
     const p = this.projectByKey(actor, key);
@@ -509,6 +529,15 @@ export class Service {
       ).map((m) => ({ username: m.username, kind: m.kind, role: roleName(m.role) })),
       vocabulary: { statuses: Object.keys(WORKFLOW), severities: SEVERITIES, priorities: PRIORITIES },
       flow: this.flow(p),
+      working_agreement: {
+        instructions: p.instructions as string,
+        definition_of_done: p.definition_of_done as string,
+        no_go_areas: p.no_go_areas as string,
+        updated_at: (p.agreement_updated_at ?? null) as string | null,
+        updated_by: p.agreement_updated_by ? ((this.db.prepare('SELECT username FROM users WHERE id = ?').get(p.agreement_updated_by) as Row | undefined)?.username ?? null) : null,
+      },
+      /** Skills that apply to this project (its own and global ones); fetch one with GET /api/v1/skills/:id. */
+      skills: this.skills.summaryFor(actor, p.key),
     };
   }
 

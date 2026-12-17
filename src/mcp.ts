@@ -1,4 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { GetPromptRequestSchema, ListPromptsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { z } from 'zod';
@@ -61,16 +62,19 @@ export function mcpHints(json: any): any {
 const INSTRUCTIONS =`Dragonfly is the defect tracker. Workflow for agents:
 1. search_issues (text is full-text: words, "quoted phrases", prefix*) or report_issue with a fingerprint/error, which deduplicates for you, before filing anything new.
 2. To work on something: next_issue (claims the most urgent unclaimed job; skips status "feedback", which means waiting on a person, and issues blocked_by an open issue; filter with tag and exclude_tags) or claim_issue. Claims are leases: re-claim to renew before expires_at. next_issue says which job it gave you: "work" (do the issue) or "review" (check someone else's work, then submit_review). Where a review column is full, reviews come first; job: "work" or "review" asks for one kind only.
-3. Read the issue's acceptance_criteria: they say when it is done. Some projects hand out only Ready issues (acceptance criteria present, no open blockers, not in feedback); ready.reasons says why an issue isn't. Record findings with add_note (kind: analysis | fix | handoff). Update fields with update_issue, passing expected_revision (notes, claim renewals and releases don't change the revision; field and status changes do).
-4. Record the test that proves the fix with record_test (name, result, commit_sha) before or when resolving; add_doc for any docs you wrote or updated. Then finish with request_review (a note saying what changed and how it was tested; your claim is released and someone else approves it), or transition_issue status=resolved (resolution, commit_sha, fixed_version) where the project doesn't review, or release_claim with a handoff note if you stop. You can never approve a review of your own work. If a review requests changes, the issue comes back to you as assigned with the reviewer's note in reviews.
+3. Before starting, get_project once for the project's working_agreement (instructions, definition_of_done, no_go_areas) and follow it. Read the issue's acceptance_criteria: they say when it is done. Some projects hand out only Ready issues (acceptance criteria present, no open blockers, not in feedback); ready.reasons says why an issue isn't. Record findings with add_note (kind: analysis | fix | handoff). Update fields with update_issue, passing expected_revision (notes, claim renewals and releases don't change the revision; field and status changes do).
+4. Record the test that proves the fix with record_test (name, result, commit_sha) before or when resolving; add_doc for any docs you wrote or updated. Check the definition of done, then finish with request_review (a note saying what changed and how it was tested; your claim is released and someone else approves it), or transition_issue status=resolved (resolution, commit_sha, fixed_version) where the project doesn't review, or release_claim with a handoff note if you stop. You can never approve a review of your own work. If a review requests changes, the issue comes back to you as assigned with the reviewer's note in reviews.
 WIP limits: a board column can have a limit. Going past it warns; in projects that enforce limits, agents are refused (code WIP_LIMIT), so finish or review work in progress instead.
 5. Chat: chat_inbox is how to find messages addressed to you (@mentions and unread DMs); handle them, reply with chat_post (parent_id to answer in the thread) or chat_dm, then chat_mark_read. Posting joins the channel. To discuss one issue, use its single thread: issue_thread (gets or starts it), then chat_post with parent_id = thread.root.id. issue_timeline shows everything on an issue (notes, changes, test runs, docs, thread messages) in order.
-6. Files: messages, issues and notes list their attachments (id, filename, kind). get_attachment shows an image (screenshots included) or a text file's contents. To share a file: upload_attachment, then pass its id in attachment_ids on chat_post, add_note or report_issue, or attach_files to an issue or your own message.
+6. Skills: list_skills shows the skills that apply to a project (get_project lists them too); get_skill loads one when its description matches your task.
+7. Files: messages, issues and notes list their attachments (id, filename, kind). get_attachment shows an image (screenshots included) or a text file's contents. To share a file: upload_attachment, then pass its id in attachment_ids on chat_post, add_note or report_issue, or attach_files to an issue or your own message.
 Nothing can be deleted. Every error includes a hint saying how to fix the call.`;
 
 export interface McpOptions {
   /** Let upload_attachment read a local file by path (dfly mcp on stdio, where the agent already has the files). Never over HTTP. */
   localFiles?: boolean;
+  /** The folder's project (dfly mcp in a folder set up by dfly init, or /mcp?project=KEY): skills become prompts by bare name. */
+  project?: string;
 }
 
 export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
@@ -101,7 +105,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   );
   tool(
     'update_project',
-    "Change a project's details or flow settings (manager): WIP limits per column, wip_mode (warn, or enforce: agents are refused moves into a full column) and require_ready (next_issue hands out only Ready issues).",
+    "Change a project's details, flow settings or working agreement (manager): WIP limits per column, wip_mode (warn, or enforce: agents are refused moves into a full column), require_ready (next_issue hands out only Ready issues) and working_agreement (instructions, definition_of_done, no_go_areas; omitted parts are kept).",
     { project: z.string(), ...S.UpdateProject.shape },
     false,
     ({ project, ...body }) => call('PATCH', `/api/v1/projects/${enc(project)}`, body),
@@ -281,6 +285,54 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   tool('chat_search', 'Full-text search over chat messages you can see: all words must match (any order), "quoted phrases" in order, word* for a prefix. Best match first (sort: newest for date order); each hit has match.snippet and match.highlights. channel limits it to one channel.', S.ChatSearchQuery.shape, true, (a) =>
     call('GET', `/api/v1/chat/search${qs(a)}`),
   );
+  // skills
+  const badReq = (message: string, hint: string, field: string) => ({ status: 400, json: { error: { code: 'INVALID_INPUT', message, hint, field } } });
+  tool(
+    'list_skills',
+    'Skills: instructions to load when a task matches a skill\'s description. With project, the skills that apply there (its own, plus global ones it does not override); without, every skill you can read. Load one with get_skill.',
+    { project: z.string().optional().describe('Project key, e.g. YT'), archived: z.boolean().optional().describe('Include archived skills') },
+    true,
+    (a) => call('GET', `/api/v1/skills${qs(a)}`),
+  );
+  tool(
+    'get_skill',
+    'A skill\'s full instructions (body). Give its name (with project, the one that applies there: a project skill beats a global one) or its id.',
+    { name: z.string().optional().describe('Skill name, e.g. "release-checklist"'), project: z.string().optional().describe('Project key'), id: z.number().int().min(1).optional() },
+    true,
+    async ({ name, project, id }) => {
+      if (id !== undefined) return call('GET', `/api/v1/skills/${id}`);
+      if (!name) return badReq('Give a skill name or id', 'List skills with the list_skills tool.', 'name');
+      const list = await call('GET', `/api/v1/skills${qs({ project, name, include_body: true })}`);
+      if (list.status >= 400) return list;
+      const found: any[] = list.json.skills;
+      if (!found.length) return { status: 404, json: { error: { code: 'NOT_FOUND', message: `Skill '${name}' not found${project ? ` for ${project}` : ''}`, hint: 'List skills with the list_skills tool.', field: 'name' } } };
+      const pick = found.find((s) => s.scope === 'global') ?? found[0];
+      return { status: 200, json: found.length > 1 ? { ...pick, also_in: found.filter((s) => s !== pick).map((s) => ({ id: s.id, project: s.project })) } : pick };
+    },
+  );
+  tool(
+    'save_skill',
+    'Create or edit a skill (administrators: global skills; project managers: their project\'s skills). Matched by name within its scope: an existing skill is updated (pass expected_revision to avoid overwriting someone), otherwise one is created. archived: true archives it; nothing is ever deleted and every revision is kept.',
+    {
+      name: S.CreateSkill.shape.name,
+      project: S.CreateSkill.shape.project,
+      description: S.CreateSkill.shape.description.optional(),
+      body: S.CreateSkill.shape.body.optional(),
+      archived: z.boolean().optional(),
+      expected_revision: z.number().int().min(1).optional(),
+    },
+    false,
+    async ({ name, project, description, body, archived, expected_revision }) => {
+      const found = await call('GET', `/api/v1/skills${qs(project ? { project, scope: 'project', name, archived: true } : { scope: 'global', name, archived: true })}`);
+      if (found.status >= 400) return found;
+      const cur = found.json.skills[0];
+      if (cur) return call('PATCH', `/api/v1/skills/${cur.id}`, { description, body, archived, expected_revision });
+      if (description === undefined || body === undefined) return badReq('A new skill needs a description and a body', 'Give description (one line) and body (Markdown).', description === undefined ? 'description' : 'body');
+      const made = await call('POST', '/api/v1/skills', { name, project, description, body });
+      if (made.status >= 400 || !archived) return made;
+      return call('PATCH', `/api/v1/skills/${made.json.id}`, { archived: true });
+    },
+  );
   tool('changelog', 'Released versions with the issues fixed in each', { project: z.string() }, true, (a) => call('GET', `/api/v1/projects/${enc(a.project)}/changelog`));
 
   // attachments
@@ -366,7 +418,53 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
     },
   );
 
+  registerSkillPrompts(server, call, opts.project);
   return server;
+}
+
+/** Prompt names: what an agent's slash menu shows (Claude Code: /mcp__dragonfly__<name>). */
+function promptNames(skills: { name: string; scope: string; project: string | null }[], bare: boolean): Map<string, number> {
+  const out = new Map<string, number>();
+  skills.forEach((s, i) => {
+    let n = bare || s.scope === 'global' ? s.name : `${s.project!.toLowerCase()}-${s.name}`;
+    for (let k = 2; out.has(n); k++) n = `${s.name}-${k}`;
+    out.set(n, i);
+  });
+  return out;
+}
+
+/**
+ * Every skill the caller can read is also an MCP prompt, so agents that show prompts as slash commands can run one by
+ * name. Listed fresh on each request (the HTTP server is stateless, and skills change).
+ */
+function registerSkillPrompts(server: McpServer, call: Caller, project?: string) {
+  server.server.registerCapabilities({ prompts: { listChanged: false } });
+  const load = async () => {
+    const res = await call('GET', `/api/v1/skills${qs({ project, include_body: true })}`);
+    if (res.status >= 400) throw new Error(res.json?.error?.message ?? `skills: HTTP ${res.status}`);
+    const skills: { name: string; description: string; body: string; scope: string; project: string | null; id: number }[] = res.json.skills;
+    return { skills, names: promptNames(skills, !!project) };
+  };
+  server.server.setRequestHandler(ListPromptsRequestSchema, async () => {
+    const { skills, names } = await load();
+    return {
+      prompts: [...names].map(([name, i]) => ({
+        name,
+        title: skills[i]!.scope === 'global' ? skills[i]!.name : `${skills[i]!.name} (${skills[i]!.project})`,
+        description: skills[i]!.description,
+        arguments: [{ name: 'request', description: 'What you want done with this skill (optional)', required: false }],
+      })),
+    };
+  });
+  server.server.setRequestHandler(GetPromptRequestSchema, async (req) => {
+    const { skills, names } = await load();
+    const i = names.get(req.params.name);
+    if (i === undefined) throw new Error(`No skill prompt named "${req.params.name}"; list them with prompts/list or the list_skills tool.`);
+    const s = skills[i]!;
+    const request = req.params.arguments?.request?.trim();
+    const text = `Use the "${s.name}" skill${s.project ? ` (project ${s.project})` : ''}: ${s.description}\n\n${s.body}${request ? `\n\n---\n\nRequest: ${request}` : ''}`;
+    return { description: s.description, messages: [{ role: 'user' as const, content: { type: 'text' as const, text } }] };
+  });
 }
 
 /** A Caller that talks to a remote Dragonfly over HTTP (used by `dfly` and `dfly mcp`). */

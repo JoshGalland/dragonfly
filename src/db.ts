@@ -433,6 +433,45 @@ const MIGRATIONS: string[] = [
   CREATE INDEX reviews_issue ON reviews (issue_id, id);
   CREATE UNIQUE INDEX reviews_open ON reviews (issue_id) WHERE decided_at IS NULL;
   `,
+  // Skills (0.10.0): instructions agents load on demand, global (project_id NULL) or for one project. Names are unique
+  // within their scope, archived ones included. Never deleted: archived instead. skill_revisions keeps every revision
+  // (the current one too), so an edit never loses the text it replaced.
+  `
+  CREATE TABLE skills (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER REFERENCES projects(id),
+    name TEXT NOT NULL COLLATE NOCASE,
+    description TEXT NOT NULL,
+    body TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    archived_at TEXT,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    updated_by INTEGER NOT NULL REFERENCES users(id),
+    updated_at TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX skills_scope_name ON skills (COALESCE(project_id, 0), name);
+  CREATE TABLE skill_revisions (
+    id INTEGER PRIMARY KEY,
+    skill_id INTEGER NOT NULL REFERENCES skills(id),
+    revision INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    body TEXT NOT NULL,
+    archived INTEGER NOT NULL DEFAULT 0,
+    edited_by INTEGER NOT NULL REFERENCES users(id),
+    edited_at TEXT NOT NULL,
+    UNIQUE (skill_id, revision)
+  );
+  `,
+  // Project working agreement (0.10.0): instructions, definition of done and no-go areas, in Markdown, returned by
+  // get_project and written into each agent folder's AGENTS.md by dfly sync. Earlier values stay in the event log.
+  `
+  ALTER TABLE projects ADD COLUMN instructions TEXT NOT NULL DEFAULT '';
+  ALTER TABLE projects ADD COLUMN definition_of_done TEXT NOT NULL DEFAULT '';
+  ALTER TABLE projects ADD COLUMN no_go_areas TEXT NOT NULL DEFAULT '';
+  ALTER TABLE projects ADD COLUMN agreement_updated_at TEXT;
+  ALTER TABLE projects ADD COLUMN agreement_updated_by INTEGER;
+  `,
 ];
 
 export function openDb(path: string): DB {

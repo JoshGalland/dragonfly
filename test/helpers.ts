@@ -40,8 +40,14 @@ export async function setup(opts: Partial<AppOptions> = {}) {
   return { app, db, clock, svc, admin, asAdmin, client, member, filesDir };
 }
 
-/** SQL that undoes the 0.9.0 migration (flow: WIP limits, Ready gate, reviews). */
+/** SQL that undoes the 0.10.0 migrations (skills and their revisions, project working agreement). */
+export const UNDO_0100 =
+  'DROP TABLE skill_revisions; DROP TABLE skills; ALTER TABLE projects DROP COLUMN instructions; ALTER TABLE projects DROP COLUMN definition_of_done; ' +
+  'ALTER TABLE projects DROP COLUMN no_go_areas; ALTER TABLE projects DROP COLUMN agreement_updated_at; ALTER TABLE projects DROP COLUMN agreement_updated_by; ';
+
+/** SQL that undoes the 0.9.0 migration (and the later ones) (flow: WIP limits, Ready gate, reviews). */
 export const UNDO_090 =
+  UNDO_0100 +
   'DROP TABLE reviews; ALTER TABLE issues DROP COLUMN acceptance_criteria; ALTER TABLE projects DROP COLUMN require_ready; ' +
   'ALTER TABLE projects DROP COLUMN wip_mode; ALTER TABLE projects DROP COLUMN wip_limits; ';
 

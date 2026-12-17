@@ -46,6 +46,13 @@ export const CreateProject = z.object({
 const wipLimits = z
   .partialRecord(z.enum(WIP_STATUSES as unknown as [string, ...string[]]), z.number().int().min(1).max(1000).nullable())
   .describe(`Limit per board column, e.g. {"assigned": 5, "review": 3}; null removes a column's limit. Columns: ${WIP_STATUSES.join(', ')}`);
+/** Project working agreement: Markdown every agent on the project reads (get_project, and AGENTS.md via dfly sync). */
+export const AGREEMENT_MAX = 20_000;
+export const WorkingAgreement = z.object({
+  instructions: text(AGREEMENT_MAX).optional().describe('How to work on this project (Markdown)'),
+  definition_of_done: text(AGREEMENT_MAX).optional().describe('What must be true before an issue counts as done, as a Markdown checklist'),
+  no_go_areas: text(AGREEMENT_MAX).optional().describe('What agents must not touch or do (Markdown)'),
+});
 
 export const UpdateProject = z.object({
   name: name.optional(),
@@ -57,6 +64,7 @@ export const UpdateProject = z.object({
     .optional()
     .describe('warn (default): moving past a limit succeeds with a warning. enforce: agents are refused (claims, next_issue, transitions into a full column); people still get only a warning, so they can move a card in an emergency'),
   require_ready: z.boolean().optional().describe('When true, next_issue hands out only Ready issues: acceptance criteria present, no open blockers, not in feedback'),
+  working_agreement: WorkingAgreement.optional().describe('Set any of the three parts; omitted parts are kept (manager)'),
 });
 
 export const SetMember = z.object({ username, role: z.enum(ROLE_NAMES) });
@@ -351,4 +359,42 @@ export const TimelineQuery = z.object({
   order: z.enum(['asc', 'desc']).default('asc').describe('asc: oldest first (default); desc: newest first'),
   cursor: z.string().max(100).optional().describe('next_cursor from the previous page'),
   limit: z.number().int().min(1).max(200).default(100),
+});
+
+// ---------------------------------------------------------------- skills
+
+/** A skill name, as agent tools expect it (Agent Skills format): lowercase letters, digits and single hyphens. */
+export const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const SKILL_BODY_MAX = 100_000;
+const skillName = z.string().trim().max(64).regex(SKILL_NAME, 'lowercase letters, digits and single hyphens, e.g. "release-checklist" (at most 64)');
+const skillDescription = z
+  .string()
+  .trim()
+  .min(1)
+  .max(1024)
+  .refine((s) => !/[\r\n]/.test(s), 'one line: no line breaks')
+  .describe('One line saying what the skill does and when to use it; agents decide whether to load the skill from this');
+
+export const CreateSkill = z.object({
+  name: skillName.describe('Skill name, e.g. "release-checklist"; unique within its scope'),
+  description: skillDescription,
+  body: text(SKILL_BODY_MAX).describe('The instructions (Markdown): what goes in SKILL.md after the frontmatter'),
+  project: z.string().optional().describe('Project key for a project skill (manager); omit for a global skill (administrators)'),
+});
+
+export const UpdateSkill = z
+  .object({
+    description: skillDescription.optional(),
+    body: text(SKILL_BODY_MAX).optional(),
+    archived: z.boolean().optional().describe('true archives the skill (agents stop getting it); false brings it back'),
+    expected_revision: z.number().int().min(1).optional().describe('Refuse the change if the skill has moved past this revision'),
+  })
+  .refine((u) => u.description !== undefined || u.body !== undefined || u.archived !== undefined, { message: 'give description, body or archived', path: ['body'] });
+
+export const SkillsQuery = z.object({
+  project: z.string().optional().describe('Skills that apply to this project: its own plus global ones it does not override'),
+  scope: z.enum(['effective', 'project', 'global']).optional().describe('effective (default with project), project (only its own) or global (only global skills)'),
+  name: z.string().trim().max(64).optional().describe('Only the skill with this name'),
+  archived: z.boolean().optional().describe('Include archived skills'),
+  include_body: z.boolean().optional().describe('Include each skill\'s body (otherwise only get_skill / GET /skills/:id returns it)'),
 });
