@@ -174,6 +174,7 @@ export const SearchQuery = z.object({
   status: z.array(z.enum(STATUSES)).optional(),
   open: bool.optional().describe('true = new..assigned, false = resolved/closed'),
   handler: z.string().optional().describe('username, "me" or "none"'),
+  handler_kind: z.enum(USER_KINDS).optional().describe('Only issues handled by a person (human) or by an agent'),
   reporter: z.string().optional().describe('username or "me"'),
   min_severity: z.enum(SEVERITIES).optional(),
   min_priority: z.enum(PRIORITIES).optional(),
@@ -181,12 +182,21 @@ export const SearchQuery = z.object({
   exclude_tags: z.array(z.string()).optional().describe('Skip issues carrying any of these tags, e.g. ["owner-human","needs-hands"]'),
   category: z.string().optional(),
   target_version: z.string().optional(),
-  text: z.string().max(200).optional().describe('Matches summary, description, steps, actual and notes'),
+  text: z
+    .string()
+    .max(200)
+    .optional()
+    .describe(
+      'Full-text search over summary, description, steps, expected, actual and the notes you can read. Words must all match (any order); "quoted phrases" match in order; word* matches a prefix (the last word always does). Results carry match: the field, a snippet and highlight ranges. Sorted by relevance unless sort is given.',
+    ),
   claimed: bool.optional(),
   blocked: bool.optional().describe('true = only issues blocked by an open issue (a blocked_by link to one not resolved or closed), false = only issues with no such blocker'),
   fingerprint: z.string().optional(),
   updated_since: z.string().datetime({ offset: true }).optional(),
-  sort: z.enum(['priority', 'severity', 'updated', 'created', 'number']).default('priority'),
+  sort: z
+    .enum(['relevance', 'priority', 'severity', 'updated', 'created', 'number'])
+    .optional()
+    .describe('Default: relevance when text is given, else priority'),
   order: z.enum(['asc', 'desc']).default('desc'),
   limit: z.number().int().min(1).max(200).default(50),
   offset: z.number().int().min(0).default(0),
@@ -285,9 +295,25 @@ export const MarkRead = z.object({
 export const ChatInboxQuery = z.object({ limit: z.number().int().min(1).max(100).default(20) });
 
 export const ChatSearchQuery = z.object({
-  q: z.string().trim().min(1).max(200).describe('Text to find (case-insensitive)'),
+  q: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .describe('Words to find (all must match, any order, case-insensitive); "quoted phrases" match in order; word* matches a prefix (the last word always does)'),
   channel: z.string().optional().describe('Limit to one channel slug'),
+  sort: z.enum(['relevance', 'newest']).default('relevance').describe('relevance (best match first) or newest'),
   limit: z.number().int().min(1).max(100).default(20),
 });
 
 export const IssueChatQuery = z.object({ limit: z.number().int().min(1).max(100).default(20).describe('Most messages to return (newest first)') });
+
+export const IssueThreadQuery = z.object({
+  limit: z.number().int().min(1).max(100).default(20).describe('Most recent replies to return'),
+});
+
+export const TimelineQuery = z.object({
+  order: z.enum(['asc', 'desc']).default('asc').describe('asc: oldest first (default); desc: newest first'),
+  cursor: z.string().max(100).optional().describe('next_cursor from the previous page'),
+  limit: z.number().int().min(1).max(200).default(100),
+});

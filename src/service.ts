@@ -13,6 +13,7 @@ import type { OidcIdentity } from './oidc.js';
 import { ChatService } from './chat.js';
 import { ChatHub } from './chathub.js';
 import { AttachmentService } from './attachments.js';
+import { MARK_CLOSE, MARK_OPEN, ftsQuery, hasMark, parseSnippet } from './search.js';
 
 /** An Idempotency-Key bound to the request it came with. */
 export interface IdemKey {
@@ -534,7 +535,7 @@ export class Service {
   // ---------------------------------------------------------------- issues: reading
 
   private issueSelect = `
-    SELECT i.*, p.key AS project_key, r.username AS reporter, h.username AS handler, cu.username AS claim_holder,
+    SELECT i.*, p.key AS project_key, r.username AS reporter, h.username AS handler, h.kind AS handler_kind, cu.username AS claim_holder,
       c.name AS category, tv.name AS target_version, fv.name AS fixed_version,
       (SELECT json_group_array(t.name) FROM issue_tags it JOIN tags t ON t.id = it.tag_id WHERE it.issue_id = i.id) AS tags_json
     FROM issues i
@@ -576,6 +577,9 @@ export class Service {
       commit_sha: row.commit_sha ?? null,
       branch: row.branch ?? null,
       claim: claimed ? { holder: row.claim_holder, expires_at: row.claim_expires_at } : null,
+      handler_kind: (row.handler_kind ?? null) as 'human' | 'agent' | null,
+      /** When the issue entered its current status (its age in a board column). */
+      status_changed_at: (row.status_changed_at ?? row.created_at) as string,
       revision: row.revision,
       verification: this.verification(row, tests),
       allowed_transitions: role >= ROLES.developer ? WORKFLOW[row.status as Status] : [],
@@ -628,6 +632,103 @@ export class Service {
       ...this.issueDto(row, role, tests), attachments: files.issue, notes, links, watchers, history,
       tests: tests.map((t) => this.testDto(t)),
       docs: this.docRows(row.id).map((d) => this.docDto(d)),
+    };
+  }
+
+  /**
+   * Everything that happened on an issue, in one chronological list: notes the actor can read, field changes and
+   * other events, test runs, docs, and the messages of the issue's chat thread (when the actor can see its channel).
+   * Notes, test runs and docs appear as themselves, so their own events are left out; an attachment event for a
+   * private note the actor can't read is left out too. Paged with an opaque cursor.
+   */
+  timeline(actor: Actor, ref: string, q: In<typeof S.TimelineQuery>) {
+    this.need(actor, 'read');
+    const { row, role } = this.issueRow(actor, ref);
+    const seePrivate = role >= ROLES.developer;
+    type Kind = 'event' | 'note' | 'test_run' | 'doc' | 'message';
+    const RANK: Record<Kind, number> = { event: 0, note: 1, test_run: 2, doc: 3, message: 4 };
+    const all: { type: Kind; id: number; at: string; key: string }[] = [];
+    const add = (type: Kind, id: number, at: string) => all.push({ type, id, at, key: `${at}|${RANK[type]}|${String(id).padStart(12, '0')}` });
+    const hiddenNotes = new Set<number>();
+    for (const n of this.db.prepare('SELECT id, author_id, visibility, created_at FROM notes WHERE issue_id = ?').all(row.id) as Row[]) {
+      if (n.visibility === 'public' || seePrivate || n.author_id === actor.id) add('note', n.id, n.created_at);
+      else hiddenNotes.add(n.id);
+    }
+    for (const e of this.db
+      .prepare("SELECT id, data, created_at FROM events WHERE issue_id = ? AND type NOT IN ('note_added', 'test_recorded', 'doc_added')")
+      .all(row.id) as Row[]) {
+      const noteId = e.data ? (JSON.parse(e.data) as { note_id?: number }).note_id : undefined;
+      if (noteId !== undefined && hiddenNotes.has(noteId)) continue;
+      add('event', e.id, e.created_at);
+    }
+    for (const r of this.db.prepare('SELECT r.id, r.run_at FROM test_runs r JOIN issue_tests t ON t.id = r.test_id WHERE t.issue_id = ?').all(row.id) as Row[])
+      add('test_run', r.id, r.run_at);
+    for (const d of this.db.prepare('SELECT id, added_at FROM issue_docs WHERE issue_id = ?').all(row.id) as Row[]) add('doc', d.id, d.added_at);
+    for (const m of this.chat.issueThreadMessages(actor, row.id)) add('message', m.id, m.created_at);
+
+    const desc = q.order === 'desc';
+    all.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    if (desc) all.reverse();
+    let cursor: string | undefined;
+    if (q.cursor) {
+      try {
+        cursor = Buffer.from(q.cursor, 'base64url').toString('utf8');
+      } catch {
+        cursor = undefined;
+      }
+      if (!cursor || !/^[^|]+\|\d\|\d{12}$/.test(cursor)) throw invalid('cursor', 'Not a timeline cursor', 'Pass next_cursor from the previous page, or omit it for the first page.');
+    }
+    const rest = cursor ? all.filter((x) => (desc ? x.key < cursor! : x.key > cursor!)) : all;
+    const page = rest.slice(0, q.limit);
+
+    const ids = (t: Kind) => page.filter((x) => x.type === t).map((x) => x.id);
+    const marks = (a: number[]) => a.map(() => '?').join(',');
+    const files = this.attachments.forIssue(row.id);
+    const notes = new Map<number, unknown>();
+    const noteIds = ids('note');
+    if (noteIds.length)
+      for (const n of this.db
+        .prepare(`SELECT n.*, u.username AS author, u.kind AS author_kind FROM notes n JOIN users u ON u.id = n.author_id WHERE n.id IN (${marks(noteIds)})`)
+        .all(...noteIds) as Row[])
+        notes.set(n.id, {
+          id: n.id, author: n.author, author_kind: n.author_kind, kind: n.kind, visibility: n.visibility, body: n.body, created_at: n.created_at,
+          attachments: files.notes.get(n.id) ?? [],
+        });
+    const events = new Map<number, unknown>();
+    const eventIds = ids('event');
+    if (eventIds.length)
+      for (const e of this.db.prepare(`SELECT e.*, u.username AS actor FROM events e JOIN users u ON u.id = e.actor_id WHERE e.id IN (${marks(eventIds)})`).all(...eventIds) as Row[])
+        events.set(e.id, this.eventDto(e));
+    const runs = new Map<number, unknown>();
+    const runIds = ids('test_run');
+    if (runIds.length)
+      for (const r of this.db
+        .prepare(
+          `SELECT r.id, r.result, r.commit_sha, r.environment, r.run_at, t.name AS test, t.kind AS test_kind, u.username AS run_by
+           FROM test_runs r JOIN issue_tests t ON t.id = r.test_id JOIN users u ON u.id = r.run_by WHERE r.id IN (${marks(runIds)})`,
+        )
+        .all(...runIds) as Row[])
+        runs.set(r.id, {
+          id: r.id, test: r.test, kind: r.test_kind, result: r.result, commit_sha: r.commit_sha ?? null,
+          environment: r.environment ? JSON.parse(r.environment) : null, run_by: r.run_by, run_at: r.run_at,
+        });
+    const docs = new Map<number, unknown>();
+    const docIds = ids('doc');
+    if (docIds.length)
+      for (const d of this.db.prepare(`SELECT d.*, u.username AS added_by_name FROM issue_docs d JOIN users u ON u.id = d.added_by WHERE d.id IN (${marks(docIds)})`).all(...docIds) as Row[])
+        docs.set(d.id, this.docDto(d));
+    const messages = new Map(this.chat.messagesById(actor, ids('message')).map((m) => [m.id, m]));
+
+    const items = page.map((x) => {
+      const body = { note: notes, event: events, test_run: runs, doc: docs, message: messages }[x.type].get(x.id);
+      return { type: x.type, at: x.at, [x.type]: body };
+    });
+    const last = page[page.length - 1];
+    return {
+      issue: `${row.project_key}-${row.number}`,
+      items,
+      total: all.length,
+      next_cursor: rest.length > page.length && last ? Buffer.from(last.key, 'utf8').toString('base64url') : null,
     };
   }
 
@@ -717,6 +818,7 @@ export class Service {
     if (q.handler === 'none') where.push('i.handler_id IS NULL');
     else if (q.handler) (where.push('h.username = ?'), args.push(who(q.handler)));
     if (q.reporter) (where.push('r.username = ?'), args.push(who(q.reporter)));
+    if (q.handler_kind) (where.push('h.kind = ?'), args.push(q.handler_kind));
     if (q.min_severity) where.push(`${rankSql('i.severity', SEVERITIES)} >= ${SEVERITIES.indexOf(q.min_severity)}`);
     if (q.min_priority) where.push(`${rankSql('i.priority', PRIORITIES)} >= ${PRIORITIES.indexOf(q.min_priority)}`);
     if (q.tag) (where.push('EXISTS (SELECT 1 FROM issue_tags it JOIN tags t ON t.id = it.tag_id WHERE it.issue_id = i.id AND t.name = ?)'), args.push(q.tag));
@@ -736,32 +838,72 @@ export class Service {
     const now = this.ts();
     if (q.claimed === true) (where.push('i.claim_user_id IS NOT NULL AND i.claim_expires_at > ?'), args.push(now));
     if (q.claimed === false) (where.push('(i.claim_user_id IS NULL OR i.claim_expires_at <= ?)'), args.push(now));
-    if (q.text) {
-      const like = `%${q.text.replace(/[%_\\]/g, (c) => '\\' + c)}%`;
-      where.push(
-        `(i.summary LIKE ? ESCAPE '\\' OR i.description LIKE ? ESCAPE '\\' OR i.steps LIKE ? ESCAPE '\\' OR i.actual LIKE ? ESCAPE '\\'
-          OR EXISTS (SELECT 1 FROM notes n WHERE n.issue_id = i.id AND n.visibility = 'public' AND n.body LIKE ? ESCAPE '\\'))`,
-      );
-      args.push(like, like, like, like, like);
+    // Full-text search: issue fields and notes the actor can read (public ones, their own, and private ones on projects
+    // where they are a developer or higher), ranked with bm25.
+    let cte = '';
+    const cteArgs: any[] = [];
+    let fts: string | null = null;
+    if (q.text !== undefined && q.text.trim()) {
+      fts = ftsQuery(q.text);
+      if (!fts) return { issues: [], total: 0, next_offset: null };
+      const dev = projectIds.filter((id) => (roles.get(id) ?? 0) >= ROLES.developer);
+      cte = `WITH fm AS (SELECT issue_id, min(score) AS score FROM (
+          SELECT rowid AS issue_id, bm25(issue_fts, 8.0, 3.0, 2.0, 1.0, 2.0) AS score FROM issue_fts WHERE issue_fts MATCH ?
+          UNION ALL
+          SELECT n.issue_id, bm25(note_fts) AS score FROM note_fts JOIN notes n ON n.id = note_fts.rowid JOIN issues ni ON ni.id = n.issue_id
+            WHERE note_fts MATCH ? AND (n.visibility = 'public' OR n.author_id = ? OR ni.project_id IN (${dev.map(() => '?').join(',') || 'NULL'}))
+        ) GROUP BY issue_id) `;
+      cteArgs.push(fts, fts, actor.id, ...dev);
     }
+    const sort = q.sort ?? (fts ? 'relevance' : 'priority');
     const dir = q.order === 'asc' ? 'ASC' : 'DESC';
     const order = {
+      relevance: fts ? 'fm.score ASC' : `${rankSql('i.priority', PRIORITIES)} DESC, ${rankSql('i.severity', SEVERITIES)} DESC, i.created_at ASC`,
       priority: `${rankSql('i.priority', PRIORITIES)} ${dir}, ${rankSql('i.severity', SEVERITIES)} ${dir}, i.created_at ASC`,
       severity: `${rankSql('i.severity', SEVERITIES)} ${dir}, ${rankSql('i.priority', PRIORITIES)} ${dir}, i.created_at ASC`,
       updated: `i.updated_at ${dir}`,
       created: `i.created_at ${dir}`,
       number: `i.id ${dir}`,
-    }[q.sort];
-    const from = this.issueSelect.slice(this.issueSelect.indexOf('FROM issues'));
-    const total = (this.db.prepare(`SELECT count(*) AS n ${from} WHERE ${where.join(' AND ')}`).get(...args) as Row).n as number;
+    }[sort];
+    const join = fts ? ' JOIN fm ON fm.issue_id = i.id' : '';
+    const from = this.issueSelect.slice(this.issueSelect.indexOf('FROM issues')) + join;
+    const total = (this.db.prepare(`${cte}SELECT count(*) AS n ${from} WHERE ${where.join(' AND ')}`).get(...cteArgs, ...args) as Row).n as number;
     const rows = this.db
-      .prepare(`${this.issueSelect} WHERE ${where.join(' AND ')} ORDER BY ${order}, i.id ASC LIMIT ? OFFSET ?`)
-      .all(...args, q.limit, q.offset) as Row[];
+      .prepare(`${cte}${this.issueSelect}${join} WHERE ${where.join(' AND ')} ORDER BY ${order}, i.id ASC LIMIT ? OFFSET ?`)
+      .all(...cteArgs, ...args, q.limit, q.offset) as Row[];
     return {
-      issues: rows.map((r) => this.issueDto(r, roles.get(r.project_id) ?? 0)),
+      issues: rows.map((r) => {
+        const dto = this.issueDto(r, roles.get(r.project_id) ?? 0);
+        return fts ? { ...dto, match: this.issueMatch(r, fts, (roles.get(r.project_id) ?? 0) >= ROLES.developer, actor.id) } : dto;
+      }),
       total,
       next_offset: q.offset + rows.length < total ? q.offset + rows.length : null,
     };
+  }
+
+  /**
+   * Where a search matched an issue, for showing it: the best field's snippet with highlight ranges (an issue field,
+   * else the best note the actor can read), plus highlight ranges in the summary.
+   */
+  private issueMatch(row: Row, fts: string, seePrivate: boolean, actorId: number) {
+    const cols = ['summary', 'description', 'steps', 'expected', 'actual'] as const;
+    const r = this.db
+      .prepare(
+        `SELECT highlight(issue_fts, 0, ?, ?) AS c0, ${cols.slice(1).map((_, k) => `snippet(issue_fts, ${k + 1}, ?, ?, '…', 16) AS c${k + 1}`).join(', ')}
+         FROM issue_fts WHERE issue_fts MATCH ? AND rowid = CAST(? AS INTEGER)`, // node:sqlite binds numbers as REAL, which FTS5 ignores as a rowid
+      )
+      .get(...Array(cols.length).fill([MARK_OPEN, MARK_CLOSE]).flat(), fts, row.id) as Row | undefined;
+    const summary = r && hasMark(r.c0) ? parseSnippet(r.c0).highlights : [];
+    for (let k = 1; k < cols.length; k++)
+      if (r && hasMark(r[`c${k}`])) return { field: cols[k], ...parseSnippet(r[`c${k}`]), summary };
+    const n = this.db
+      .prepare(
+        `SELECT n.id, n.visibility, snippet(note_fts, 0, ?, ?, '…', 16) AS s FROM note_fts JOIN notes n ON n.id = note_fts.rowid
+         WHERE note_fts MATCH ? AND n.issue_id = ? AND (n.visibility = 'public' OR n.author_id = ? OR ?) ORDER BY bm25(note_fts) LIMIT 1`,
+      )
+      .get(MARK_OPEN, MARK_CLOSE, fts, row.id, actorId, seePrivate ? 1 : 0) as Row | undefined;
+    if (n && hasMark(n.s)) return { field: 'note', note_id: n.id as number, ...parseSnippet(n.s), summary };
+    return { field: 'summary', snippet: row.summary as string, highlights: summary, summary };
   }
 
   // ---------------------------------------------------------------- issues: writing
@@ -831,9 +973,10 @@ export class Service {
             if (attached?.length) this.attachmentsAdded(actor, dup, attached, noteId);
             if (regression) {
               this.db
-                .prepare("UPDATE issues SET status = 'confirmed', resolution = 'reopened', claim_user_id = NULL, claim_expires_at = NULL WHERE id = ?")
-                .run(dup.id);
+                .prepare("UPDATE issues SET status = 'confirmed', resolution = 'reopened', claim_user_id = NULL, claim_expires_at = NULL, status_changed_at = ? WHERE id = ?")
+                .run(now, dup.id);
               this.event(actor, p.id, dup.id, 'status_changed', 'status', dup.status, 'confirmed', { reason: 'regression' });
+              this.chat.postIssueStatus(actor, dup.id, `${p.key}-${dup.number} reopened as a regression: seen again after being ${dup.status} as fixed${input.commit_sha ? ` (commit ${input.commit_sha.slice(0, 12)})` : ''}.`);
             }
             if (regression) this.touch(dup.id);
             else this.touchUpdated(dup.id);
@@ -848,15 +991,15 @@ export class Service {
           .prepare(
             `INSERT INTO issues (project_id, number, summary, description, steps, expected, actual, environment, status, severity, priority,
               reproducibility, resolution, reporter_id, handler_id, category_id, target_version_id, fingerprint, last_seen_at, commit_sha, branch,
-              created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              created_at, updated_at, status_changed_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             p.id, number, input.summary, input.description, input.steps, input.expected, input.actual,
             input.environment ? JSON.stringify(input.environment) : null,
             handlerId ? 'assigned' : 'new', input.severity, input.priority, input.reproducibility,
             actor.id, handlerId, this.categoryId(p, input.category), this.versionId(p, input.target_version, 'target_version'),
-            fingerprint, now, input.commit_sha ?? null, input.branch ?? null, now, now,
+            fingerprint, now, input.commit_sha ?? null, input.branch ?? null, now, now, now,
           );
         const id = Number(r.lastInsertRowid);
         if (input.error)
@@ -965,10 +1108,12 @@ export class Service {
 
       this.db
         .prepare(
-          `UPDATE issues SET status = ?, resolution = ?, handler_id = ?, fixed_version_id = ?, commit_sha = COALESCE(?, commit_sha)${done ? ', claim_user_id = NULL, claim_expires_at = NULL' : ''} WHERE id = ?`,
+          `UPDATE issues SET status = ?, resolution = ?, handler_id = ?, fixed_version_id = ?, commit_sha = COALESCE(?, commit_sha)${done ? ', claim_user_id = NULL, claim_expires_at = NULL' : ''}${from !== to ? ', status_changed_at = ?' : ''} WHERE id = ?`,
         )
-        .run(to, resolution, handlerId, fixedVersion, input.commit_sha ?? null, row.id);
+        .run(to, resolution, handlerId, fixedVersion, input.commit_sha ?? null, ...(from !== to ? [this.ts()] : []), row.id);
       if (from !== to) this.event(actor, project.id, row.id, 'status_changed', 'status', from, to);
+      const statusLine = this.statusLine(`${row.project_key}-${row.number}`, from, to, resolution, input.fixed_version ?? null, input.commit_sha ?? null);
+      if (statusLine) this.chat.postIssueStatus(actor, row.id, statusLine);
       if (resolution !== row.resolution) this.event(actor, project.id, row.id, 'updated', 'resolution', row.resolution, resolution);
       if (handlerId !== row.handler_id)
         this.event(actor, project.id, row.id, 'updated', 'handler', row.handler, (this.db.prepare('SELECT username FROM users WHERE id = ?').get(handlerId) as Row).username);
@@ -982,6 +1127,17 @@ export class Service {
         return { ...out, warnings: [this.unverifiedWarning(out.key, out.verification)] };
       return out;
     });
+  }
+
+  /** What an issue's chat thread is told about a status change: resolving, closing and reopening only. */
+  private statusLine(key: string, from: Status, to: Status, resolution: string, fixedVersion: string | null, commit: string | null): string | null {
+    if (from === to) return null;
+    const extra = [fixedVersion ? `in ${fixedVersion}` : '', commit ? `commit ${commit.slice(0, 12)}` : ''].filter(Boolean).join(', ');
+    const tail = extra ? ` (${extra})` : '';
+    if (to === 'resolved') return `${key} resolved as ${resolution.replace(/_/g, ' ')}${tail}.`;
+    if (to === 'closed') return `${key} closed as ${resolution.replace(/_/g, ' ')}${from === 'resolved' ? '' : tail}.`;
+    if (DONE_STATUSES.includes(from)) return `${key} reopened (now ${to}).`;
+    return null;
   }
 
   private unverifiedWarning(key: string, v: Verification) {
@@ -1270,7 +1426,7 @@ export class Service {
           fieldsChanged = true;
         }
         if (row.status !== 'assigned' && WORKFLOW[row.status as Status].includes('assigned')) {
-          this.db.prepare("UPDATE issues SET status = 'assigned' WHERE id = ?").run(row.id);
+          this.db.prepare("UPDATE issues SET status = 'assigned', status_changed_at = ? WHERE id = ?").run(this.ts(), row.id);
           this.event(actor, project.id, row.id, 'status_changed', 'status', row.status, 'assigned');
           fieldsChanged = true;
         }

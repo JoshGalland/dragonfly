@@ -59,11 +59,11 @@ export function mcpHints(json: any): any {
 }
 
 const INSTRUCTIONS =`Dragonfly is the defect tracker. Workflow for agents:
-1. search_issues (or report_issue with a fingerprint/error, which deduplicates for you) before filing anything new.
+1. search_issues (text is full-text: words, "quoted phrases", prefix*) or report_issue with a fingerprint/error, which deduplicates for you, before filing anything new.
 2. To work on something: next_issue (claims the most urgent unclaimed issue; skips status "feedback", which means waiting on a person, and issues blocked_by an open issue; filter with tag and exclude_tags) or claim_issue. Claims are leases: re-claim to renew before expires_at.
 3. Record findings with add_note (kind: analysis | fix | handoff). Update fields with update_issue, passing expected_revision (notes, claim renewals and releases don't change the revision; field and status changes do).
 4. Record the test that proves the fix with record_test (name, result, commit_sha) before or when resolving; add_doc for any docs you wrote or updated. Then finish with transition_issue status=resolved (resolution, commit_sha, fixed_version), or release_claim with a handoff note if you stop.
-5. Chat: chat_inbox is how to find messages addressed to you (@mentions and unread DMs); handle them, reply with chat_post (parent_id to answer in the thread) or chat_dm, then chat_mark_read. Posting joins the channel.
+5. Chat: chat_inbox is how to find messages addressed to you (@mentions and unread DMs); handle them, reply with chat_post (parent_id to answer in the thread) or chat_dm, then chat_mark_read. Posting joins the channel. To discuss one issue, use its single thread: issue_thread (gets or starts it), then chat_post with parent_id = thread.root.id. issue_timeline shows everything on an issue (notes, changes, test runs, docs, thread messages) in order.
 6. Files: messages, issues and notes list their attachments (id, filename, kind). get_attachment shows an image (screenshots included) or a text file's contents. To share a file: upload_attachment, then pass its id in attachment_ids on chat_post, add_note or report_issue, or attach_files to an issue or your own message.
 Nothing can be deleted. Every error includes a hint saying how to fix the call.`;
 
@@ -98,7 +98,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   tool('get_project', 'A project with its categories, versions, members and allowed field values', { project: z.string() }, true, (a) =>
     call('GET', `/api/v1/projects/${enc(a.project)}`),
   );
-  tool('search_issues', 'Search issues. Defaults: most urgent first, 50 per page; follow next_offset to page.', S.SearchQuery.shape, true, (a) =>
+  tool('search_issues', 'Search issues. Defaults: most urgent first (best match first when text is given), 50 per page; follow next_offset to page. text is full-text search over fields and the notes you can read; each hit then has match (field, snippet, highlights).', S.SearchQuery.shape, true, (a) =>
     call('GET', `/api/v1/issues${qs(a)}`),
   );
   tool('get_issue', 'Full issue: fields, notes, links, tests (latest run each) and verification, docs, watchers, claim, history and allowed_transitions', { issue: issueRef }, true, (a) =>
@@ -164,6 +164,13 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
     { issue: issueRef, limit: z.number().int().min(1).max(100).optional() },
     true,
     ({ issue, ...q }) => call('GET', `/api/v1/issues/${enc(issue)}/chat${qs(q)}`),
+  );
+  tool(
+    'issue_timeline',
+    "Everything that happened on an issue, oldest first: notes you can read, field and status changes, test runs, docs, and its chat thread's messages. Page with cursor = next_cursor; order desc for newest first.",
+    { issue: issueRef, ...S.TimelineQuery.partial().shape },
+    true,
+    ({ issue, ...q }) => call('GET', `/api/v1/issues/${enc(issue)}/timeline${qs(q)}`),
   );
   tool('get_events', 'Activity feed in order; pass next_after back as after to get only new events.', S.EventsQuery.shape, true, (a) =>
     call('GET', `/api/v1/events${qs(a)}`),
@@ -242,7 +249,14 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   tool('chat_react', 'Add (on: true) or remove (on: false) your emoji reaction on a message. Allowed: 👍 👎 ✅ 👀 🎉 ❤️ 😄 🙏 🚀 🔥', { message_id: z.number().int().min(1), ...S.React.shape }, false, ({ message_id, ...body }) =>
     call('PUT', `/api/v1/chat/messages/${message_id}/reactions`, body),
   );
-  tool('chat_search', 'Search chat messages you can see (case-insensitive text match), newest first; channel limits it to one channel.', S.ChatSearchQuery.shape, true, (a) =>
+  tool(
+    'issue_thread',
+    "An issue's one discussion thread, in its project's channel: returns the channel, the root message and recent replies. create (default true) starts the thread if there is none. Reply with chat_post (channel = thread.channel.slug, parent_id = thread.root.id). Resolving, closing and reopening the issue are posted into the thread automatically.",
+    { issue: issueRef, create: z.boolean().optional().describe('Start the thread if the issue has none (default true)'), limit: z.number().int().min(1).max(100).optional().describe('Most recent replies to return (default 20)') },
+    false,
+    ({ issue, create, limit }) => call(create === false ? 'GET' : 'POST', `/api/v1/issues/${enc(issue)}/thread${qs({ limit })}`),
+  );
+  tool('chat_search', 'Full-text search over chat messages you can see: all words must match (any order), "quoted phrases" in order, word* for a prefix. Best match first (sort: newest for date order); each hit has match.snippet and match.highlights. channel limits it to one channel.', S.ChatSearchQuery.shape, true, (a) =>
     call('GET', `/api/v1/chat/search${qs(a)}`),
   );
   tool('changelog', 'Released versions with the issues fixed in each', { project: z.string() }, true, (a) => call('GET', `/api/v1/projects/${enc(a.project)}/changelog`));

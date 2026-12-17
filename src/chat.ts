@@ -9,6 +9,7 @@ import type { Actor, IdemKey, Service } from './service.js';
 import type { ChatEvent, ChatHub } from './chathub.js';
 import type * as S from './schemas.js';
 import { CHAT_EMOJI } from './schemas.js';
+import { MARK_CLOSE, MARK_OPEN, ftsQuery, parseSnippet } from './search.js';
 
 type Row = Record<string, any>;
 type In<T extends z.ZodTypeAny> = z.output<T>;
@@ -162,7 +163,10 @@ export class ChatService {
   }
 
   private unreadCount(channelId: number, userId: number, after: number) {
-    return (this.db.prepare('SELECT count(*) AS n FROM chat_messages WHERE channel_id = ? AND id > ? AND author_id != ?').get(channelId, after, userId) as Row).n as number;
+    // System messages (issue status changes in an issue's thread) are shown but never count as unread.
+    return (
+      this.db.prepare("SELECT count(*) AS n FROM chat_messages WHERE channel_id = ? AND id > ? AND author_id != ? AND kind = 'message'").get(channelId, after, userId) as Row
+    ).n as number;
   }
 
   channelDto(r: Reader, ch: Row, withMembers = false) {
@@ -291,6 +295,8 @@ export class ChatService {
       return {
         id: m.id as number,
         channel: slugOf(m.channel_id),
+        /** 'system' for issue status changes posted into an issue's thread. */
+        kind: ((m.kind as string | undefined) ?? 'message') as 'message' | 'system',
         author: user(m.author_id),
         body: m.body as string,
         parent_id: (m.parent_id as number | null) ?? null,
@@ -554,6 +560,7 @@ export class ChatService {
     const r = this.reader(actor);
     const { msg, ch } = this.messageRow(r, id);
     if (msg.author_id !== actor.id) throw forbidden('Only the author can edit a message', 'Reply in its thread instead.');
+    if (msg.kind === 'system') throw forbidden('Status messages cannot be edited', 'Reply in its thread instead.');
     this.requirePost(r, ch);
     const body = input.body ?? msg.body;
     const files = input.attachment_ids?.length ?? 0;
@@ -653,6 +660,7 @@ export class ChatService {
     return { mentions, unread_dms: unreadDms, total_unread: total };
   }
 
+  /** Full-text search (FTS5, bm25) over messages in channels and DMs the actor can see. Each hit carries a snippet. */
   search(actor: Actor, q: In<typeof S.ChatSearchQuery>) {
     this.svc.need(actor, 'read');
     const r = this.reader(actor);
@@ -668,12 +676,119 @@ export class ChatService {
       )
         .filter((c) => this.canSee(r, c))
         .map((c) => c.id);
-    if (!ids.length) return { messages: [] };
-    const like = '%' + q.q.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
+    const fts = ftsQuery(q.q);
+    if (!ids.length || !fts) return { messages: [] };
     const rows = this.db
-      .prepare(`SELECT * FROM chat_messages WHERE channel_id IN (${ids.map(() => '?').join(',')}) AND body LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT ?`)
-      .all(...ids, like, q.limit) as Row[];
-    return { messages: this.messageDtos(r, rows) };
+      .prepare(
+        `SELECT m.*, snippet(chat_fts, 0, ?, ?, '…', 24) AS fts_snippet FROM chat_fts JOIN chat_messages m ON m.id = chat_fts.rowid
+         WHERE chat_fts MATCH ? AND m.channel_id IN (${ids.map(() => '?').join(',')})
+         ORDER BY ${q.sort === 'newest' ? 'm.id DESC' : 'bm25(chat_fts), m.id DESC'} LIMIT ?`,
+      )
+      .all(MARK_OPEN, MARK_CLOSE, fts, ...ids, q.limit) as Row[];
+    const dtos = this.messageDtos(r, rows);
+    return { messages: dtos.map((d, i) => ({ ...d, match: parseSnippet(rows[i]!.fts_snippet ?? '') })) };
+  }
+
+  // ---------------------------------------------------------------- issue threads
+
+  /** The project's own channel: the one made with the project (its first). */
+  private projectChannel(projectId: number): Row | undefined {
+    return this.db.prepare("SELECT * FROM chat_channels WHERE project_id = ? AND kind = 'channel' ORDER BY id LIMIT 1").get(projectId) as Row | undefined;
+  }
+
+  /**
+   * An issue's discussion thread in its project's channel: get it (null when there is none, or when the reader can't
+   * see its channel), or with create make it on first use. The root message names the issue, so it is linked like any
+   * mention; replies are ordinary thread replies (post with parent_id = root.id).
+   */
+  issueThread(actor: Actor, ref: string, create: boolean, limit = 20) {
+    this.svc.need(actor, create ? 'write' : 'read');
+    const issue = this.svc.issueRef(actor, ref);
+    const r = this.reader(actor);
+    const found = () => this.db.prepare('SELECT * FROM issue_threads WHERE issue_id = ?').get(issue.id) as Row | undefined;
+    let link = found();
+    let created = false;
+    if (!link) {
+      if (!create) return { issue: issue.key, thread: null };
+      tx(this.db, () => {
+        link = found();
+        if (link) return;
+        const row = this.db.prepare('SELECT project_id, summary FROM issues WHERE id = ?').get(issue.id) as Row;
+        const ch = this.projectChannel(row.project_id);
+        if (!ch || !this.canSee(r, ch)) throw notFound('Channel', `for ${issue.key}`, channelHint);
+        this.requirePost(r, ch);
+        const at = this.ts();
+        // The root names the issue (linked like any mention) but notifies nobody: no @mentions from the summary.
+        const body = `Discussion of ${issue.key}: ${row.summary}`;
+        const res = this.db.prepare('INSERT INTO chat_messages (channel_id, author_id, parent_id, body, created_at) VALUES (?, ?, NULL, ?, ?)').run(ch.id, actor.id, body, at);
+        const id = Number(res.lastInsertRowid);
+        this.storeIssueRefs(id, body);
+        this.db.prepare('INSERT INTO issue_threads (issue_id, message_id, created_by, created_at) VALUES (?, ?, ?, ?)').run(issue.id, id, actor.id, at);
+        const joined = this.join(ch.id, actor.id);
+        this.db.prepare('UPDATE chat_members SET last_read_id = max(last_read_id, ?) WHERE channel_id = ? AND user_id = ?').run(id, ch.id, actor.id);
+        this.emit({ type: 'message', channelId: ch.id, messageId: id });
+        if (joined) this.emit({ type: 'channel', channelId: ch.id, userId: actor.id });
+        this.emit({ type: 'read', channelId: ch.id, userId: actor.id, slug: ch.slug, lastReadId: id });
+        link = found();
+        created = true;
+      });
+    }
+    const root = this.db.prepare('SELECT * FROM chat_messages WHERE id = ?').get(link!.message_id) as Row;
+    const ch = this.db.prepare('SELECT * FROM chat_channels WHERE id = ?').get(root.channel_id) as Row;
+    if (!this.canSee(r, ch)) return { issue: issue.key, thread: null };
+    const recent = (this.db.prepare('SELECT * FROM chat_messages WHERE parent_id = ? ORDER BY id DESC LIMIT ?').all(root.id, limit) as Row[]).reverse();
+    return {
+      issue: issue.key,
+      created,
+      thread: {
+        channel: this.channelDto(r, ch),
+        root: this.messageDtos(r, [root])[0]!,
+        replies: this.messageDtos(r, recent),
+        reply_count: root.reply_count as number,
+        has_more_replies: (root.reply_count as number) > recent.length,
+      },
+    };
+  }
+
+  /** The issue's thread root, if it has a thread in a channel the actor can see (for the issue timeline). */
+  issueThreadMessages(actor: Actor, issueId: number): { id: number; created_at: string }[] {
+    const link = this.db.prepare('SELECT message_id FROM issue_threads WHERE issue_id = ?').get(issueId) as Row | undefined;
+    if (!link) return [];
+    const ch = this.db.prepare('SELECT c.* FROM chat_messages m JOIN chat_channels c ON c.id = m.channel_id WHERE m.id = ?').get(link.message_id) as Row;
+    if (!this.canSee(this.reader(actor), ch)) return [];
+    return this.db.prepare('SELECT id, created_at FROM chat_messages WHERE id = ? OR parent_id = ? ORDER BY id').all(link.message_id, link.message_id) as {
+      id: number;
+      created_at: string;
+    }[];
+  }
+
+  /** Message DTOs by id, as this actor sees them (the caller has checked visibility). */
+  messagesById(actor: Actor, ids: number[]) {
+    if (!ids.length) return [];
+    const rows = this.db.prepare(`SELECT * FROM chat_messages WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) as Row[];
+    const byId = new Map(rows.map((m) => [m.id as number, m]));
+    return this.messageDtos(this.reader(actor), ids.map((id) => byId.get(id)!).filter(Boolean));
+  }
+
+  /**
+   * Post an issue's status change into its thread, if it has one, as a system message by the person or agent who made
+   * the change. System messages mention nobody, don't count as unread and can't be edited. An archived channel gets
+   * nothing.
+   */
+  postIssueStatus(actor: Actor, issueId: number, text: string) {
+    const link = this.db.prepare('SELECT message_id FROM issue_threads WHERE issue_id = ?').get(issueId) as Row | undefined;
+    if (!link) return;
+    const root = this.db.prepare('SELECT * FROM chat_messages WHERE id = ?').get(link.message_id) as Row;
+    const ch = this.db.prepare('SELECT * FROM chat_channels WHERE id = ?').get(root.channel_id) as Row;
+    if (ch.archived_at) return;
+    const at = this.ts();
+    const res = this.db
+      .prepare("INSERT INTO chat_messages (channel_id, author_id, parent_id, body, created_at, kind) VALUES (?, ?, ?, ?, ?, 'system')")
+      .run(ch.id, actor.id, root.id, text, at);
+    const id = Number(res.lastInsertRowid);
+    this.db.prepare('UPDATE chat_messages SET reply_count = reply_count + 1, last_reply_at = ? WHERE id = ?').run(at, root.id);
+    this.emit({ type: 'message', channelId: ch.id, messageId: id });
+    this.emit({ type: 'message_updated', channelId: ch.id, messageId: root.id });
   }
 
   // ---------------------------------------------------------------- live stream

@@ -346,6 +346,68 @@ const MIGRATIONS: string[] = [
   CREATE INDEX attachments_sha ON attachments (sha256);
   CREATE INDEX attachments_thumb ON attachments (thumb_sha256) WHERE thumb_sha256 IS NOT NULL;
   `,
+  // Board: when each issue entered its current status (a card's age in its column). Backfilled from the last
+  // status_changed event, else the issue's creation. The service sets it on every status change.
+  `
+  ALTER TABLE issues ADD COLUMN status_changed_at TEXT;
+  UPDATE issues SET status_changed_at = COALESCE(
+    (SELECT max(e.created_at) FROM events e WHERE e.issue_id = issues.id AND e.type = 'status_changed'), created_at);
+  `,
+  // Full-text search (SQLite FTS5): issue fields, notes and chat messages. External-content indexes over the tables
+  // themselves, kept in step by triggers, so every write path (and any future one) updates them in the same
+  // transaction. Visibility is applied when searching (private notes, channels), never baked into the index.
+  // Nothing is deleted in Dragonfly, but the delete triggers keep the indexes valid if a row ever is.
+  `
+  CREATE VIRTUAL TABLE issue_fts USING fts5(summary, description, steps, expected, actual,
+    content = 'issues', content_rowid = 'id', tokenize = 'unicode61 remove_diacritics 2');
+  CREATE TRIGGER issue_fts_ai AFTER INSERT ON issues BEGIN
+    INSERT INTO issue_fts (rowid, summary, description, steps, expected, actual) VALUES (new.id, new.summary, new.description, new.steps, new.expected, new.actual);
+  END;
+  CREATE TRIGGER issue_fts_au AFTER UPDATE OF summary, description, steps, expected, actual ON issues BEGIN
+    INSERT INTO issue_fts (issue_fts, rowid, summary, description, steps, expected, actual) VALUES ('delete', old.id, old.summary, old.description, old.steps, old.expected, old.actual);
+    INSERT INTO issue_fts (rowid, summary, description, steps, expected, actual) VALUES (new.id, new.summary, new.description, new.steps, new.expected, new.actual);
+  END;
+  CREATE TRIGGER issue_fts_ad AFTER DELETE ON issues BEGIN
+    INSERT INTO issue_fts (issue_fts, rowid, summary, description, steps, expected, actual) VALUES ('delete', old.id, old.summary, old.description, old.steps, old.expected, old.actual);
+  END;
+  CREATE VIRTUAL TABLE note_fts USING fts5(body, content = 'notes', content_rowid = 'id', tokenize = 'unicode61 remove_diacritics 2');
+  CREATE TRIGGER note_fts_ai AFTER INSERT ON notes BEGIN
+    INSERT INTO note_fts (rowid, body) VALUES (new.id, new.body);
+  END;
+  CREATE TRIGGER note_fts_au AFTER UPDATE OF body ON notes BEGIN
+    INSERT INTO note_fts (note_fts, rowid, body) VALUES ('delete', old.id, old.body);
+    INSERT INTO note_fts (rowid, body) VALUES (new.id, new.body);
+  END;
+  CREATE TRIGGER note_fts_ad AFTER DELETE ON notes BEGIN
+    INSERT INTO note_fts (note_fts, rowid, body) VALUES ('delete', old.id, old.body);
+  END;
+  CREATE VIRTUAL TABLE chat_fts USING fts5(body, content = 'chat_messages', content_rowid = 'id', tokenize = 'unicode61 remove_diacritics 2');
+  CREATE TRIGGER chat_fts_ai AFTER INSERT ON chat_messages BEGIN
+    INSERT INTO chat_fts (rowid, body) VALUES (new.id, new.body);
+  END;
+  CREATE TRIGGER chat_fts_au AFTER UPDATE OF body ON chat_messages BEGIN
+    INSERT INTO chat_fts (chat_fts, rowid, body) VALUES ('delete', old.id, old.body);
+    INSERT INTO chat_fts (rowid, body) VALUES (new.id, new.body);
+  END;
+  CREATE TRIGGER chat_fts_ad AFTER DELETE ON chat_messages BEGIN
+    INSERT INTO chat_fts (chat_fts, rowid, body) VALUES ('delete', old.id, old.body);
+  END;
+  INSERT INTO issue_fts (issue_fts) VALUES ('rebuild');
+  INSERT INTO note_fts (note_fts) VALUES ('rebuild');
+  INSERT INTO chat_fts (chat_fts) VALUES ('rebuild');
+  `,
+  // One chat thread per issue, in its project's channel, made on first discussion. The root message is an ordinary
+  // message that names the issue. System messages (kind 'system': issue status changes posted into the thread) never
+  // mention anyone and don't count as unread.
+  `
+  ALTER TABLE chat_messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'message' CHECK (kind IN ('message', 'system'));
+  CREATE TABLE issue_threads (
+    issue_id INTEGER PRIMARY KEY REFERENCES issues(id),
+    message_id INTEGER NOT NULL UNIQUE REFERENCES chat_messages(id),
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL
+  );
+  `,
 ];
 
 export function openDb(path: string): DB {

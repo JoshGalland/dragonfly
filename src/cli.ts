@@ -20,6 +20,8 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
               (for machines without Node; the folder still holds no token)
   dfly whoami | projects | project KEY
   dfly search [--project YT] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--limit 20]
+              --text is full-text: all words match, "quoted phrases" in order, word* a prefix; best match first
+  dfly search "words to find" [--project YT] ...   the same, with the text as an argument
   dfly show YT-12
   dfly report --project YT --summary "..." [--description ..] [--steps ..] [--actual ..] [--severity major]
               [--priority high] [--fingerprint F] [--tag t]... [--env '{"os":"16"}'] [--commit SHA] [--key IDEMPOTENCY_KEY] [--file F]...
@@ -33,6 +35,9 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
   dfly test YT-12 --name "drops call after 30s keepalive" --result pass|fail|skipped [--kind unit|integration|e2e|manual]
               [--location path] [--command "npm test"] [--commit SHA] [--env ..] [--output-file log.txt] [--key ..]
   dfly tests YT-12            tests with every run and the verification state
+  dfly timeline YT-12 [--limit 100] [--cursor C] [--desc]   notes, changes, test runs, docs and thread messages in order
+  dfly thread YT-12 ["reply text"] [--key IDEMPOTENCY_KEY] [--file F]...
+              gets or starts the issue's chat thread; with text, posts it as a reply there
   dfly doc YT-12 --title "..." [--url https://..] [--path docs/x.md] [--kind user|api|runbook|changelog|design|other] [--note ..]
   dfly events [--after N] [--project YT]
   dfly summary [--project YT]
@@ -40,6 +45,7 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
   dfly chat read <channel> [--limit 50] [--after ID] [--thread ID]
   dfly chat post <channel> ["text"] [--parent ID] [--key IDEMPOTENCY_KEY] [--file F]...
   dfly chat inbox                            mentions of you and unread DMs
+  dfly chat search "words" [--channel slug] [--newest] [--limit 20]
   dfly attach <file>... [--to-issue YT-12 | --to-message ID]
               uploads files (screenshots, logs); without a target they wait 24 h for an attachment_ids reference
   dfly download <attachment-id> [-o path]    saves an attachment (default: its file name, in this folder)
@@ -61,7 +67,7 @@ const { values: o, positionals } = parseArgs({
     all: { type: 'boolean' }, thread: { type: 'string' }, parent: { type: 'string' },
     profile: { type: 'string' }, 'token-file': { type: 'string' }, default: { type: 'boolean' }, agents: { type: 'string' },
     dir: { type: 'string' }, 'dry-run': { type: 'boolean' }, remote: { type: 'boolean' }, 'token-env': { type: 'string' },
-    file: { type: 'string', multiple: true }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
+    file: { type: 'string', multiple: true }, cursor: { type: 'string' }, desc: { type: 'boolean' }, channel: { type: 'string' }, newest: { type: 'boolean' }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
   },
 });
 const [cmd, a1, a2, a3] = positionals;
@@ -186,7 +192,7 @@ async function main() {
     projects: () => call('GET', '/api/v1/projects'),
     project: () => call('GET', `/api/v1/projects/${enc(need(a1, 'project key'))}`),
     search: () =>
-      call('GET', `/api/v1/issues${qs({ project: o.project, status: o.status, open: o.open, text: o.text, handler: o.handler, tag: o.tag?.[0], exclude_tags: o['exclude-tag']?.join(','), limit: o.limit, offset: o.offset })}`),
+      call('GET', `/api/v1/issues${qs({ project: o.project, status: o.status, open: o.open, text: o.text ?? a1, handler: o.handler, tag: o.tag?.[0], exclude_tags: o['exclude-tag']?.join(','), limit: o.limit, offset: o.offset })}`),
     show: () => call('GET', `/api/v1/issues/${enc(need(a1, 'issue key'))}`),
     report: () =>
       withFiles((ids) =>
@@ -249,6 +255,17 @@ async function main() {
         o.key ? { 'idempotency-key': o.key } : undefined,
       ),
     tests: () => call('GET', `/api/v1/issues/${enc(need(a1, 'issue key'))}/tests`),
+    timeline: () => call('GET', `/api/v1/issues/${enc(need(a1, 'issue key'))}/timeline${qs({ limit: o.limit, cursor: o.cursor, order: o.desc ? 'desc' : undefined })}`),
+    thread: async () => {
+      const t = await call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/thread${qs({ limit: o.limit })}`);
+      if (t.status >= 400 || (a2 === undefined && !o.file?.length)) return t;
+      const th = t.json.thread;
+      const msg = await withFiles((ids) =>
+        call('POST', `/api/v1/chat/channels/${enc(th.channel.slug)}/messages`, clean({ body: a2 ?? '', parent_id: th.root.id, attachment_ids: ids }),
+          o.key ? { 'idempotency-key': o.key } : undefined),
+      );
+      return msg.status >= 400 ? msg : { status: msg.status, json: { issue: t.json.issue, channel: th.channel.slug, root_id: th.root.id, message: msg.json } };
+    },
     doc: () =>
       call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/docs`,
         clean({ title: need(o.title, '--title'), url: o.url, path: o.path, kind: o.kind, note: o.note }), o.key ? { 'idempotency-key': o.key } : undefined),
@@ -268,8 +285,9 @@ async function main() {
               o.key ? { 'idempotency-key': o.key } : undefined),
           ),
         inbox: () => call('GET', `/api/v1/chat/inbox${qs({ limit: o.limit })}`),
+        search: () => call('GET', `/api/v1/chat/search${qs({ q: need(a2, 'search text'), channel: o.channel, sort: o.newest ? 'newest' : undefined, limit: o.limit })}`),
       };
-      const go = sub[need(a1, 'chat subcommand (channels, read, post, inbox)')];
+      const go = sub[need(a1, 'chat subcommand (channels, read, post, inbox, search)')];
       if (!go) throw new Error(`unknown chat subcommand "${a1}"\n\n${USAGE}`);
       return go();
     },
