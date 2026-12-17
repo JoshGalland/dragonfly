@@ -26,7 +26,7 @@ describe('chat: migration and project channels', () => {
   it('migration 6 creates #general and one channel per existing project', () => {
     const db = openDb(':memory:');
     // Roll back to version 5 with a project in place, then migrate again.
-    db.exec(`DROP TABLE chat_issue_refs; DROP TABLE chat_mentions; DROP TABLE chat_reactions; DROP TABLE chat_message_edits; DROP TABLE chat_messages;
+    db.exec(`ALTER TABLE idempotency DROP COLUMN method; ALTER TABLE idempotency DROP COLUMN route; ALTER TABLE idempotency DROP COLUMN request_hash; DROP TABLE chat_issue_refs; DROP TABLE chat_mentions; DROP TABLE chat_reactions; DROP TABLE chat_message_edits; DROP TABLE chat_messages;
              DROP TABLE chat_members; DROP TABLE chat_channels; PRAGMA user_version = 5;`);
     db.prepare("INSERT INTO projects (key, name, created_at) VALUES ('AB', 'Alpha Beta', '2026-01-01T00:00:00Z')").run();
     db.prepare("INSERT INTO projects (key, name, created_at) VALUES ('GENERAL', 'General project', '2026-01-01T00:00:00Z')").run();

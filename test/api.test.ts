@@ -64,7 +64,7 @@ describe('auth and access', () => {
 
   it('migration gives tokens without an expiry one 12 months after creation', () => {
     const db = openDb(':memory:');
-    db.exec('DROP TABLE chat_issue_refs; DROP TABLE chat_mentions; DROP TABLE chat_reactions; DROP TABLE chat_message_edits; DROP TABLE chat_messages; DROP TABLE chat_members; DROP TABLE chat_channels; ' +
+    db.exec('ALTER TABLE idempotency DROP COLUMN method; ALTER TABLE idempotency DROP COLUMN route; ALTER TABLE idempotency DROP COLUMN request_hash; DROP TABLE chat_issue_refs; DROP TABLE chat_mentions; DROP TABLE chat_reactions; DROP TABLE chat_message_edits; DROP TABLE chat_messages; DROP TABLE chat_members; DROP TABLE chat_channels; ' +
       'DROP TABLE issue_docs; DROP TABLE test_runs; DROP TABLE issue_tests; DROP TABLE ip_blocks; PRAGMA user_version = 2'); // pretend the backfill hasn't run
     db.prepare("INSERT INTO users (username, display_name, kind, created_at) VALUES ('old', 'old', 'agent', '2026-12-01T03:04:05.678Z')").run();
     db.prepare("INSERT INTO api_tokens (user_id, name, hash, scopes, created_at) VALUES (1, 'legacy', 'h', '[\"read\"]', '2026-12-01T03:04:05.678Z')").run();
@@ -202,6 +202,42 @@ describe('reporting', () => {
     expect(b.body.idempotent_replay).toBe(true);
     expect(b.body.issue.key).toBe(a.body.issue.key);
     expect((await asAdmin('GET', '/issues?project=YT')).body.total).toBe(1);
+  });
+
+  it('refuses an Idempotency-Key reused for a different request instead of replaying the old response', async () => {
+    const { asAdmin, member, db } = await setup();
+    const k = { 'idempotency-key': 'k-shared' };
+    const first = await asAdmin('POST', '/issues', { project: 'YT', summary: 'First issue' }, k);
+    expect(first.status).toBe(201);
+    // Same key, same endpoint, different body.
+    const body = await asAdmin('POST', '/issues', { project: 'YT', summary: 'Second issue' }, k);
+    expect(body.status).toBe(409);
+    expect(body.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+    expect(body.body.error.hint).toMatch(/new key/);
+    // Same key on another endpoint (a chat post, a note).
+    const chat = await asAdmin('POST', '/chat/channels/yt/messages', { body: 'Hello' }, k);
+    expect(chat.status).toBe(409);
+    expect(chat.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+    expect((await asAdmin('POST', '/issues/YT-1/notes', { body: 'A note' }, k)).status).toBe(409);
+    expect((await asAdmin('GET', '/issues?project=YT')).body.total).toBe(1);
+    // Key order and defaults don't matter: the same request still replays.
+    const again = await asAdmin('POST', '/issues', { summary: 'First issue', project: 'YT', severity: 'minor' }, k);
+    expect(again.status).toBe(200);
+    expect(again.body.idempotent_replay).toBe(true);
+    // Same body on a different issue is a different request.
+    await asAdmin('POST', '/issues', { project: 'YT', summary: 'Other' });
+    const n1 = await asAdmin('POST', '/issues/YT-1/notes', { body: 'Same words' }, { 'idempotency-key': 'n' });
+    const n2 = await asAdmin('POST', '/issues/YT-2/notes', { body: 'Same words' }, { 'idempotency-key': 'n' });
+    expect([n1.status, n2.status]).toEqual([201, 409]);
+    // Keys are per user.
+    const other = await member('agent-a', 'developer');
+    expect((await other('POST', '/issues', { project: 'YT', summary: 'Second issue' }, k)).status).toBe(201);
+    // A row stored before keys were bound to requests (no hash) counts as expired.
+    db.prepare("INSERT INTO idempotency (user_id, key, response, created_at) VALUES (1, 'legacy', '{\"note\":{}}', '2026-12-01T00:00:00Z')").run();
+    const legacy = await asAdmin('POST', '/issues', { project: 'YT', summary: 'After upgrade' }, { 'idempotency-key': 'legacy' });
+    expect(legacy.status).toBe(201);
+    expect(legacy.body.issue.summary).toBe('After upgrade');
+    expect((await asAdmin('POST', '/issues', { project: 'YT', summary: 'After upgrade' }, { 'idempotency-key': 'legacy' })).body.idempotent_replay).toBe(true);
   });
 });
 

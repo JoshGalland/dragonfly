@@ -36,14 +36,14 @@ Errors have one shape:
 | 401 | `UNAUTHENTICATED` |
 | 403 | `FORBIDDEN` (missing scope or role; `hint` says which), `IP_BLOCKED` (the address is blocked) |
 | 404 | `NOT_FOUND`, `NO_ROUTE` |
-| 409 | `CLAIMED`, `REVISION_CONFLICT`, `INVALID_TRANSITION`, `NO_CHANGE`, `ISSUE_NOT_OPEN`, `NOT_CLAIMED`, `PROJECT_EXISTS`, `VERSION_EXISTS`, `USERNAME_TAKEN`, `PROJECT_ARCHIVED` |
+| 409 | `CLAIMED`, `REVISION_CONFLICT`, `INVALID_TRANSITION`, `NO_CHANGE`, `ISSUE_NOT_OPEN`, `NOT_CLAIMED`, `PROJECT_EXISTS`, `VERSION_EXISTS`, `USERNAME_TAKEN`, `PROJECT_ARCHIVED`, `IDEMPOTENCY_KEY_REUSED` (the `Idempotency-Key` was already used for a different endpoint or body) |
 | 429 | `RATE_LIMITED`: wait the number of seconds in the `Retry-After` header, then retry |
 
 ### Limits
 
 Limits apply per IP address (IPv6 per /64):
 
-- **600 API and MCP requests a minute.** Over that, requests get `429` until the minute is up.
+- **600 API and MCP requests a minute.** Over that, requests get `429` until the minute is up. Each message in a JSON-RPC batch sent to `/mcp` counts as one request.
 - **15 failed sign-ins within 5 minutes** (a missing, wrong, expired or revoked token) start a 5-minute backoff. During it, that address's failing sign-ins get `429` instead of `401`. Requests with a valid token keep working.
 
 ## Endpoints
@@ -154,7 +154,7 @@ The codes are `NO_TEST_RUN`, `TESTS_FAILING` and `TESTS_NOT_VERIFIED`.
 curl -H "Authorization: Bearer $DRAGONFLY_TOKEN" \
   "https://dragonfly.example.com/api/v1/issues?project=YT&open=true&handler=none"
 
-# Report a crash (safe to retry with the same key)
+# Report a crash (safe to retry with the same key and body; a different body with that key gets 409)
 curl -X POST -H "Authorization: Bearer $DRAGONFLY_TOKEN" -H "Content-Type: application/json" \
   -H "Idempotency-Key: crash-2026-12-15-01" \
   https://dragonfly.example.com/api/v1/issues -d '{

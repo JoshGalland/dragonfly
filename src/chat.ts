@@ -5,7 +5,7 @@ import type { z } from 'zod';
 import { tx, type DB } from './db.js';
 import { ROLES } from './enums.js';
 import { conflict, forbidden, invalid, notFound } from './errors.js';
-import type { Actor, Service } from './service.js';
+import type { Actor, IdemKey, Service } from './service.js';
 import type { ChatEvent, ChatHub } from './chathub.js';
 import type * as S from './schemas.js';
 import { CHAT_EMOJI } from './schemas.js';
@@ -506,7 +506,7 @@ export class ChatService {
     return { root: this.messageDtos(r, [root])[0]!, replies: this.messageDtos(r, replies) };
   }
 
-  postMessage(actor: Actor, slug: string, input: In<typeof S.PostMessage>, idempotencyKey?: string) {
+  postMessage(actor: Actor, slug: string, input: In<typeof S.PostMessage>, idempotencyKey?: IdemKey) {
     this.svc.need(actor, 'write');
     const r = this.reader(actor);
     const ch = this.channelRow(r, slug);

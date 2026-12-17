@@ -33,6 +33,8 @@ A new issue returns HTTP 201 with `created: true`; a deduplicated report returns
 
 Send an `Idempotency-Key` header (MCP: `idempotency_key`) when reporting an issue, adding a note, recording a test run or adding documentation. A retry with the same key returns the original response with `idempotent_replay: true` instead of creating a second one. Keys are per user, up to 200 characters.
 
+A key is bound to the request it was first sent with: the method, the endpoint (including the issue or channel) and the body. Retrying exactly the same call replays the response; sending the same key with a different endpoint or body fails with `409 IDEMPOTENCY_KEY_REUSED` and nothing is written. Use a new key for each distinct write. (Keys stored before version 0.5.2 weren't bound to a request; they count as expired, so reusing one runs the call afresh.)
+
 ## Revisions
 
 Every issue has a `revision` that goes up when its own fields change: anything `update_issue` or `transition_issue` edits (summary, description, priority, severity, handler, tags and so on, and status), including a claim that makes you the handler or moves the issue to `assigned`, and a regression that reopens it. Notes, claim renewals and releases, repeat occurrences, links, test runs and documentation don't change it; they move `updated_at` only. So you can add a note and then call `update_issue` with the revision you read before it. `add_note` returns the issue's current `revision`.

@@ -9,7 +9,7 @@ import { z, ZodError, type ZodType } from 'zod';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { DB } from './db.js';
 import { DfError } from './errors.js';
-import { Service, type Actor } from './service.js';
+import { Service, idemKey, type Actor, type IdemKey } from './service.js';
 import { WithStatus } from './chat.js';
 import type { ChatEvent } from './chathub.js';
 import { buildMcpServer, type Caller } from './mcp.js';
@@ -24,7 +24,7 @@ interface Ctx {
   params: Record<string, string>;
   body: any;
   query: any;
-  idem?: string;
+  idem?: IdemKey;
 }
 interface Route {
   method: Method;
@@ -402,12 +402,14 @@ export function buildApp(opts: AppOptions): FastifyInstance {
           return res.data;
         };
         const idem = req.headers['idempotency-key'];
+        const params = req.params as Record<string, string>;
+        const body = parse(r.body, req.body, 'body');
         const out = r.run(svc, {
           actor,
-          params: req.params as Record<string, string>,
-          body: parse(r.body, req.body, 'body'),
+          params,
+          body,
           query: parse(r.query, coerceQuery((req.query ?? {}) as Record<string, unknown>), 'query'),
-          idem: typeof idem === 'string' ? idem : undefined,
+          idem: idemKey(typeof idem === 'string' ? idem : undefined, r.method, '/api/v1' + r.url, params, body),
         });
         if (out instanceof WithStatus) return reply.status(out.status).send(out.body);
         const status = (out as any)?.idempotent_replay ? 200 : (out as any)?.created === false ? 200 : (r.status ?? 200);

@@ -13,6 +13,29 @@ import type { OidcIdentity } from './oidc.js';
 import { ChatService } from './chat.js';
 import { ChatHub } from './chathub.js';
 
+/** An Idempotency-Key bound to the request it came with. */
+export interface IdemKey {
+  key: string;
+  method: string;
+  /** The route pattern, e.g. /api/v1/issues/:ref/notes. */
+  route: string;
+  /** SHA-256 of the route parameters and the parsed body, as canonical JSON (keys sorted). */
+  hash: string;
+}
+
+function canonical(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(canonical);
+  if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical((v as Record<string, unknown>)[k])]));
+  return v;
+}
+
+/** Bind an Idempotency-Key to its request; undefined when no key was sent. */
+export function idemKey(key: string | undefined, method: string, route: string, params: unknown, body: unknown): IdemKey | undefined {
+  if (key === undefined) return undefined;
+  const hash = createHash('sha256').update(JSON.stringify(canonical({ params: params ?? {}, body: body ?? null }))).digest('hex');
+  return { key, method: method.toUpperCase(), route, hash };
+}
+
 export interface Actor {
   id: number;
   username: string;
@@ -474,15 +497,32 @@ export class Service {
       .run(issueId, projectId, actor.id, type, field, str(oldV), str(newV), data === undefined ? null : JSON.stringify(data), this.ts());
   }
 
-  /** Replay the stored response if this key was used before by this user; otherwise run fn and store its result. */
-  idempotent<T>(actor: Actor, key: string | undefined, fn: () => T): T & { idempotent_replay?: boolean } {
-    if (!key) return fn() as T & { idempotent_replay?: boolean };
+  /**
+   * Replay the stored response if this user sent this key before with the same request (method, route and a hash of
+   * the parameters and body); refuse the key with IDEMPOTENCY_KEY_REUSED if it was used for a different request;
+   * otherwise run fn and store its result. Rows stored before requests were bound to keys (no hash) count as expired:
+   * the key runs afresh and the row is replaced.
+   */
+  idempotent<T>(actor: Actor, idem: IdemKey | undefined, fn: () => T): T & { idempotent_replay?: boolean } {
+    if (!idem) return fn() as T & { idempotent_replay?: boolean };
+    const { key } = idem;
     if (key.length > 200) throw invalid('Idempotency-Key', 'Idempotency key is longer than 200 characters');
     return tx(this.db, () => {
-      const prev = this.db.prepare('SELECT response FROM idempotency WHERE user_id = ? AND key = ?').get(actor.id, key) as Row | undefined;
-      if (prev) return { ...JSON.parse(prev.response), idempotent_replay: true };
+      const prev = this.db.prepare('SELECT response, method, route, request_hash FROM idempotency WHERE user_id = ? AND key = ?').get(actor.id, key) as Row | undefined;
+      if (prev?.request_hash) {
+        if (prev.method === idem.method && prev.route === idem.route && prev.request_hash === idem.hash)
+          return { ...JSON.parse(prev.response), idempotent_replay: true };
+        throw conflict(
+          'IDEMPOTENCY_KEY_REUSED',
+          `Idempotency key '${key}' was already used for a different request (${prev.method} ${prev.route})`,
+          'Use a new key for each distinct request; reuse a key only to retry exactly the same call.',
+          { method: prev.method, route: prev.route },
+        );
+      }
       const out = fn();
-      this.db.prepare('INSERT INTO idempotency (user_id, key, response, created_at) VALUES (?, ?, ?, ?)').run(actor.id, key, JSON.stringify(out), this.ts());
+      this.db
+        .prepare('INSERT OR REPLACE INTO idempotency (user_id, key, response, created_at, method, route, request_hash) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(actor.id, key, JSON.stringify(out), this.ts(), idem.method, idem.route, idem.hash);
       return out as T & { idempotent_replay?: boolean };
     });
   }
@@ -752,7 +792,7 @@ export class Service {
     return want.length !== have.length || want.some((n) => !have.includes(n));
   }
 
-  reportIssue(actor: Actor, input: In<typeof S.ReportIssue>, idempotencyKey?: string) {
+  reportIssue(actor: Actor, input: In<typeof S.ReportIssue>, idempotencyKey?: IdemKey) {
     this.need(actor, 'write');
     return this.idempotent(actor, idempotencyKey, () =>
       tx(this.db, () => {
@@ -856,7 +896,7 @@ export class Service {
     return Number(r.lastInsertRowid);
   }
 
-  addNote(actor: Actor, ref: string, input: In<typeof S.AddNote>, idempotencyKey?: string) {
+  addNote(actor: Actor, ref: string, input: In<typeof S.AddNote>, idempotencyKey?: IdemKey) {
     this.need(actor, 'write');
     return this.idempotent(actor, idempotencyKey, () =>
       tx(this.db, () => {
@@ -1021,7 +1061,7 @@ export class Service {
   }
 
   /** Record one run of a test that verifies the issue's fix. The first run of a name creates the test. */
-  recordTest(actor: Actor, ref: string, input: In<typeof S.RecordTest>, idempotencyKey?: string) {
+  recordTest(actor: Actor, ref: string, input: In<typeof S.RecordTest>, idempotencyKey?: IdemKey) {
     this.need(actor, 'write');
     return this.idempotent(actor, idempotencyKey, () =>
       tx(this.db, () => {
@@ -1136,7 +1176,7 @@ export class Service {
   }
 
   /** Link documentation written or updated for the issue. */
-  addDoc(actor: Actor, ref: string, input: In<typeof S.AddDoc>, idempotencyKey?: string) {
+  addDoc(actor: Actor, ref: string, input: In<typeof S.AddDoc>, idempotencyKey?: IdemKey) {
     this.need(actor, 'write');
     return this.idempotent(actor, idempotencyKey, () =>
       tx(this.db, () => {

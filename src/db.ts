@@ -299,6 +299,13 @@ const MIGRATIONS: string[] = [
   FROM chat_mentions x JOIN chat_messages m ON m.id = x.message_id
   GROUP BY m.channel_id, x.user_id;
   `,
+  // Idempotency keys are bound to the request they came with: method, route pattern and a SHA-256 of the route
+  // parameters and body. Rows from before this have no hash and are treated as expired (the key runs afresh).
+  `
+  ALTER TABLE idempotency ADD COLUMN method TEXT;
+  ALTER TABLE idempotency ADD COLUMN route TEXT;
+  ALTER TABLE idempotency ADD COLUMN request_hash TEXT;
+  `,
 ];
 
 export function openDb(path: string): DB {

@@ -7,7 +7,7 @@ import { VERSION } from './version.js';
 export type Caller = (method: string, path: string, body?: unknown, headers?: Record<string, string>) => Promise<{ status: number; json: any }>;
 
 const issueRef = z.string().describe('Issue key, e.g. YT-12');
-const idemKey = z.string().max(200).optional().describe('Reuse the same key when retrying, so a retry never creates a duplicate');
+const idemKey = z.string().max(200).optional().describe('Reuse the same key only when retrying the identical call, so a retry never creates a duplicate; a key reused with different arguments fails with IDEMPOTENCY_KEY_REUSED');
 const enc = encodeURIComponent;
 
 function qs(params: Record<string, unknown>) {

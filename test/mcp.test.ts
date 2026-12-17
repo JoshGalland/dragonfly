@@ -74,8 +74,16 @@ describe('MCP over HTTP', () => {
       }),
     );
     expect(rec).toMatchObject({ new_test: true, test: { name: 'keepalive', kind: 'e2e' }, verification: { state: 'verified' } });
-    const again = parse(await client.callTool({ name: 'record_test', arguments: { issue: 'YT-1', name: 'keepalive', result: 'pass', idempotency_key: 'k1' } }));
+    const again = parse(
+      await client.callTool({
+        name: 'record_test',
+        arguments: { issue: 'YT-1', name: 'keepalive', result: 'pass', kind: 'e2e', commit_sha: 'abc1234', output: 'ok', idempotency_key: 'k1' },
+      }),
+    );
     expect(again.idempotent_replay).toBe(true);
+    const reused = await client.callTool({ name: 'record_test', arguments: { issue: 'YT-1', name: 'keepalive', result: 'fail', idempotency_key: 'k1' } });
+    expect(reused.isError).toBe(true);
+    expect(parse(reused).error.code).toBe('IDEMPOTENCY_KEY_REUSED');
     const history = parse(await client.callTool({ name: 'list_tests', arguments: { issue: 'YT-1' } }));
     expect(history.tests[0].runs).toHaveLength(1);
     const retired = parse(await client.callTool({ name: 'retire_test', arguments: { issue: 'YT-1', name: 'keepalive', reason: 'replaced' } }));
