@@ -131,7 +131,7 @@ The body takes the filters `project`, `include_subprojects`, `min_severity`, `mi
 | `GET /projects` | Projects you can see |
 | `POST /projects` | Create a project (admin): `key`, `name`, `description`, `parent` |
 | `GET /projects/{key}` | Categories, versions, members, allowed values, `flow` ([below](#flow-settings)), the `working_agreement`, the `skills` that apply, and the quality gates `done` and `signoff` ([below](#quality-gates)) |
-| `PATCH /projects/{key}` | Rename, describe or archive; set `wip_limits`, `wip_mode` and `require_ready`; set the working agreement with `working_agreement: { instructions, definition_of_done, no_go_areas }` (any of them); set `done` and `signoff`. Manager |
+| `PATCH /projects/{key}` | Rename, describe or archive; set `wip_limits`, `wip_mode` and `require_ready`; set the working agreement with `working_agreement: { instructions, definition_of_done, no_go_areas }` (any of them); set `done` and `signoff`; set `github_repo` (`owner/name`) and `github_default_branch` for the [Factory view](../factory.md#github), `null` to remove. Manager |
 | `PUT /projects/{key}/members` | Add a member or change their role (manager) |
 | `POST /projects/{key}/categories` | Add a category (manager) |
 | `POST /projects/{key}/versions` | Add a version (manager) |
@@ -139,6 +139,7 @@ The body takes the filters `project`, `include_subprojects`, `min_severity`, `mi
 | `GET /projects/{key}/roadmap` | Unreleased versions and their issues |
 | `GET /projects/{key}/changelog` | Released versions and the issues fixed in each |
 | `GET /summary` | Counts; optional `project` |
+| `GET /factory?project=KEY` | The [Factory view](#factory-view) of a project |
 
 #### Flow settings
 
@@ -179,6 +180,32 @@ To change them, `PATCH /projects/{key}` with:
 - `signoff.tags` and `signoff.categories`: the lists that need [sign-off](../workflow.md#sign-off), each replaced as a whole. Categories must exist in the project.
 
 `approvers` is who can approve sign-offs: the people with the manager role on the project, or, when there are none, the administrators. Each change is a `project_updated` event (`done_mode`, `done_rules`, `signoff_tags`, `signoff_categories`).
+
+### Factory view
+
+`GET /factory?project=KEY[&days=30][&tz=Australia/Sydney]` returns one project's work as a flow (see [Factory view](../factory.md)). `days` (7–90, default 30) sets the window for the per-day chart and the self-healing counts; `tz` the time zone of the chart's days (default UTC). Anyone who can see the project can read it.
+
+```json
+{
+  "project": { "key": "YT", "name": "Yall Talk" },
+  "people":  { "status": "live", "managers": [...], "members": { "humans": 2, "agents": 3 }, "working_agreement": { "exists": true, ... } },
+  "context": { "status": "live", "total": 15, "ready": 4, "not_ready": 11, "waiting_on_people": 1, "blocked": 1,
+               "by_severity": [...], "items": [{ "key": "YT-11", "summary": "...", "severity": "block", "ready": false, ... }], "more": 3 },
+  "act":     { "status": "live", "loops": [{ "issue": {...}, "holder": "codex", "holder_kind": "agent", "job": "work",
+               "phase": "act", "progress": 0.5, "expires_at": "...", "stale": false, "signals": { "notes": 1, "code": false, "test_runs": 0 } }],
+               "lapsed": [...], "wip": [...], "runner": { "status": "not_built", "reason": "..." } },
+  "review":  { "status": "live", "items": [...], "ready_to_push": 2, "signoff": { "status": "not_built", "reason": "...", "items": [] } },
+  "production": { "status": "live", "github": { "connected": true, "repo": "octo-org/app", "default_branch": "main", "latest_release": {...}, ... },
+               "groups": { "ready_to_push": [...], "in_pr": [...], "merged": [...], "shipped": [...], "untracked": [...] },
+               "per_day": { "status": "live", "measure": "resolved", "days": [{ "date": "2026-12-17", "count": 3 }, ...] },
+               "deploys": { "status": "not_built", "reason": "..." } },
+  "learn":   { "status": "live", "notes": { "analysis": 12, "fix": 30, "recent": 9 }, "skills": {...}, "lessons": { "status": "not_built", ... } },
+  "self_healing": { "status": "live", "regression_count": 1, "regressions": [...], "occurrences": 2, "fingerprinted_open": 1,
+               "intake": { "status": "not_built", "reason": "..." } }
+}
+```
+
+Every stage, and each part of one, has a `status`: `live`, `offline` (the source exists but isn't connected, such as GitHub without a repository or token) or `not_built` (Dragonfly doesn't have it yet), with a `reason` when it isn't live. A loop's `phase` is `context`, `act`, `verify` or `review` ([how it's worked out](../factory.md#phases-of-a-loop)). A fix in `in_pr` has `pr` with `number`, `url`, `draft`, `checks` (`success`, `failure`, `pending`, `none`) and `review` (`approved`, `changes_requested`, `commented`, `none`); `detail` says more, for example `local_only` (GitHub doesn't have the commit) or `checking` (GitHub hasn't answered yet).
 
 ### Skills
 

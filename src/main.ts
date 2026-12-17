@@ -11,7 +11,8 @@ import { VERSION } from './version.js';
 
 const USAGE = `dragonfly ${VERSION}
   dragonfly serve                                   start the API and web UI (env: DRAGONFLY_DB, PORT, HOST,
-                                                    DRAGONFLY_OIDC_ISSUER, DRAGONFLY_OIDC_CLIENT_ID, DRAGONFLY_MAX_UPLOAD_MB)
+                                                    DRAGONFLY_OIDC_ISSUER, DRAGONFLY_OIDC_CLIENT_ID, DRAGONFLY_MAX_UPLOAD_MB,
+                                                    DRAGONFLY_GITHUB_TOKEN (read-only, for the Factory view))
   dragonfly bootstrap <username>                    first admin user + admin token (empty database only)
   dragonfly create-user <username> [--agent] [--admin] [--display-name NAME]
   dragonfly token <username> --name NAME [--scopes read,write] [--days N (1-365, default 365)]

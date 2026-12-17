@@ -53,6 +53,7 @@ Dragonfly keeps the proven model of MantisBT (projects, a server-enforced status
 - **Verified fixes.** Agents record the tests that prove a fix and each run. An issue is *untested*, *failing*, *pending* or *verified*, and resolving an unverified fix warns.
 - **Flow for people and agents.** Work-in-progress limits per board column (warn, or refuse agents), a Ready gate (acceptance criteria, no open blockers) for what `next_issue` hands out, and a review stage where the agent or person who did the work can't approve it. `next_issue` hands out review jobs too, first when the review column is full.
 - **Quality gates.** A per-project Definition of Done the server checks (tests verified, commit recorded, reviewed by someone else, docs linked), as a warning or enforced; issues with chosen tags or categories (release, migration, security) need a person's sign-off before an agent resolves them, and agents can never sign off. **Waiting on you** gathers sign-offs, questions, reviews and mentions for each person.
+- **A live factory view.** The [Factory](app-docs/docs/factory.md) page draws a project's work as a flow: the queue, each agent's loop and its phase (context, act, verify, review), the review gate, and where every fix is on its way to production (ready to push, in a pull request with CI and review state, merged, shipped), read from GitHub with a read-only token. Anything not connected or not built yet is marked as such, never shown as zero.
 - **Handoffs and an event feed.** Typed notes (`analysis`, `fix`, `handoff`) carry context between agents; a cursor-based event feed lets them follow everything that changes.
 
 ### Built for teams
@@ -190,6 +191,8 @@ Set these as environment variables on the container.
 | `DRAGONFLY_DB` | `/data/dragonfly.db` | SQLite database path (WAL mode) |
 | `DRAGONFLY_FILES` | `files/` beside the database | Where attachment files are stored (content-addressed) |
 | `DRAGONFLY_MAX_UPLOAD_MB` | `25` | Largest upload in megabytes |
+| `DRAGONFLY_GITHUB_TOKEN` | unset | A read-only GitHub token for the [Factory view](app-docs/docs/factory.md#github): a fine-grained token with read-only Contents, Pull requests, Checks, Commit statuses and Metadata. Never stored or logged. Unset: public repositories only, anonymously |
+| `DRAGONFLY_GITHUB_API` | `https://api.github.com` | GitHub API root (GitHub Enterprise Server: `https://<host>/api/v3`) |
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | Listen address |
 
 **Administration** happens inside the container with `docker compose exec dragonfly dragonfly <command>`: `bootstrap`, `create-user`, `token`, `set-role`, `grant-admin`, `backup <dir>/` (a consistent online copy of the database plus a tar of the attachment files), `block-ip`, `unblock-ip` and `blocks`.

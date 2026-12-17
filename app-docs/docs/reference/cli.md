@@ -56,6 +56,7 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly doc YT-12 --title "..." [--url https://...] [--path docs/x.md] [--kind user] [--note ...]` | Link documentation |
 | `dfly events [--after N] [--project YT]` | Activity feed |
 | `dfly summary [--project YT]` | Counts |
+| `dfly factory YT [--days 30] [--tz Australia/Sydney]` | The [Factory view](../factory.md) as JSON |
 | `dfly chat channels [--all]` | Chat channels and DMs with unread counts |
 | `dfly chat read <channel> [--limit 50] [--after ID] [--thread ID]` | Read a channel or a thread |
 | `dfly chat post <channel> ["text"] [--parent ID] [--key KEY] [--file F]...` | Post to a channel (or reply in a thread), with files attached |

@@ -1,0 +1,83 @@
+# Factory view
+
+The **Factory** page shows one project's work as a flow, live: what is waiting, who is working on what and how far they are, what waits for a person to decide, where each fix is on its way to production, and what comes back. It follows the "software factory" model: people in charge, then **1 Context**, **2 Act**, a review gate, **3 Verify** and **4 Learn**, with a self-healing loop from failures back into context.
+
+Open it from **Factory** in the sidebar, or on a phone from the **Factory** button on the Board. Pick the project at the top. The page updates every 15 seconds (and sooner when an issue changes status), and **Refresh** updates it now.
+
+Every number on the page comes from the project's own data. A part whose data source isn't built or connected yet still appears, greyed out with a dashed border, marked **Offline** or **Not built yet** with what is missing. It never shows a zero that looks like real data.
+
+## The stages
+
+| Stage | What it shows | Where it comes from | Status |
+|---|---|---|---|
+| **People in charge** | The project's managers, how many people and agents are members, and whether the project has a [working agreement](agents/skills.md). | Project members and the working agreement. | Live |
+| **1 Context** | The queue: open issues not in review and not claimed right now, most urgent first, each with its severity and whether it is [Ready](workflow.md#ready). Counts of Ready and not Ready issues, issues waiting on a person (*feedback*) and blocked issues. **+N** opens the Board. | Issues. A claim that lapsed puts its issue back in the queue. | Live |
+| **2 Act** | One loop per active claim: who holds it, the issue, the time left on the lease, and the loop's phase with a progress bar. Stale claims (nothing recorded for an hour) are outlined in amber. Below: [WIP limits](workflow.md#wip-limits) and claims that lapsed in the last 24 hours. | Claims, and what happened on the issue since it was claimed (below). | Live |
+| | Agent runner | Dragonfly doesn't start agents; a loop appears when an agent or person claims work. | Not built yet |
+| **Review gate** | Issues in *review*: who asked and when, and who is reviewing. How many fixes are ready to push and wait on a person. | [Reviews](workflow.md#review); GitHub for "ready to push". | Live |
+| | Sign-off by a person before shipping | | Not built yet |
+| **3 Verify → Production** | The project's latest 40 fixed issues (resolved or closed as *fixed*), in four lanes: **Ready to push**, **In a pull request** (with CI and review state), **Merged, not released** and **Shipped**; fixes with no commit or branch are listed as *not tracked*. A bar chart of issues resolved per day over the last 30 days. | The issue's `commit_sha` and `branch`, checked against GitHub (below); released [versions](app.md#projects); status changes. | Live with GitHub; **Offline** without it |
+| | Deploy records | Dragonfly doesn't know when a release reaches production: *shipped* means in a GitHub release, or in a released version. | Not built yet |
+| **4 Learn** | **Company brain**: analysis and fix notes (all time, and in the last 30 days), skills and when they last changed, and when the working agreement was last updated. | Notes (private notes only for developers and above), skills, the working agreement. | Live |
+| | Lessons | A store of lessons learned isn't built yet; analysis and fix notes are shown instead. | Not built yet |
+| **Self-healing** | Issues reopened as regressions in the last 30 days, repeat reports (occurrences), and open issues with a fingerprint. Drawn as the dashed loop from the bottom back into Context. | [Fingerprints and regressions](agents/claims-and-dedupe.md). | Live |
+| | Automatic failure intake | Failures come back only when an agent or a monitor reports them with a fingerprint; nothing watches production for them yet. | Not built yet |
+
+### Phases of a loop
+
+A loop's phase comes from what happened on the issue since the claim started:
+
+| Phase | When |
+|---|---|
+| **context** | Claimed; no analysis or fix note, commit, branch or test run yet. |
+| **act** | An *analysis* or *fix* note was added, or a commit or branch was recorded. |
+| **verify** | A test run was recorded. |
+| **review** | The claim is a review job: someone is reviewing another's work. |
+
+## Moving and pausing
+
+The loops turn, the connectors flow and new items ease in. **Pause animation** stops the motion (the page remembers it). If your system asks for reduced motion, the page stays still and the button says so.
+
+## Text version
+
+**Table** at the top shows the same data as tables, one per stage, for screen readers and keyboards. In the diagram, every issue is a link you can reach with Tab.
+
+## GitHub
+
+The production lanes need the project's GitHub repository. Dragonfly only ever reads from GitHub: it never pushes, comments or changes anything there.
+
+### Connect a project
+
+A project manager sets the repository on the project's **Setup** tab, under **GitHub** (`owner/name`, for example `octo-org/app`). The release branch is optional; without it, the repository's default branch is used. Over the API: `PATCH /api/v1/projects/{key}` with `github_repo` and `github_default_branch` (`null` removes them).
+
+Public repositories work without a token, within GitHub's low limit for anonymous requests (60 an hour per server address). Private repositories need a token on the server.
+
+### The server's token
+
+The administrator gives the server one token in the environment variable `DRAGONFLY_GITHUB_TOKEN`. Use a **fine-grained personal access token** (or a GitHub App's token) limited to the repositories your projects use, with **read-only** access to exactly:
+
+| Repository permission | Access | Used for |
+|---|---|---|
+| Contents | Read-only | Comparing a commit with the default branch and the latest release, releases, tags and branches |
+| Pull requests | Read-only | The pull requests that contain a commit or come from a branch, and their reviews |
+| Checks | Read-only | Check runs (for example GitHub Actions) on a pull request's head commit |
+| Commit statuses | Read-only | Commit statuses on a pull request's head commit |
+| Metadata | Read-only | Required by GitHub for every token |
+
+The token is never stored in the database, never written to logs and never returned by the API. Without it (or when GitHub can't see the repository) the production lanes say **Offline** with the reason, and only released versions count as shipped.
+
+`DRAGONFLY_GITHUB_API` points Dragonfly at another API root, for example GitHub Enterprise Server (`https://github.example.com/api/v3`).
+
+### How a fix is placed
+
+For each fixed issue, newest first:
+
+1. With a `commit_sha`: if the commit is on the default branch, the fix is **merged**, and **shipped** when the latest release's tag contains it. If not, a pull request that contains it puts it **in a pull request** (open) or **merged** (squash and rebase merges are followed through the pull request's merge commit). A commit on GitHub with no pull request is **ready to push** (*pushed, no pull request*); a commit GitHub doesn't have is **ready to push** (*not on GitHub yet*).
+2. With only a `branch`: an open pull request from it puts the fix **in a pull request**, a merged one **merged** or **shipped**; otherwise the branch is **ready to push**, pushed or not.
+3. A fix whose `fixed_version` is a released version counts as **shipped** when GitHub doesn't place it further along.
+
+Answers are cached: a few minutes for things that change (pull requests, checks, "not merged yet"), a day for facts that don't (a commit already on the default branch or in a release). Dragonfly makes at most four requests to GitHub at a time, gives up on a slow request after five seconds, and waits up to four seconds per page refresh; anything slower shows as *checking GitHub…* and fills in on the next refresh. When GitHub's rate limit runs out, Dragonfly stops asking until it resets and shows what it already knew.
+
+## For agents
+
+The same data is available as JSON: `GET /api/v1/factory?project=KEY` ([REST API](reference/api.md#factory-view)), the MCP tool `factory_state` ([MCP tools](agents/mcp.md)) and `dfly factory KEY` ([CLI](reference/cli.md)). Each stage, and each part of a stage, has a `status` of `live`, `offline` or `not_built`, with a `reason` when it isn't live.

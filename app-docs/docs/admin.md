@@ -113,4 +113,6 @@ docker compose up -d --build
 | `DRAGONFLY_DB` | `/data/dragonfly.db` in the image | The SQLite database file |
 | `DRAGONFLY_FILES` | `files/` beside the database | Where attachment files are stored |
 | `DRAGONFLY_MAX_UPLOAD_MB` | `25` | Largest file that can be uploaded, in megabytes. Your reverse proxy must allow request bodies this big |
+| `DRAGONFLY_GITHUB_TOKEN` | unset | Read-only GitHub token for the [Factory view](factory.md#github) (the exact permissions are listed there). Never stored in the database, logged or returned. Unset: public repositories only, with GitHub's low anonymous rate limit |
+| `DRAGONFLY_GITHUB_API` | `https://api.github.com` | GitHub API root, for GitHub Enterprise Server (`https://<host>/api/v3`) |
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | Where the server listens |

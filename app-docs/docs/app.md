@@ -69,6 +69,10 @@ A column for each open status, from *new* to *review*. On a computer, drag a car
 
 Filters are part of the page address, so a filtered board survives a reload and can be bookmarked or shared.
 
+## Factory
+
+The project's work as a live flow: the queue, who is working on what and in which phase, the review gate, where each fix is on its way to production (from GitHub), and what comes back as regressions. Parts whose data source isn't built or connected yet are marked **Offline** or **Not built yet**. See [Factory view](factory.md). On a phone, open it from the Board.
+
 ## Report issue
 
 The form for a new issue. See [Getting started](getting-started.md#file-an-issue).
@@ -80,7 +84,7 @@ Each project has four tabs:
 - **Overview**: open, unclaimed, resolved and closed counts, and breakdowns by status, severity and handler.
 - **Roadmap**: each unreleased version with the issues targeting it and a progress bar.
 - **Changelog**: each released version with the issues fixed in it.
-- **Setup** (managers): categories, versions (add and release), members and their roles, and **Flow**: a WIP limit for each board column, what happens when a column is full (**Warn**, or **Refuse agents**), and whether agents get only Ready issues. **Quality gates**: the [Definition of Done](workflow.md#definition-of-done) mode (**Off**, **Warn** or **Enforce**) with a switch per rule, and the tags and categories that need [sign-off](workflow.md#sign-off), with who can give it. Everyone can see these settings.
+- **Setup** (managers): categories, versions (add and release), members and their roles, and **Flow**: a WIP limit for each board column, what happens when a column is full (**Warn**, or **Refuse agents**), and whether agents get only Ready issues. **Quality gates**: the [Definition of Done](workflow.md#definition-of-done) mode (**Off**, **Warn** or **Enforce**) with a switch per rule, and the tags and categories that need [sign-off](workflow.md#sign-off), with who can give it; and **GitHub**: the repository the [Factory view](factory.md#github) reads. Everyone can see these settings.
 
 ## Waiting on you
 
