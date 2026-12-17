@@ -241,7 +241,8 @@ describe('acceptance criteria in full-text search', () => {
     expect((await asAdmin('POST', '/issues', { project: 'YT', summary: 'Sloth', acceptance_criteria: 'quokka checklist' })).status).toBe(201);
     // Back to before 0.10.1 (the 0.8.0 index, without acceptance criteria), then migrate again.
     db.exec(UNDO_0101 + 'PRAGMA user_version = 16;');
-    expect((await asAdmin('GET', '/issues?text=quokka')).body.total).toBe(0);
+    // (Checked in SQL: the API of this release needs the later migrations' columns.)
+    expect(db.prepare("SELECT rowid FROM issue_fts WHERE issue_fts MATCH 'quokka'").all()).toEqual([]);
     migrate(db);
     expect(db.prepare("SELECT rowid FROM issue_fts WHERE issue_fts MATCH 'quokka'").all()).toEqual([{ rowid: 1 }]);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'relationships_target'").all()).toHaveLength(1);

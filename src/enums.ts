@@ -61,6 +61,18 @@ export const WIP_STATUSES = OPEN_STATUSES;
 export const WIP_MODES = ['warn', 'enforce'] as const;
 export type WipMode = (typeof WIP_MODES)[number];
 export const REVIEW_VERDICTS = ['approve', 'request_changes'] as const;
+/**
+ * Definition of Done (0.12.0): server-checked rules a project can switch on. off: nothing is checked. warn (the
+ * default): resolving as fixed succeeds with a warning per failing rule. enforce: resolving as fixed (or approving a
+ * review that would resolve) is refused until every rule passes, unless a person who manages the project overrides it
+ * with a recorded reason.
+ */
+export const DONE_MODES = ['off', 'warn', 'enforce'] as const;
+export type DoneMode = (typeof DONE_MODES)[number];
+export const DONE_RULES = ['tests_verified', 'commit_recorded', 'reviewed', 'docs_linked'] as const;
+export type DoneRule = (typeof DONE_RULES)[number];
+export const SIGNOFF_VERDICTS = ['approve', 'decline'] as const;
+export type SignoffVerdict = (typeof SIGNOFF_VERDICTS)[number];
 export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
 
 /** Each link type and the name the other issue sees. Stored links use only the canonical (left) form. */

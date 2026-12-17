@@ -502,6 +502,32 @@ const MIGRATIONS: string[] = [
   END;
   INSERT INTO issue_fts (issue_fts) VALUES ('rebuild');
   `,
+  // 0.12.0 quality gates. Per project: the Definition of Done mode (off | warn | enforce) and its rules as JSON
+  // ({rule: {tags, categories}}; a rule present is switched on, empty lists mean every issue), and the tags and
+  // categories whose issues need a person's sign-off before an agent resolves or closes them. The defaults keep what
+  // came before: warn, with only the tests-verified rule, and no sign-off. Sign-offs: one row per request, decided by
+  // a person approving or declining it; at most one undecided per issue. Nothing is deleted.
+  `
+  ALTER TABLE projects ADD COLUMN done_mode TEXT NOT NULL DEFAULT 'warn';
+  ALTER TABLE projects ADD COLUMN done_rules TEXT NOT NULL DEFAULT '{"tests_verified":{}}';
+  ALTER TABLE projects ADD COLUMN signoff_tags TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE projects ADD COLUMN signoff_categories TEXT NOT NULL DEFAULT '[]';
+  CREATE TABLE signoffs (
+    id INTEGER PRIMARY KEY,
+    issue_id INTEGER NOT NULL REFERENCES issues(id),
+    requested_by INTEGER NOT NULL REFERENCES users(id),
+    action TEXT NOT NULL DEFAULT 'resolve',
+    note TEXT NOT NULL DEFAULT '',
+    requested_at TEXT NOT NULL,
+    decided_by INTEGER REFERENCES users(id),
+    outcome TEXT,
+    decision_note TEXT NOT NULL DEFAULT '',
+    decided_at TEXT,
+    implicit INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX signoffs_issue ON signoffs (issue_id, id);
+  CREATE UNIQUE INDEX signoffs_open ON signoffs (issue_id) WHERE decided_at IS NULL;
+  `,
 ];
 
 export function openDb(path: string): DB {

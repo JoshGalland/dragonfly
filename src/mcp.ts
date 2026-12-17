@@ -63,7 +63,8 @@ const INSTRUCTIONS =`Dragonfly is the defect tracker. Workflow for agents:
 1. search_issues (text is full-text: words, "quoted phrases", prefix*) or report_issue with a fingerprint/error, which deduplicates for you, before filing anything new.
 2. To work on something: next_issue (claims the most urgent unclaimed job; skips status "feedback", which means waiting on a person, and issues blocked_by an open issue; filter with tag and exclude_tags) or claim_issue. Claims are leases: re-claim to renew before expires_at. next_issue says which job it gave you: "work" (do the issue) or "review" (check someone else's work, then submit_review). Where a review column is full, reviews come first; job: "work" or "review" asks for one kind only.
 3. Before starting, get_project once for the project's working_agreement (instructions, definition_of_done, no_go_areas) and follow it. Read the issue's acceptance_criteria: they say when it is done. Some projects hand out only Ready issues (acceptance criteria present, no open blockers, not in feedback); ready.reasons says why an issue isn't. Record findings with add_note (kind: analysis | fix | handoff). Update fields with update_issue, passing expected_revision (notes, claim renewals and releases don't change the revision; field and status changes do).
-4. Record the test that proves the fix with record_test (name, result, commit_sha) before or when resolving; add_doc for any docs you wrote or updated. Check the definition of done, then finish with request_review (a note saying what changed and how it was tested; your claim is released and someone else approves it), or transition_issue status=resolved (resolution, commit_sha, fixed_version) where the project doesn't review, or release_claim with a handoff note if you stop. You can never approve a review of your own work. If a review requests changes, the issue comes back to you as assigned with the reviewer's note in reviews.
+4. Record the test that proves the fix with record_test (name, result, commit_sha) before or when resolving; add_doc for any docs you wrote or updated. Check the issue's done (the project's Definition of Done, checked by the server: tests verified, commit recorded, reviewed by someone else, docs linked); where the project enforces it, resolving as fixed is refused (DONE_RULES_FAILING) until every rule passes. Then finish with request_review (a note saying what changed and how it was tested; your claim is released and someone else approves it), or transition_issue status=resolved (resolution, commit_sha, fixed_version) where the project doesn't review, or release_claim with a handoff note if you stop. You can never approve a review of your own work. If a review requests changes, the issue comes back to you as assigned with the reviewer's note in reviews.
+Sign-off: where the issue's signoff.required is true (tags or categories such as release, migration, security), a person must approve before you resolve or close it: request_signoff with a note saying what to check, then work on something else until signoff.state is approved (refused with SIGNOFF_REQUIRED meanwhile). You can never approve a sign-off. waiting_on_me lists what waits on you.
 WIP limits: a board column can have a limit. Going past it warns; in projects that enforce limits, agents are refused (code WIP_LIMIT), so finish or review work in progress instead.
 5. Chat: chat_inbox is how to find messages addressed to you (@mentions and unread DMs); handle them, reply with chat_post (parent_id to answer in the thread) or chat_dm, then chat_mark_read. Posting joins the channel. To discuss one issue, use its single thread: issue_thread (gets or starts it), then chat_post with parent_id = thread.root.id. issue_timeline shows everything on an issue (notes, changes, test runs, docs, thread messages) in order.
 6. Skills: list_skills shows the skills that apply to a project (get_project lists them too); get_skill loads one when its description matches your task.
@@ -100,12 +101,12 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
 
   tool('whoami', 'Your user, token scopes and role in each project', {}, true, () => call('GET', '/api/v1/me'));
   tool('list_projects', 'Projects you can see, with open issue counts and your role', {}, true, () => call('GET', '/api/v1/projects'));
-  tool('get_project', 'A project with its categories, versions, members, allowed field values and flow: WIP limit and count per board column, wip_mode (warn or enforce) and require_ready', { project: z.string() }, true, (a) =>
+  tool('get_project', "A project with its categories, versions, members, allowed field values, flow (WIP limit and count per board column, wip_mode, require_ready), working_agreement, skills, done (the Definition of Done the server checks: mode off, warn or enforce, and its rules) and signoff (tags and categories whose issues need a person's sign-off, and who can give it)", { project: z.string() }, true, (a) =>
     call('GET', `/api/v1/projects/${enc(a.project)}`),
   );
   tool(
     'update_project',
-    "Change a project's details, flow settings or working agreement (manager): WIP limits per column, wip_mode (warn, or enforce: agents are refused moves into a full column), require_ready (next_issue hands out only Ready issues) and working_agreement (instructions, definition_of_done, no_go_areas; omitted parts are kept).",
+    "Change a project's details, flow settings, working agreement or quality gates (manager): WIP limits per column, wip_mode (warn, or enforce: agents are refused moves into a full column), require_ready (next_issue hands out only Ready issues), working_agreement (instructions, definition_of_done, no_go_areas; omitted parts are kept), done (Definition of Done: mode off|warn|enforce and rules tests_verified, commit_recorded, reviewed, docs_linked, each optionally only for some tags or categories) and signoff (tags and categories that need a person's sign-off).",
     { project: z.string(), ...S.UpdateProject.shape },
     false,
     ({ project, ...body }) => call('PATCH', `/api/v1/projects/${enc(project)}`, body),
@@ -113,7 +114,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   tool('search_issues', 'Search issues. Defaults: most urgent first (best match first when text is given), 50 per page; follow next_offset to page. text is full-text search over fields and the notes you can read; each hit then has match (field, snippet, highlights).', S.SearchFilters.shape, true, (a) =>
     call('GET', `/api/v1/issues${qs(a)}`),
   );
-  tool('get_issue', 'Full issue: fields (acceptance_criteria included), readiness, notes, links, tests (latest run each) and verification, docs, reviews, watchers, claim, history and allowed_transitions', { issue: issueRef }, true, (a) =>
+  tool('get_issue', "Full issue: fields (acceptance_criteria included), readiness, notes, links, tests (latest run each) and verification, docs, reviews, done (the project's Definition of Done checked against it: each rule ok or not), signoff (whether a person must approve before an agent resolves or closes it, and its state), watchers, claim, history and allowed_transitions", { issue: issueRef }, true, (a) =>
     call('GET', `/api/v1/issues/${enc(a.issue)}`),
   );
   tool(
@@ -154,6 +155,27 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
     { issue: issueRef, ...S.SubmitReview.shape },
     false,
     ({ issue, ...body }) => call('POST', `/api/v1/issues/${enc(issue)}/review/submit`, body),
+  );
+  tool(
+    'request_signoff',
+    "Ask a person to approve resolving or closing an issue that needs sign-off (signoff.required on the issue: its tags or category are on the project's list). Until a person approves, agents can't resolve or close it (SIGNOFF_REQUIRED). The approvers are told in the issue's chat thread; the note says what to check.",
+    { issue: issueRef, ...S.RequestSignoff.shape },
+    false,
+    ({ issue, ...body }) => call('POST', `/api/v1/issues/${enc(issue)}/signoff`, body),
+  );
+  tool(
+    'decide_signoff',
+    "Approve or decline an issue's sign-off. Only a person (user kind human) who manages the project, or an administrator, can: agents are always refused, whatever their role. Declining needs a note saying why.",
+    { issue: issueRef, ...S.DecideSignoff.shape },
+    false,
+    ({ issue, ...body }) => call('POST', `/api/v1/issues/${enc(issue)}/signoff/decide`, body),
+  );
+  tool(
+    'waiting_on_me',
+    'What waits on you, in one list: sign-offs you can approve, issues in feedback you reported or handle, reviews waiting in projects you manage, and your unread @mentions in chat; counts per section and a total.',
+    S.WaitingQuery.partial().shape,
+    true,
+    (a) => call('GET', `/api/v1/waiting${qs(a)}`),
   );
   tool('link_issues', 'Link two issues (duplicate_of, related_to, parent_of, child_of, blocks, blocked_by).', { issue: issueRef, ...S.Link.shape }, false, ({ issue, ...body }) =>
     call('POST', `/api/v1/issues/${enc(issue)}/links`, body),

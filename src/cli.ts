@@ -38,13 +38,19 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
   dfly next [--project YT] [--tag lane-web] [--exclude-tag t]... [--include-feedback] [--include-blocked] [--work | --review] [--ttl 1800]
               job in the result is "work" or "review"; --work or --review asks for one kind only
   dfly search ... [--ready | --not-ready]    only Ready issues (acceptance criteria, no open blockers, not feedback), or the rest
+  dfly gates KEY [--done-mode off|warn|enforce] [--rule tests_verified=on,docs_linked=off,...] [--signoff-tags release,security] [--signoff-categories Billing]
+              shows (and, as a manager, changes) the Definition of Done the server checks and the tags/categories needing sign-off
   dfly request-review YT-12 [--note "what changed and how it was tested"]
-  dfly approve YT-12 [--note ..] [--resolution fixed] [--commit SHA] [--version 0.3.2]
+  dfly approve YT-12 [--note ..] [--resolution fixed] [--commit SHA] [--version 0.3.2] [--override "why, if rules fail"]
   dfly request-changes YT-12 --note "what must change"
   dfly claim YT-12 [--ttl 1800] | dfly release YT-12 [--note "handoff"]
   dfly note YT-12 "text" [--kind analysis|fix|handoff|comment] [--private] [--file F]...
   dfly transition YT-12 confirmed [--note ..]
-  dfly resolve YT-12 [--resolution fixed] [--commit SHA] [--version 0.3.2] [--note ..]
+  dfly resolve YT-12 [--resolution fixed] [--commit SHA] [--version 0.3.2] [--note ..] [--override "why"]
+              --override: a person who manages the project resolves although Definition of Done rules fail (recorded)
+  dfly signoff YT-12 [--note "what to check"] [--close]     ask a person to approve resolving (or closing) the issue
+  dfly approve-signoff YT-12 [--note ..] | dfly decline-signoff YT-12 --note "why"   (people who manage the project)
+  dfly waiting [--project YT]   what waits on you: sign-offs, feedback questions, reviews, unread mentions
   dfly link YT-12 duplicate_of YT-3
   dfly test YT-12 --name "drops call after 30s keepalive" --result pass|fail|skipped [--kind unit|integration|e2e|manual]
               [--location path] [--command "npm test"] [--commit SHA] [--env ..] [--output-file log.txt] [--key ..]
@@ -82,7 +88,8 @@ const { values: o, positionals } = parseArgs({
     profile: { type: 'string' }, 'token-file': { type: 'string' }, default: { type: 'boolean' }, agents: { type: 'string' },
     dir: { type: 'string' }, 'dry-run': { type: 'boolean' }, remote: { type: 'boolean' }, 'token-env': { type: 'string' },
     work: { type: 'boolean' }, review: { type: 'boolean' }, ready: { type: 'boolean' }, 'not-ready': { type: 'boolean' },
-    wip: { type: 'string' }, 'wip-mode': { type: 'string' }, 'require-ready': { type: 'string' }, 'no-sync': { type: 'boolean' }, force: { type: 'boolean' }, archived: { type: 'boolean' },
+    wip: { type: 'string' }, 'done-mode': { type: 'string' }, rule: { type: 'string' }, 'signoff-tags': { type: 'string' }, 'signoff-categories': { type: 'string' },
+    override: { type: 'string' }, close: { type: 'boolean' }, 'wip-mode': { type: 'string' }, 'require-ready': { type: 'string' }, 'no-sync': { type: 'boolean' }, force: { type: 'boolean' }, archived: { type: 'boolean' },
     file: { type: 'string', multiple: true }, cursor: { type: 'string' }, desc: { type: 'boolean' }, channel: { type: 'string' }, newest: { type: 'boolean' }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
   },
 });
@@ -288,10 +295,34 @@ async function main() {
       const res = Object.keys(body).length ? await call('PATCH', `/api/v1/projects/${enc(key)}`, body) : await call('GET', `/api/v1/projects/${enc(key)}`);
       return res.status >= 400 ? res : { status: res.status, json: { project: res.json.key, ...res.json.flow } };
     },
+    gates: async () => {
+      const key = need(a1, 'project key');
+      const body: Record<string, any> = {};
+      if (o['done-mode']) body.done = { mode: o['done-mode'] };
+      if (o.rule) {
+        const rules: Record<string, boolean> = {};
+        for (const part of o.rule.split(',').filter(Boolean)) {
+          const [r, v] = part.split('=');
+          if (!r || !v || !/^(on|off|true|false)$/i.test(v.trim())) throw new Error(`--rule takes name=on|off pairs, e.g. tests_verified=on,docs_linked=off; got "${part}"`);
+          rules[r.trim()] = /^(on|true)$/i.test(v.trim());
+        }
+        body.done = { ...body.done, rules };
+      }
+      const list = (v: string) => v.split(',').map((x) => x.trim()).filter(Boolean);
+      if (o['signoff-tags'] !== undefined || o['signoff-categories'] !== undefined)
+        body.signoff = clean({ tags: o['signoff-tags'] !== undefined ? list(o['signoff-tags']) : undefined, categories: o['signoff-categories'] !== undefined ? list(o['signoff-categories']) : undefined });
+      const res = Object.keys(body).length ? await call('PATCH', `/api/v1/projects/${enc(key)}`, body) : await call('GET', `/api/v1/projects/${enc(key)}`);
+      return res.status >= 400 ? res : { status: res.status, json: { project: res.json.key, done: res.json.done, signoff: res.json.signoff } };
+    },
+    signoff: () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/signoff`, clean({ note: o.note, action: o.close ? 'close' : undefined })),
+    'approve-signoff': () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/signoff/decide`, clean({ verdict: 'approve', note: o.note })),
+    'decline-signoff': () =>
+      call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/signoff/decide`, { verdict: 'decline', note: need(o.note, '--note (why it is declined)') }),
+    waiting: () => call('GET', `/api/v1/waiting${qs({ project: o.project, limit: o.limit })}`),
     'request-review': () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/review`, clean({ note: o.note })),
     approve: () =>
       call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/review/submit`,
-        clean({ verdict: 'approve', note: o.note, resolution: o.resolution, commit_sha: o.commit, fixed_version: o.version })),
+        clean({ verdict: 'approve', note: o.note, resolution: o.resolution, commit_sha: o.commit, fixed_version: o.version, override_reason: o.override })),
     'request-changes': () =>
       call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/review/submit`, { verdict: 'request_changes', note: need(o.note, '--note (what must change)') }),
     claim: () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/claim`, clean({ ttl_seconds: ttl })),
@@ -326,7 +357,7 @@ async function main() {
     transition: () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/transition`, clean({ status: need(a2, 'status'), resolution: o.resolution, note: o.note, commit_sha: o.commit })),
     resolve: () =>
       call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/transition`,
-        clean({ status: 'resolved', resolution: o.resolution ?? 'fixed', commit_sha: o.commit, fixed_version: o.version, note: o.note })),
+        clean({ status: 'resolved', resolution: o.resolution ?? 'fixed', commit_sha: o.commit, fixed_version: o.version, note: o.note, override_reason: o.override })),
     link: () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/links`, { type: need(a2, 'link type'), target: need(a3, 'target issue') }),
     test: () =>
       call(

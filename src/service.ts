@@ -2,8 +2,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { z } from 'zod';
 import { tx, type DB } from './db.js';
 import {
-  ADMIN_LEVEL, CANONICAL_LINKS, DONE_STATUSES, LINK_INVERSE, OPEN_STATUSES, PRIORITIES, ROLES, SEVERITIES, WIP_STATUSES, WORKFLOW,
-  rankSql, roleName, type LinkType, type RoleName, type Scope, type Status, type VERIFICATION_STATES, type WipMode,
+  ADMIN_LEVEL, CANONICAL_LINKS, DONE_RULES, DONE_STATUSES, LINK_INVERSE, OPEN_STATUSES, PRIORITIES, ROLES, SEVERITIES, WIP_STATUSES, WORKFLOW,
+  rankSql, roleName, type DoneMode, type DoneRule, type LinkType, type RoleName, type Scope, type Status, type VERIFICATION_STATES, type WipMode,
 } from './enums.js';
 import { DfError, conflict, forbidden, invalid, notFound } from './errors.js';
 import type * as S from './schemas.js';
@@ -71,6 +71,25 @@ export interface Verification {
   reopened_at: string | null;
 }
 type In<T extends z.ZodTypeAny> = z.output<T>;
+
+/** Where one Definition of Done rule applies: every issue (both lists empty), or issues with any of the tags or categories. */
+export interface DoneRuleSetting {
+  enabled: boolean;
+  tags: string[];
+  categories: string[];
+}
+/** One rule checked against one issue. */
+export interface DoneCheck {
+  rule: DoneRule;
+  ok: boolean;
+  detail: string;
+}
+/** An issue against its project's Definition of Done: the rules that apply to it, and whether they all pass. */
+export interface DoneState {
+  mode: DoneMode;
+  rules: DoneCheck[];
+  ok: boolean;
+}
 
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -429,6 +448,7 @@ export class Service {
         this.db.prepare('UPDATE projects SET require_ready = ? WHERE id = ?').run(input.require_ready ? 1 : 0, p.id);
         this.event(actor, p.id, null, 'project_updated', 'require_ready', String(before.require_ready), String(input.require_ready));
       }
+      this.updateQuality(actor, p, input);
       const wa = input.working_agreement;
       if (!wa) return;
       // One event per changed part, carrying the old and new text, so earlier agreements are never lost.
@@ -538,6 +558,10 @@ export class Service {
       },
       /** Skills that apply to this project (its own and global ones); fetch one with GET /api/v1/skills/:id. */
       skills: this.skills.summaryFor(actor, p.key),
+      /** Definition of Done checked by the server (the working agreement's definition_of_done is the human description). */
+      done: this.qualitySettings(p).done,
+      /** Issues with these tags or categories need a person's sign-off before an agent resolves or closes them. */
+      signoff: { ...this.qualitySettings(p).signoff, approvers: this.signoffApprovers(p.id).map((u) => u.username as string) },
     };
   }
 
@@ -656,6 +680,14 @@ export class Service {
 
   private issueSelect = `
     SELECT i.*, p.key AS project_key, p.require_ready AS project_require_ready, r.username AS reporter, h.username AS handler, h.kind AS handler_kind,
+      p.done_mode AS project_done_mode, p.done_rules AS project_done_rules, p.signoff_tags AS project_signoff_tags, p.signoff_categories AS project_signoff_categories,
+      (SELECT count(*) FROM issue_docs dd WHERE dd.issue_id = i.id) AS doc_count,
+      (SELECT ar.decided_at || '|' || au.username FROM reviews ar JOIN users au ON au.id = ar.reviewer_id
+         WHERE ar.issue_id = i.id AND ar.outcome = 'approved' ORDER BY ar.id DESC LIMIT 1) AS approved_review,
+      (SELECT max(cr.run_at) FROM test_runs cr JOIN issue_tests ct ON ct.id = cr.test_id WHERE ct.issue_id = i.id AND cr.commit_sha IS NOT NULL) AS commit_run_at,
+      so.id AS signoff_id, so.action AS signoff_action, so.note AS signoff_note, so.requested_at AS signoff_requested_at, sor.username AS signoff_requester,
+      so.outcome AS signoff_outcome, sod.username AS signoff_decider, so.decision_note AS signoff_decision_note, so.decided_at AS signoff_decided_at,
+      so.implicit AS signoff_implicit,
       cu.username AS claim_holder, c.name AS category, tv.name AS target_version, fv.name AS fixed_version,
       (SELECT json_group_array(t.name) FROM issue_tags it JOIN tags t ON t.id = it.tag_id WHERE it.issue_id = i.id) AS tags_json,
       (SELECT count(*) FROM relationships rl JOIN issues bi ON bi.id = rl.source_id
@@ -671,7 +703,10 @@ export class Service {
       LEFT JOIN versions tv ON tv.id = i.target_version_id
       LEFT JOIN versions fv ON fv.id = i.fixed_version_id
       LEFT JOIN reviews rv ON rv.issue_id = i.id AND rv.decided_at IS NULL
-      LEFT JOIN users rq ON rq.id = rv.requested_by`;
+      LEFT JOIN users rq ON rq.id = rv.requested_by
+      LEFT JOIN signoffs so ON so.id = (SELECT max(x.id) FROM signoffs x WHERE x.issue_id = i.id)
+      LEFT JOIN users sor ON sor.id = so.requested_by
+      LEFT JOIN users sod ON sod.id = so.decided_by`;
 
   /** SQL true when issue i is Ready: acceptance criteria present, no open blocker, not waiting on feedback. */
   private readySql = `(trim(i.acceptance_criteria) <> '' AND i.status <> 'feedback' AND NOT EXISTS (SELECT 1 FROM relationships rl JOIN issues bi ON bi.id = rl.source_id
@@ -700,6 +735,8 @@ export class Service {
   private issueDto(row: Row, role: number, tests?: Row[], cycle?: { at: string; reopened: boolean }) {
     const now = this.ts();
     const claimed = row.claim_user_id && row.claim_expires_at > now;
+    cycle ??= this.cycleStart(row);
+    const verification = this.verification(row, tests, cycle);
     return {
       key: `${row.project_key}-${row.number}`,
       id: row.id,
@@ -735,7 +772,11 @@ export class Service {
       ready: this.readiness(row),
       /** Set while the issue is in review. */
       review: this.reviewDto(row),
-      verification: this.verification(row, tests, cycle),
+      verification,
+      /** The project's Definition of Done checked against this issue (mode off: no rules). */
+      done: this.doneCheck(row, verification, cycle),
+      /** Whether a person must sign off before an agent resolves or closes it, and where that stands. */
+      signoff: this.signoffState(row, cycle),
       allowed_transitions: role >= ROLES.developer ? WORKFLOW[row.status as Status] : [],
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -787,6 +828,9 @@ export class Service {
       tests: tests.map((t) => this.testDto(t)),
       docs: this.docRows(row.id).map((d) => this.docDto(d)),
       reviews: this.reviewsFor(row.id),
+      signoffs: this.signoffsFor(row.id),
+      /** Whether you can approve or decline its sign-off: a person (not an agent) who manages the project. */
+      can_sign_off: this.canSignOff(actor, row.project_id),
     };
   }
 
@@ -1333,6 +1377,7 @@ export class Service {
         if (to === 'assigned' && this.reviewAuthors(row).includes(actor.id)) return this.withdrawReview(actor, row, project, input.note ?? '');
         return this.decideReview(actor, row, project, to === 'resolved' ? 'approve' : 'request_changes', {
           note: input.note ?? '', resolution: input.resolution, fixed_version: input.fixed_version, commit_sha: input.commit_sha, duplicate_of: input.duplicate_of,
+          override_reason: input.override_reason,
         });
       }
       return this.moveStatus(actor, row, project, input);
@@ -1349,7 +1394,7 @@ export class Service {
     row: Row,
     project: Row,
     input: Omit<In<typeof S.Transition>, 'expected_revision'>,
-    opts: { enforceWip?: boolean; clearClaim?: boolean; chatLine?: string | null; noteKind?: string } = {},
+    opts: { enforceWip?: boolean; clearClaim?: boolean; chatLine?: string | null; noteKind?: string; approving?: boolean } = {},
   ) {
     const from = row.status as Status;
     const to = input.status;
@@ -1377,6 +1422,12 @@ export class Service {
     }
     const fixedVersion = input.fixed_version ? this.versionId(project, input.fixed_version, 'fixed_version') : row.fixed_version_id;
     const clearClaim = done || !!opts.clearClaim;
+    // Quality gates on the way into resolved or closed: a person's sign-off where the project asks for one, then the
+    // Definition of Done when it is resolved as fixed. Either may refuse the move; nothing has been written yet.
+    const entering = done && !DONE_STATUSES.includes(from);
+    const signedOff = entering ? this.signoffGate(actor, row, project, to) : null;
+    if (entering && resolution === 'fixed')
+      warnings.push(...this.doneGate(actor, row, project, { commit_sha: input.commit_sha, override_reason: input.override_reason, approving: opts.approving }));
 
     this.db
       .prepare(
@@ -1393,12 +1444,429 @@ export class Service {
     if (fixedVersion !== row.fixed_version_id) this.event(actor, project.id, row.id, 'updated', 'fixed_version', row.fixed_version, input.fixed_version);
     if (input.commit_sha && input.commit_sha !== row.commit_sha) this.event(actor, project.id, row.id, 'updated', 'commit_sha', row.commit_sha, input.commit_sha);
     if (input.note) this.insertNote(actor, row as any, opts.noteKind ?? (to === 'resolved' ? 'fix' : 'comment'), 'public', input.note);
+    if (signedOff) signedOff();
     this.touch(row.id);
     const out = this.getIssue(actor, String(row.id));
-    // A nudge, not a gate: resolving as fixed without verified tests succeeds, with a warning that says what to do.
-    if (to === 'resolved' && from !== 'resolved' && resolution === 'fixed' && out.verification.state !== 'verified')
-      warnings.push(this.unverifiedWarning(out.key, out.verification));
     return warnings.length ? { ...out, warnings } : out;
+  }
+
+  // ---------------------------------------------------------------- quality gates: Definition of Done and sign-off
+
+  /** A project's Definition of Done (mode and every rule, on or off) and its sign-off tags and categories, from its row. */
+  private qualitySettings(p: Row): { done: { mode: DoneMode; rules: Record<DoneRule, DoneRuleSetting> }; signoff: { tags: string[]; categories: string[] } } {
+    const json = <T>(v: unknown, fallback: T): T => {
+      try {
+        return (typeof v === 'string' ? JSON.parse(v) : fallback) ?? fallback;
+      } catch {
+        return fallback;
+      }
+    };
+    const stored = json<Record<string, { tags?: string[]; categories?: string[] }>>(p.done_rules, {});
+    const rules = Object.fromEntries(
+      DONE_RULES.map((r) => [r, { enabled: !!stored[r], tags: stored[r]?.tags ?? [], categories: stored[r]?.categories ?? [] }]),
+    ) as Record<DoneRule, DoneRuleSetting>;
+    const mode: DoneMode = p.done_mode === 'off' || p.done_mode === 'enforce' ? p.done_mode : 'warn';
+    return { done: { mode, rules }, signoff: { tags: json<string[]>(p.signoff_tags, []), categories: json<string[]>(p.signoff_categories, []) } };
+  }
+
+  /** The project's category names as stored, for each given name (any case); 400 naming the first that doesn't exist. */
+  private categoryNames(p: Row, names: string[], field: string): string[] {
+    const all = (this.db.prepare('SELECT name FROM categories WHERE project_id = ? ORDER BY name').all(p.id) as Row[]).map((r) => r.name as string);
+    return [...new Set(names.map((n) => {
+      const hit = all.find((c) => c.toLowerCase() === n.trim().toLowerCase());
+      if (!hit) throw invalid(field, `Category '${n}' doesn't exist in ${p.key}`, all.length ? `Use one of: ${all.join(', ')}` : 'This project has no categories yet; add one first.');
+      return hit;
+    }))];
+  }
+
+  private tagNames(names: string[]) {
+    return [...new Set(names.map((n) => n.trim().toLowerCase()).filter(Boolean))].sort();
+  }
+
+  /** Apply the done and signoff parts of a project update; each change is a project event with old and new values. */
+  private updateQuality(actor: Actor, p: Row, input: In<typeof S.UpdateProject>) {
+    const before = this.qualitySettings(p);
+    if (input.done?.mode && input.done.mode !== before.done.mode) {
+      this.db.prepare('UPDATE projects SET done_mode = ? WHERE id = ?').run(input.done.mode, p.id);
+      this.event(actor, p.id, null, 'project_updated', 'done_mode', before.done.mode, input.done.mode);
+    }
+    if (input.done?.rules) {
+      const next: Record<string, { tags: string[]; categories: string[] }> = {};
+      for (const r of DONE_RULES) if (before.done.rules[r].enabled) next[r] = { tags: before.done.rules[r].tags, categories: before.done.rules[r].categories };
+      for (const [rule, v] of Object.entries(input.done.rules)) {
+        if (v === undefined) continue;
+        const on = typeof v === 'boolean' ? v : v.enabled;
+        if (!on) delete next[rule];
+        else if (typeof v === 'boolean') next[rule] = next[rule] ?? { tags: [], categories: [] };
+        else
+          next[rule] = {
+            tags: v.tags ? this.tagNames(v.tags) : (next[rule]?.tags ?? []),
+            categories: v.categories ? this.categoryNames(p, v.categories, `done.rules.${rule}.categories`) : (next[rule]?.categories ?? []),
+          };
+      }
+      const compact = (x: Record<string, { tags: string[]; categories: string[] }>) =>
+        Object.fromEntries(DONE_RULES.filter((r) => x[r]).map((r) => [r, Object.fromEntries(Object.entries(x[r]!).filter(([, l]) => l.length))]));
+      const was = compact(Object.fromEntries(DONE_RULES.filter((r) => before.done.rules[r].enabled).map((r) => [r, before.done.rules[r]])));
+      const now = compact(next);
+      if (JSON.stringify(now) !== JSON.stringify(was)) {
+        this.db.prepare('UPDATE projects SET done_rules = ? WHERE id = ?').run(JSON.stringify(now), p.id);
+        this.event(actor, p.id, null, 'project_updated', 'done_rules', was, now);
+      }
+    }
+    if (input.signoff) {
+      const tags = input.signoff.tags ? this.tagNames(input.signoff.tags) : before.signoff.tags;
+      const categories = input.signoff.categories ? this.categoryNames(p, input.signoff.categories, 'signoff.categories') : before.signoff.categories;
+      if (JSON.stringify(tags) !== JSON.stringify(before.signoff.tags)) {
+        this.db.prepare('UPDATE projects SET signoff_tags = ? WHERE id = ?').run(JSON.stringify(tags), p.id);
+        this.event(actor, p.id, null, 'project_updated', 'signoff_tags', before.signoff.tags, tags);
+      }
+      if (JSON.stringify(categories) !== JSON.stringify(before.signoff.categories)) {
+        this.db.prepare('UPDATE projects SET signoff_categories = ? WHERE id = ?').run(JSON.stringify(categories), p.id);
+        this.event(actor, p.id, null, 'project_updated', 'signoff_categories', before.signoff.categories, categories);
+      }
+    }
+  }
+
+  /** The issue row's project settings (issueSelect carries them as project_* columns). */
+  private rowQuality(row: Row) {
+    return this.qualitySettings({ done_mode: row.project_done_mode, done_rules: row.project_done_rules, signoff_tags: row.project_signoff_tags, signoff_categories: row.project_signoff_categories });
+  }
+
+  /** Whether a rule (or sign-off) scoped to these tags and categories applies to the issue: always when both are empty. */
+  private applies(row: Row, scope: { tags: string[]; categories: string[] }) {
+    if (!scope.tags.length && !scope.categories.length) return true;
+    const tags = (JSON.parse(row.tags_json ?? '[]') as string[]).map((t) => t.toLowerCase());
+    const cat = String(row.category ?? '').toLowerCase();
+    return scope.tags.some((t) => tags.includes(t)) || (!!cat && scope.categories.some((c) => c.toLowerCase() === cat));
+  }
+
+  /**
+   * Check an issue against its project's Definition of Done. extra describes a resolve in progress: the commit it
+   * records, and whether it is the approval of a review (which is the review the rule asks for).
+   */
+  private doneCheck(row: Row, verification: Verification, cycle: { at: string }, extra: { commit_sha?: string; approver?: string } = {}): DoneState {
+    const { mode, rules } = this.rowQuality(row).done;
+    if (mode === 'off') return { mode, rules: [], ok: true };
+    const out: DoneCheck[] = [];
+    for (const rule of DONE_RULES) {
+      const setting = rules[rule];
+      if (!setting.enabled || !this.applies(row, setting)) continue;
+      if (rule === 'tests_verified') out.push({ rule, ok: verification.state === 'verified', detail: verification.detail });
+      else if (rule === 'commit_recorded') {
+        const sha = extra.commit_sha ?? (row.commit_sha as string | null);
+        const run = row.commit_run_at && row.commit_run_at >= cycle.at;
+        out.push(
+          sha
+            ? { rule, ok: true, detail: `Commit ${sha.slice(0, 12)}` }
+            : run
+              ? { rule, ok: true, detail: 'A test run records its commit' }
+              : { rule, ok: false, detail: 'No commit recorded' },
+        );
+      } else if (rule === 'reviewed') {
+        const [at, by] = String(row.approved_review ?? '|').split('|');
+        if (extra.approver) out.push({ rule, ok: true, detail: `Approved by ${extra.approver}` });
+        else if (at && at >= cycle.at) out.push({ rule, ok: true, detail: `Approved by ${by}` });
+        else out.push({ rule, ok: false, detail: 'Not reviewed by someone else yet' });
+      } else {
+        const n = Number(row.doc_count ?? 0);
+        out.push(n ? { rule, ok: true, detail: `${n} ${n === 1 ? 'doc' : 'docs'} linked` } : { rule, ok: false, detail: 'No documentation linked' });
+      }
+    }
+    return { mode, rules: out, ok: out.every((r) => r.ok) };
+  }
+
+  /** How to make a failing rule pass, naming the REST route (MCP rewrites hints it knows to tool names). */
+  private doneHint(key: string, c: DoneCheck) {
+    switch (c.rule) {
+      case 'tests_verified':
+        return `Record the test that proves the fix with POST /api/v1/issues/${key}/tests (name, result, commit_sha).`;
+      case 'commit_recorded':
+        return 'Give commit_sha when resolving, or record a test run with commit_sha.';
+      case 'reviewed':
+        return 'Ask for a review with request_review; someone who did not do the work approves it.';
+      default:
+        return 'Link the docs you wrote or updated with add_doc.';
+    }
+  }
+
+  /**
+   * The Definition of Done on resolving as fixed. warn: a warning per failing rule (tests keep their 0.4 codes). enforce:
+   * refused with 409 DONE_RULES_FAILING, unless a person who manages the project gives override_reason, which is
+   * recorded as a done_overridden event. Agents can never override, whatever their role.
+   */
+  private doneGate(actor: Actor, row: Row, project: Row, input: { commit_sha?: string; override_reason?: string; approving?: boolean }): Warning[] {
+    const key = `${row.project_key}-${row.number}`;
+    const cycle = this.cycleStart(row);
+    const verification = this.verification(row, undefined, cycle);
+    const check = this.doneCheck(row, verification, cycle, { commit_sha: input.commit_sha, approver: input.approving ? actor.username : undefined });
+    const failing = check.rules.filter((r) => !r.ok);
+    if (!failing.length) return [];
+    if (check.mode === 'warn')
+      return failing.map((c) => {
+        if (c.rule === 'tests_verified') return this.unverifiedWarning(key, verification);
+        const code = { commit_recorded: 'NO_COMMIT', reviewed: 'NOT_REVIEWED', docs_linked: 'NO_DOCS' }[c.rule as Exclude<DoneRule, 'tests_verified'>];
+        return { code, message: `Resolved as fixed, but the Definition of Done isn't met: ${c.detail.toLowerCase()}`, hint: this.doneHint(key, c) };
+      });
+    const mayOverride = this.canSignOff(actor, project.id);
+    const reason = input.override_reason?.trim();
+    if (reason) {
+      if (!mayOverride)
+        throw forbidden(
+          actor.kind === 'agent'
+            ? "Agents can't override the Definition of Done"
+            : 'Only a project manager or administrator can override the Definition of Done',
+          'Make the failing rules pass instead: ' + failing.map((c) => this.doneHint(key, c)).join(' '),
+        );
+      this.event(actor, project.id, row.id, 'done_overridden', 'done', null, failing.map((c) => c.rule).join(', '), { reason, failing });
+      return [{ code: 'DONE_OVERRIDDEN', message: `Resolved although ${failing.length === 1 ? 'a rule fails' : `${failing.length} rules fail`} (${failing.map((c) => c.rule).join(', ')}); your reason is recorded`, hint: 'The override is in the issue history.' }];
+    }
+    throw conflict(
+      'DONE_RULES_FAILING',
+      `${key} can't be resolved as fixed: ${project.key} enforces its Definition of Done and ${failing.length} of ${check.rules.length} rules fail (${failing.map((c) => `${c.rule}: ${c.detail}`).join('; ')})`,
+      failing.map((c) => this.doneHint(key, c)).join(' ') + (mayOverride ? ' As a project manager you can resolve anyway with override_reason, which is recorded.' : ''),
+      { rules: check.rules, failing: failing.map((c) => c.rule) },
+    );
+  }
+
+  /** Whether this issue needs a person's sign-off (its tags or category are on the project's list), and why. */
+  private signoffReason(row: Row): string | null {
+    const { tags, categories } = this.rowQuality(row).signoff;
+    if (!tags.length && !categories.length) return null;
+    const mine = (JSON.parse(row.tags_json ?? '[]') as string[]).map((t) => t.toLowerCase());
+    const tag = tags.find((t) => mine.includes(t));
+    if (tag) return `tag ${tag}`;
+    const cat = categories.find((c) => c.toLowerCase() === String(row.category ?? '').toLowerCase());
+    return cat ? `category ${cat}` : null;
+  }
+
+  /** Sign-off as the issue shows it. Approvals count until the issue is next reopened. */
+  private signoffState(row: Row, cycle: { at: string }) {
+    const reason = this.signoffReason(row);
+    const latest = row.signoff_id
+      ? {
+          id: row.signoff_id as number, action: row.signoff_action as 'resolve' | 'close', requested_by: row.signoff_requester as string,
+          requested_at: row.signoff_requested_at as string, note: row.signoff_note as string,
+          outcome: (row.signoff_outcome ?? null) as 'approved' | 'declined' | null, decided_by: (row.signoff_decider ?? null) as string | null,
+          decision_note: (row.signoff_decision_note ?? '') as string, decided_at: (row.signoff_decided_at ?? null) as string | null, implicit: !!row.signoff_implicit,
+        }
+      : null;
+    const current = latest && (!latest.decided_at || latest.decided_at >= cycle.at) ? latest : null;
+    const state: 'not_required' | 'needed' | 'pending' | 'approved' | 'declined' = !reason
+      ? current?.outcome === 'approved' ? 'approved' : 'not_required'
+      : !current ? 'needed' : !current.decided_at ? 'pending' : current.outcome === 'approved' ? 'approved' : 'declined';
+    return { required: !!reason, reason, state, latest: current };
+  }
+
+  /** People who can approve sign-offs on a project: humans with the manager role there (or above it); else its human admins. */
+  private signoffApprovers(projectId: number): Row[] {
+    const humans = this.db.prepare("SELECT * FROM users WHERE kind = 'human' AND disabled = 0 ORDER BY username").all() as Row[];
+    const managers = humans.filter((u) => !u.is_admin && (this.roles(this.asActor(u)).get(projectId) ?? 0) >= ROLES.manager);
+    return managers.length ? managers : humans.filter((u) => u.is_admin);
+  }
+
+  private asActor(u: Row): Actor {
+    return { id: u.id, username: u.username, kind: u.kind, isAdmin: !!u.is_admin, scopes: ['read'], via: 'token' };
+  }
+
+  /** A person (never an agent, whatever its role) with the manager role on the project, or an administrator. */
+  canSignOff(actor: Actor, projectId: number) {
+    return actor.kind === 'human' && (actor.isAdmin || this.roleOn(actor, projectId) >= ROLES.manager);
+  }
+
+  /**
+   * Sign-off on the way into resolved or closed. Not needed, or already approved: nothing to do. A person who can sign
+   * off: allowed, and their move is recorded as the sign-off (the returned step runs once the move is written).
+   * Anyone else (agents, and people who don't manage the project): refused with 409 SIGNOFF_REQUIRED.
+   */
+  private signoffGate(actor: Actor, row: Row, project: Row, to: Status): (() => void) | null {
+    const st = this.signoffState(row, this.cycleStart(row));
+    if (!st.required || st.state === 'approved') return null;
+    const key = `${row.project_key}-${row.number}`;
+    if (this.canSignOff(actor, project.id))
+      return () => {
+        const now = this.ts();
+        const note = `Signed off by ${to === 'closed' ? 'closing' : 'resolving'} it`;
+        let id: number;
+        if (st.state === 'pending') {
+          id = st.latest!.id;
+          this.db.prepare("UPDATE signoffs SET decided_by = ?, outcome = 'approved', decision_note = ?, decided_at = ?, implicit = 1 WHERE id = ?").run(actor.id, note, now, id);
+        } else
+          id = Number(
+            this.db
+              .prepare("INSERT INTO signoffs (issue_id, requested_by, action, requested_at, decided_by, outcome, decision_note, decided_at, implicit) VALUES (?, ?, ?, ?, ?, 'approved', ?, ?, 1)")
+              .run(row.id, actor.id, to === 'closed' ? 'close' : 'resolve', now, actor.id, note, now).lastInsertRowid,
+          );
+        this.event(actor, project.id, row.id, 'signoff_decided', 'signoff', null, 'approved', { signoff_id: id, verdict: 'approve', note, implicit: true });
+      };
+    const why = st.reason!;
+    const hint =
+      st.state === 'pending'
+        ? `${st.latest!.requested_by} asked for sign-off ${st.latest!.requested_at}; wait until a person approves it (it shows in their Waiting on you), then try again.`
+        : st.state === 'declined'
+          ? `${st.latest!.decided_by} declined the sign-off: "${st.latest!.decision_note}". Address that, then ask again with request_signoff.`
+          : actor.kind === 'agent'
+            ? 'Ask a person to approve it with request_signoff (a note saying what to check). An agent can never sign off, whatever its role.'
+            : 'Ask a project manager to approve it with request_signoff, or ask them to resolve it.';
+    throw conflict('SIGNOFF_REQUIRED', `${key} needs a person's sign-off before it can be ${to} (${project.key} asks for one on ${why})`, hint, {
+      reason: why, state: st.state,
+    });
+  }
+
+  /** Every sign-off of an issue, oldest first. */
+  private signoffsFor(issueId: number) {
+    return (
+      this.db
+        .prepare(
+          `SELECT s.*, rq.username AS requester, dd.username AS decider FROM signoffs s JOIN users rq ON rq.id = s.requested_by
+           LEFT JOIN users dd ON dd.id = s.decided_by WHERE s.issue_id = ? ORDER BY s.id`,
+        )
+        .all(issueId) as Row[]
+    ).map((s) => ({
+      id: s.id as number, action: s.action as string, requested_by: s.requester as string, requested_at: s.requested_at as string, note: s.note as string,
+      outcome: (s.outcome ?? null) as 'approved' | 'declined' | null, decided_by: (s.decider ?? null) as string | null, decision_note: s.decision_note as string,
+      decided_at: (s.decided_at ?? null) as string | null, implicit: !!s.implicit,
+    }));
+  }
+
+  /**
+   * Tell people about a sign-off in the issue's chat thread (started if needed), as the actor. Best effort: a project
+   * whose channel is archived, or an actor who can't post there, just gets no message.
+   */
+  private signoffNotice(actor: Actor, key: string, body: string) {
+    try {
+      const t = this.chat.issueThread(actor, key, true, 1);
+      if (t.thread) this.chat.postMessage(actor, t.thread.channel.slug, { body, parent_id: t.thread.root.id } as any);
+    } catch {
+      // nothing to tell, or nowhere to tell it
+    }
+  }
+
+  /** Ask a person to approve resolving or closing an issue that needs sign-off. */
+  requestSignoff(actor: Actor, ref: string, input: In<typeof S.RequestSignoff>) {
+    this.need(actor, 'write');
+    return tx(this.db, () => {
+      const { row, project } = this.issueRow(actor, ref);
+      this.requireRole(actor, project.id, 'developer', 'request sign-off');
+      const key = `${row.project_key}-${row.number}`;
+      if (row.status === 'closed') throw conflict('ISSUE_CLOSED', `${key} is closed`, 'Reopen it first if there is more to do.');
+      const st = this.signoffState(row, this.cycleStart(row));
+      if (!st.required)
+        throw conflict('SIGNOFF_NOT_REQUIRED', `${key} doesn't need sign-off`, `${project.key} asks for sign-off only on issues with certain tags or categories (get_project: signoff). Resolve it as usual.`);
+      if (st.state === 'approved') throw conflict('ALREADY_SIGNED_OFF', `${st.latest!.decided_by} already signed off ${key}`, 'Go ahead and resolve or close it.');
+      if (st.state === 'pending')
+        throw conflict('SIGNOFF_PENDING', `${st.latest!.requested_by} already asked for sign-off on ${key}`, 'Wait for a person to decide it; it shows in their Waiting on you.', {
+          requested_by: st.latest!.requested_by, requested_at: st.latest!.requested_at,
+        });
+      const now = this.ts();
+      const id = Number(
+        this.db.prepare('INSERT INTO signoffs (issue_id, requested_by, action, note, requested_at) VALUES (?, ?, ?, ?, ?)').run(row.id, actor.id, input.action, input.note, now).lastInsertRowid,
+      );
+      this.event(actor, project.id, row.id, 'signoff_requested', 'signoff', null, actor.username, { signoff_id: id, action: input.action, note: input.note });
+      const who = this.signoffApprovers(project.id).filter((u) => u.id !== actor.id).map((u) => `@${u.username}`);
+      const note = input.note.trim() ? ` "${input.note.trim().replace(/\s+/g, ' ').slice(0, 280)}${input.note.trim().length > 280 ? '…' : ''}"` : '';
+      this.signoffNotice(actor, key, `Sign-off needed to ${input.action} ${key} (${st.reason}), asked by ${actor.username}.${note}${who.length ? ` ${who.join(' ')}: approve or decline it on the issue page.` : ''}`);
+      this.touchUpdated(row.id);
+      return this.getIssue(actor, String(row.id));
+    });
+  }
+
+  /** A person approves or declines an issue's sign-off. Approving needs no request first; declining needs one. */
+  decideSignoff(actor: Actor, ref: string, input: In<typeof S.DecideSignoff>) {
+    this.need(actor, 'write');
+    return tx(this.db, () => {
+      const { row, project } = this.issueRow(actor, ref);
+      const key = `${row.project_key}-${row.number}`;
+      if (!this.canSignOff(actor, project.id))
+        throw forbidden(
+          actor.kind === 'agent' ? "Agents can't sign off, whatever their role: a person has to" : `Only a project manager or administrator can sign off ${project.key} issues`,
+          actor.kind === 'agent' ? 'Ask for it with request_signoff; it shows in the approvers\' Waiting on you.' : 'Ask a project manager.',
+        );
+      const st = this.signoffState(row, this.cycleStart(row));
+      if (!st.required) throw conflict('SIGNOFF_NOT_REQUIRED', `${key} doesn't need sign-off`, `${project.key} asks for sign-off only on issues with certain tags or categories.`);
+      if (st.state === 'approved') throw conflict('ALREADY_SIGNED_OFF', `${st.latest!.decided_by} already signed off ${key}`, 'Nothing to decide.');
+      if (st.state !== 'pending' && input.verdict === 'decline')
+        throw conflict('NO_SIGNOFF_REQUEST', `Nobody has asked for sign-off on ${key}`, 'Decline a request once someone asks; to stop the work, comment or change its status instead.');
+      const now = this.ts();
+      const outcome = input.verdict === 'approve' ? 'approved' : 'declined';
+      let id: number;
+      let requester: number;
+      if (st.state === 'pending') {
+        id = st.latest!.id;
+        requester = (this.db.prepare('SELECT requested_by FROM signoffs WHERE id = ?').get(id) as Row).requested_by;
+        this.db.prepare('UPDATE signoffs SET decided_by = ?, outcome = ?, decision_note = ?, decided_at = ? WHERE id = ?').run(actor.id, outcome, input.note, now, id);
+      } else {
+        requester = actor.id;
+        id = Number(
+          this.db
+            .prepare('INSERT INTO signoffs (issue_id, requested_by, action, requested_at, decided_by, outcome, decision_note, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(row.id, actor.id, 'resolve', now, actor.id, outcome, input.note, now).lastInsertRowid,
+        );
+      }
+      this.event(actor, project.id, row.id, 'signoff_decided', 'signoff', null, outcome, { signoff_id: id, verdict: input.verdict, note: input.note });
+      if (requester !== actor.id) {
+        const asker = (this.db.prepare('SELECT username FROM users WHERE id = ?').get(requester) as Row).username;
+        const note = input.note.trim() ? `: "${input.note.trim().replace(/\s+/g, ' ').slice(0, 280)}"` : '.';
+        this.signoffNotice(actor, key, `@${asker} sign-off on ${key} ${outcome} by ${actor.username}${note}`);
+      }
+      this.touchUpdated(row.id);
+      return this.getIssue(actor, String(row.id));
+    });
+  }
+
+  /**
+   * What waits on the actor, across the projects they can see: sign-offs they can approve, issues in feedback they
+   * reported or handle, reviews they could do in projects they manage, and unread @mentions. Never anything they can't see.
+   */
+  waitingOnMe(actor: Actor, q: In<typeof S.WaitingQuery>) {
+    this.need(actor, 'read');
+    const roles = this.roles(actor);
+    let ids = [...roles.keys()];
+    if (q.project) ids = [this.projectByKey(actor, q.project).id];
+    const marks = (a: unknown[]) => a.map(() => '?').join(',') || 'NULL';
+    const brief = (r: Row) => ({ key: `${r.project_key}-${r.number}`, project: r.project_key as string, summary: r.summary as string, status: r.status as Status });
+
+    const canApprove = ids.filter((id) => this.canSignOff(actor, id));
+    const signoffs = (
+      this.db
+        .prepare(
+          `SELECT i.id, i.number, i.summary, i.status, p.key AS project_key, s.id AS signoff_id, s.action, s.note, s.requested_at, u.username AS requested_by
+           FROM signoffs s JOIN issues i ON i.id = s.issue_id JOIN projects p ON p.id = i.project_id JOIN users u ON u.id = s.requested_by
+           WHERE s.decided_at IS NULL AND i.project_id IN (${marks(canApprove)}) ORDER BY s.requested_at LIMIT ?`,
+        )
+        .all(...canApprove, q.limit) as Row[]
+    ).map((r) => ({ ...brief(r), signoff_id: r.signoff_id as number, action: r.action as string, note: r.note as string, requested_by: r.requested_by as string, requested_at: r.requested_at as string }));
+
+    const feedback = (
+      this.db
+        .prepare(
+          `SELECT i.id, i.number, i.summary, i.status, i.reporter_id, i.handler_id, COALESCE(i.status_changed_at, i.created_at) AS since, p.key AS project_key
+           FROM issues i JOIN projects p ON p.id = i.project_id
+           WHERE i.status = 'feedback' AND i.project_id IN (${marks(ids)}) AND (i.reporter_id = ? OR i.handler_id = ?) ORDER BY since LIMIT ?`,
+        )
+        .all(...ids, actor.id, actor.id, q.limit) as Row[]
+    ).map((r) => ({ ...brief(r), as: r.handler_id === actor.id ? ('handler' as const) : ('reporter' as const), since: r.since as string }));
+
+    const managed = ids.filter((id) => (roles.get(id) ?? 0) >= ROLES.manager);
+    const reviews = (
+      this.db
+        .prepare(
+          `SELECT i.id, i.number, i.summary, i.status, p.key AS project_key, rv.request_note, rv.requested_at, u.username AS requested_by
+           FROM issues i JOIN projects p ON p.id = i.project_id JOIN reviews rv ON rv.issue_id = i.id AND rv.decided_at IS NULL JOIN users u ON u.id = rv.requested_by
+           WHERE i.status = 'review' AND i.project_id IN (${marks(managed)}) AND rv.requested_by <> ? AND COALESCE(rv.author_handler_id, 0) <> ?
+             AND (i.claim_user_id IS NULL OR i.claim_user_id = ? OR i.claim_expires_at <= ?)
+           ORDER BY rv.requested_at LIMIT ?`,
+        )
+        .all(...managed, actor.id, actor.id, actor.id, this.ts(), q.limit) as Row[]
+    ).map((r) => ({ ...brief(r), note: r.request_note as string, requested_by: r.requested_by as string, requested_at: r.requested_at as string }));
+
+    const mentions = this.chat
+      .inbox(actor, { limit: 100 })
+      .mentions.filter((m) => m.unread)
+      .slice(0, q.limit)
+      .map((m) => ({ id: m.id, channel: m.channel, parent_id: m.parent_id, author: m.author.username, body: m.body.length > 280 ? m.body.slice(0, 280) + '…' : m.body, created_at: m.created_at }));
+
+    const counts = { signoffs: signoffs.length, feedback: feedback.length, reviews: reviews.length, mentions: mentions.length };
+    return { signoffs, feedback, reviews, mentions, counts, total: counts.signoffs + counts.feedback + counts.reviews + counts.mentions };
   }
 
   // ---------------------------------------------------------------- review
@@ -1494,7 +1962,7 @@ export class Service {
     row: Row,
     project: Row,
     verdict: 'approve' | 'request_changes',
-    input: { note: string; resolution?: In<typeof S.Transition>['resolution']; fixed_version?: string; commit_sha?: string; duplicate_of?: string },
+    input: { note: string; resolution?: In<typeof S.Transition>['resolution']; fixed_version?: string; commit_sha?: string; duplicate_of?: string; override_reason?: string },
   ) {
     const key = `${row.project_key}-${row.number}`;
     const authors = this.reviewAuthors(row);
@@ -1526,8 +1994,12 @@ export class Service {
     this.event(actor, project.id, row.id, 'review_submitted', 'review', null, outcome, { review_id: reviewId, verdict, note: input.note });
     if (verdict === 'approve') {
       const resolution = input.resolution ?? (['open', 'reopened'].includes(row.resolution) ? 'fixed' : row.resolution);
-      return this.moveStatus(actor, row, project, { status: 'resolved', resolution: input.resolution, fixed_version: input.fixed_version, commit_sha: input.commit_sha, duplicate_of: input.duplicate_of }, {
+      return this.moveStatus(actor, row, project, {
+        status: 'resolved', resolution: input.resolution, fixed_version: input.fixed_version, commit_sha: input.commit_sha, duplicate_of: input.duplicate_of,
+        override_reason: input.override_reason,
+      }, {
         clearClaim: true,
+        approving: true,
         chatLine: `${key} approved by ${actor.username} and resolved as ${String(resolution).replace(/_/g, ' ')}.`,
       });
     }

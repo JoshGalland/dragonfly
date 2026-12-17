@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   DOC_KINDS, LINK_TYPES, NOTE_KINDS, TEST_KINDS, TEST_RESULTS, PRIORITIES, REPRODUCIBILITY, RESOLUTIONS, REVIEW_VERDICTS, ROLE_NAMES, SCOPES, SEVERITIES, STATUSES,
-  USER_KINDS, WIP_MODES, WIP_STATUSES,
+  USER_KINDS, WIP_MODES, WIP_STATUSES, DONE_MODES, DONE_RULES, SIGNOFF_VERDICTS,
 } from './enums.js';
 
 const text = (max: number) => z.string().max(max);
@@ -54,6 +54,31 @@ export const WorkingAgreement = z.object({
   no_go_areas: text(AGREEMENT_MAX).optional().describe('What agents must not touch or do (Markdown)'),
 });
 
+const tagName = z.string().trim().min(1).max(50);
+/** Where a Definition of Done rule applies: every issue (both lists empty), or issues with any of these tags or categories. */
+const DoneRuleSetting = z.union([
+  z.boolean(),
+  z.object({
+    enabled: z.boolean().default(true),
+    tags: z.array(tagName).max(50).optional().describe('Only issues with any of these tags (with categories: either matches)'),
+    categories: z.array(name).max(50).optional().describe('Only issues in any of these categories'),
+  }),
+]);
+export const DoneSettings = z.object({
+  mode: z
+    .enum(DONE_MODES)
+    .optional()
+    .describe('off: nothing is checked. warn (default): resolving as fixed succeeds with a warning per failing rule. enforce: resolving as fixed, or approving a review that would resolve, is refused (409 DONE_RULES_FAILING) until every rule passes; a person who manages the project can override with override_reason'),
+  rules: z
+    .partialRecord(z.enum(DONE_RULES), DoneRuleSetting)
+    .optional()
+    .describe(`Rules to switch on (true, or {tags, categories} to apply only to some issues) or off (false); others are kept. Rules: ${DONE_RULES.join(', ')}`),
+});
+export const SignoffSettings = z.object({
+  tags: z.array(tagName).max(50).optional().describe("Issues with any of these tags need a person's sign-off before an agent resolves or closes them (replaces the list)"),
+  categories: z.array(name).max(50).optional().describe('The same, for issues in any of these categories (replaces the list)'),
+});
+
 export const UpdateProject = z.object({
   name: name.optional(),
   description: text(5000).optional(),
@@ -65,6 +90,8 @@ export const UpdateProject = z.object({
     .describe('warn (default): moving past a limit succeeds with a warning. enforce: agents are refused (claims, next_issue, transitions into a full column); people still get only a warning, so they can move a card in an emergency'),
   require_ready: z.boolean().optional().describe('When true, next_issue hands out only Ready issues: acceptance criteria present, no open blockers, not in feedback'),
   working_agreement: WorkingAgreement.optional().describe('Set any of the three parts; omitted parts are kept (manager)'),
+  done: DoneSettings.optional().describe('Definition of Done checked by the server: mode and rules (manager)'),
+  signoff: SignoffSettings.optional().describe("Tags and categories whose issues need a person's sign-off (manager)"),
 });
 
 export const SetMember = z.object({ username, role: z.enum(ROLE_NAMES) });
@@ -129,6 +156,7 @@ export const Transition = z.object({
   fixed_version: name.optional(),
   commit_sha: sha.optional(),
   note: text(50000).optional(),
+  override_reason: text(2000).optional().describe('Only for a person who manages the project, where the Definition of Done is enforced: resolve although rules fail, recording why'),
   expected_revision: z.number().int().optional(),
 });
 
@@ -198,9 +226,27 @@ export const SubmitReview = z
     resolution: z.enum(RESOLUTIONS).optional().describe('For approve; defaults to "fixed"'),
     fixed_version: name.optional().describe('For approve'),
     commit_sha: sha.optional().describe('For approve: the commit that was reviewed'),
+    override_reason: text(2000).optional().describe('Only for a person who manages the project, where the Definition of Done is enforced: resolve although rules fail, recording why'),
     expected_revision: z.number().int().optional(),
   })
   .refine((r) => r.verdict !== 'request_changes' || r.note.trim().length > 0, { message: 'say what must change', path: ['note'] });
+
+export const RequestSignoff = z.object({
+  action: z.enum(['resolve', 'close']).default('resolve').describe('What needs approving: resolving or closing the issue'),
+  note: text(20000).default('').describe('What to look at and why it is ready: the change, its risk, and how it was tested'),
+});
+
+export const DecideSignoff = z
+  .object({
+    verdict: z.enum(SIGNOFF_VERDICTS).describe('approve (an agent may then resolve or close the issue) or decline (it may not; say why)'),
+    note: text(20000).default('').describe('Why; required to decline'),
+  })
+  .refine((r) => r.verdict !== 'decline' || r.note.trim().length > 0, { message: 'say why it is declined', path: ['note'] });
+
+export const WaitingQuery = z.object({
+  project: z.string().optional().describe('Only this project'),
+  limit: z.number().int().min(1).max(200).default(50).describe('Most items per section'),
+});
 
 export const Release = z.object({ note: text(50000).optional().describe('Handoff note for whoever picks it up next') });
 
