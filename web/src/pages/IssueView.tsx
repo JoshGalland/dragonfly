@@ -1,15 +1,16 @@
 import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, on, onCleanup, type JSX } from 'solid-js';
 import { A, useLocation, useParams } from '@solidjs/router';
 import {
-  Bell, BellOff, Bot, ChevronLeft, CircleDashed, GitBranch, History, Link2, ListChecks, Lock, MessagesSquare, Paperclip, Pencil, Plus, Repeat,
-  ScanEye, TriangleAlert, X,
+  Bell, BellOff, Bot, Check, ChevronLeft, CircleDashed, GitBranch, History, Link2, ListChecks, Lock, MessagesSquare, Paperclip, Pencil, Plus, Repeat,
+  ScanEye, ShieldCheck, TriangleAlert, X,
 } from 'lucide-solid';
 import { createUploads, filesFrom, type Attachment } from '../lib/attachments';
 import { AttachButtons, AttachmentList, UploadTray, createDropTarget } from '../components/Attachments';
 import {
   api, enc, ApiError, LINK_TYPES, NOTE_KINDS, PRE_WORK_STATUSES, PRIORITIES, REPRODUCIBILITY, RESOLUTIONS, ROLE_LEVEL, SEVERITIES,
-  type IssueDetail, type Note, type Project, type Status, type Timeline as TimelineT, type TimelineItem,
+  type DoneRule, type IssueDetail, type Note, type Project, type Status, type Timeline as TimelineT, type TimelineItem,
 } from '../lib/api';
+import { waiting } from '../lib/waiting';
 import { messageLink, type Message as ChatMessage } from '../lib/chat';
 import { chat } from '../lib/chatStore';
 import { ago, dateTime, label, timeLeft } from '../lib/format';
@@ -41,7 +42,7 @@ export function IssueView() {
   );
   const project = safe(projectRes);
 
-  const [sheet, setSheet] = createSignal<null | 'status' | 'link' | 'request-review' | 'review'>(null);
+  const [sheet, setSheet] = createSignal<null | 'status' | 'link' | 'request-review' | 'review' | 'signoff-request' | 'signoff-approve' | 'signoff-decline'>(null);
   const [nextStatus, setNextStatus] = createSignal<Status | null>(null);
 
   const i = () => issue.latest;
@@ -68,8 +69,12 @@ export function IssueView() {
   const canReview = () => !!i() && canWrite() && i()!.status === 'review' && can(i()!.project, 'developer') && !isAuthor();
   /** Warnings on a successful change: say what to do next. */
   const showWarnings = (d: IssueDetail) => {
-    for (const w of d.warnings ?? []) toast(w.code.startsWith('WIP') ? `${w.message}.` : `${w.message}. Record the test that proves the fix.`, 'info');
+    for (const w of d.warnings ?? [])
+      toast(['NO_TEST_RUN', 'TESTS_FAILING', 'TESTS_NOT_VERIFIED'].includes(w.code) ? `${w.message}. Record the test that proves the fix.` : `${w.message}.`, 'info');
   };
+  /** Sign-off: people who manage the project decide it; developers (agents mostly) ask for it. */
+  const canAskSignoff = () =>
+    !!i() && canWrite() && can(i()!.project, 'developer') && i()!.status !== 'closed' && ['needed', 'declined'].includes(i()!.signoff.state);
 
   /** Fields edit in place for people whose role on the project allows updates (and whose token can write). */
   const canEdit = () => !!i() && can(i()!.project, 'updater');
@@ -207,6 +212,15 @@ export function IssueView() {
                   )}
                 </Show>
 
+                <SignoffBanner
+                  issue={it()}
+                  canAsk={canAskSignoff()}
+                  canDecide={canWrite() && it().can_sign_off}
+                  onAsk={() => setSheet('signoff-request')}
+                  onApprove={() => setSheet('signoff-approve')}
+                  onDecline={() => setSheet('signoff-decline')}
+                />
+
                 <Show when={it().claim}>
                   {(c) => (
                     <div class="flex items-center gap-3 rounded-2xl bg-surface px-4 py-3 shadow-card ring-1 ring-line">
@@ -239,6 +253,7 @@ export function IssueView() {
                   </div>
                   <aside class="flex min-w-0 flex-col gap-6" aria-label="Details">
                     <Readiness issue={it()} />
+                    <DoneChecklist issue={it()} />
                     <Details
                       issue={it()}
                       project={project()}
@@ -292,6 +307,7 @@ export function IssueView() {
                   toast(`${d.key} is now ${label(d.status).toLowerCase()}`);
                   // e.g. resolved as fixed with no passing test: the change stands, but say so.
                   showWarnings(d);
+                  void waiting.refresh();
                 }}
                 onReload={refetch}
               />
@@ -306,8 +322,21 @@ export function IssueView() {
                   setSheet(null);
                   toast(what);
                   showWarnings(d);
+                  void waiting.refresh();
                 }}
                 onReload={refetch}
+              />
+              <SignoffSheet
+                open={sheet() === 'signoff-request' || sheet() === 'signoff-approve' || sheet() === 'signoff-decline'}
+                mode={sheet() === 'signoff-approve' ? 'approve' : sheet() === 'signoff-decline' ? 'decline' : 'request'}
+                issue={it()}
+                onClose={() => setSheet(null)}
+                onDone={(d, what) => {
+                  mutate(d);
+                  setSheet(null);
+                  toast(what);
+                  void waiting.refresh();
+                }}
               />
               <LinkSheet
                 open={sheet() === 'link'}
@@ -756,19 +785,21 @@ function TimelineEntry(props: { item: TimelineItem; project: string; onChange: (
   return (
     <Switch>
       <Match when={x().note}>{(n) => <NoteItem note={n()} project={props.project} onChange={props.onChange} />}</Match>
-      <Match when={x().event?.type.startsWith('review_') && x().event}>
+      <Match when={/^(review_|signoff_|done_overridden)/.test(x().event?.type ?? '') && x().event}>
         {(e) => (
-          <li class="flex gap-3 px-1 text-sm" data-timeline="review">
+          <li class="flex gap-3 px-1 text-sm" data-timeline={e().type.startsWith('review_') ? 'review' : 'signoff'}>
             <span class="flex w-9 shrink-0 justify-center pt-0.5" aria-hidden="true">
-              <ScanEye class="size-4 text-orange-600 dark:text-orange-300" />
+              <Show when={e().type.startsWith('review_')} fallback={<ShieldCheck class="size-4 text-violet-600 dark:text-violet-300" />}>
+                <ScanEye class="size-4 text-orange-600 dark:text-orange-300" />
+              </Show>
             </span>
             <div class="min-w-0 flex-1 text-ink-2">
               <p>
                 <span class="font-medium text-ink">{e().actor}</span> {describeEvent(e())}
               </p>
-              <Show when={e().data?.note}>
+              <Show when={e().data?.note || e().data?.reason}>
                 <div class="mt-1 rounded-xl bg-fill px-3 py-2 text-[15px] text-ink">
-                  <Markdown text={String(e().data!.note)} />
+                  <Markdown text={String(e().data!.note || e().data!.reason)} />
                 </div>
               </Show>
             </div>
@@ -995,6 +1026,14 @@ function describeEvent(e: IssueDetail['history'][number]): string {
       return e.new === 'approved' ? 'approved the work' : 'requested changes';
     case 'review_withdrawn':
       return 'withdrew the review request';
+    case 'signoff_requested':
+      return `asked for a person's sign-off${e.data?.action === 'close' ? ' to close it' : ''}`;
+    case 'signoff_decided':
+      return e.new === 'approved' ? (e.data?.implicit ? 'signed off by acting on it' : 'signed off') : 'declined the sign-off';
+    case 'done_overridden':
+      return `resolved it although Definition of Done rules failed (${e.new})`;
+    case 'project_updated':
+      return `changed the project's ${label(e.field).toLowerCase()}`;
     default:
       return testEventText(e) ?? label(e.type).toLowerCase();
   }
@@ -1173,6 +1212,7 @@ function TransitionSheet(props: {
   const [fixedVersion, setFixedVersion] = createSignal('');
   const [commit, setCommit] = createSignal('');
   const [note, setNote] = createSignal('');
+  const [override, setOverride] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
   const target = () => to() ?? props.initial ?? props.issue.allowed_transitions[0] ?? null;
@@ -1186,6 +1226,7 @@ function TransitionSheet(props: {
     setFixedVersion('');
     setCommit('');
     setNote('');
+    setOverride('');
     setError(null);
   };
   const close = () => {
@@ -1208,6 +1249,7 @@ function TransitionSheet(props: {
       }
       if (t === 'assigned' && handler()) body.handler = handler();
       if (note().trim()) body.note = note().trim();
+      if (done() && override().trim()) body.override_reason = override().trim();
       const d = await api.post<IssueDetail>(`/issues/${enc(props.issue.key)}/transition`, body);
       reset();
       props.onDone(d);
@@ -1303,6 +1345,9 @@ function TransitionSheet(props: {
         >
           <TextArea id="t-note" value={note()} onInput={(e) => setNote(e.currentTarget.value)} placeholder="Why the change?" />
         </Field>
+        <Show when={done() && (overrideOffered(error(), props.issue) || override())}>
+          <OverrideField value={override()} onInput={setOverride} />
+        </Show>
         <Show when={error()}>
           <Conflict
             error={error()}
@@ -1331,10 +1376,12 @@ function ReviewSheet(props: {
   const [note, setNote] = createSignal('');
   const [fixedVersion, setFixedVersion] = createSignal('');
   const [commit, setCommit] = createSignal('');
+  const [override, setOverride] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
   const reset = () => {
     setVerdict('approve');
+    setOverride('');
     setNote('');
     setFixedVersion('');
     setCommit('');
@@ -1360,6 +1407,7 @@ function ReviewSheet(props: {
         if (verdict() === 'approve') {
           if (fixedVersion()) body.fixed_version = fixedVersion();
           if (commit().trim()) body.commit_sha = commit().trim();
+          if (override().trim()) body.override_reason = override().trim();
         }
         d = await api.post<IssueDetail>(`/issues/${key}/review/submit`, body);
         what = verdict() === 'approve' ? `Approved: ${props.issue.key} is resolved` : `Changes requested: ${props.issue.key} is back with ${d.handler ?? 'its handler'}`;
@@ -1450,6 +1498,9 @@ function ReviewSheet(props: {
         >
           <TextArea id="r-note" value={note()} onInput={(e) => setNote(e.currentTarget.value)} />
         </Field>
+        <Show when={approving() && (overrideOffered(error(), props.issue) || override())}>
+          <OverrideField value={override()} onInput={setOverride} />
+        </Show>
         <Show when={error()}>
           <Conflict
             error={error()}
@@ -1514,5 +1565,247 @@ function LinkSheet(props: { open: boolean; issue: IssueDetail; onClose: () => vo
         </Show>
       </form>
     </Sheet>
+  );
+}
+
+const RULE_LABELS: Record<DoneRule, string> = {
+  tests_verified: 'Tests verified',
+  commit_recorded: 'Commit recorded',
+  reviewed: 'Reviewed by someone else',
+  docs_linked: 'Docs linked',
+};
+
+/** The project's Definition of Done, checked by the server against this issue: one line per rule that applies. */
+function DoneChecklist(props: { issue: IssueDetail }) {
+  const d = () => props.issue.done;
+  return (
+    <Show when={d() && d().mode !== 'off' && d().rules.length}>
+      <section aria-label="Definition of Done" data-done={d().ok ? 'ok' : 'failing'} class="rounded-2xl bg-surface px-4 py-3 shadow-card ring-1 ring-line">
+        <div class="flex items-baseline justify-between gap-2">
+          <p class="text-[15px] font-semibold">Definition of Done</p>
+          <span class="text-xs text-ink-3">{d().mode === 'enforce' ? 'Enforced' : 'Warns'}</span>
+        </div>
+        <ul class="mt-2 flex flex-col gap-1.5">
+          <For each={d().rules}>
+            {(r) => (
+              <li class="flex gap-2 text-sm" data-rule={r.rule} data-ok={r.ok ? 'yes' : 'no'}>
+                <Show when={r.ok} fallback={<X class="mt-0.5 size-4 shrink-0 text-red-600 dark:text-red-300" aria-label="Not met" />}>
+                  <Check class="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-300" aria-label="Met" />
+                </Show>
+                <span class="min-w-0">
+                  <span class="font-medium text-ink">{RULE_LABELS[r.rule]}</span>
+                  <span class="block text-ink-3">{r.detail}</span>
+                </span>
+              </li>
+            )}
+          </For>
+        </ul>
+        <Show when={!d().ok && !['resolved', 'closed'].includes(props.issue.status)}>
+          <p class="mt-2 text-xs text-ink-3">
+            {d().mode === 'enforce' ? 'Resolving as fixed is refused until every rule passes.' : 'Resolving as fixed still works, with a warning.'}
+          </p>
+        </Show>
+      </section>
+    </Show>
+  );
+}
+
+/** Whether a person needs to sign off, and where it stands; approve and decline for people who manage the project. */
+function SignoffBanner(props: {
+  issue: IssueDetail;
+  canAsk: boolean;
+  canDecide: boolean;
+  onAsk: () => void;
+  onApprove: () => void;
+  onDecline: () => void;
+}) {
+  const s = () => props.issue.signoff;
+  const latest = () => s().latest;
+  const open = () => !['resolved', 'closed'].includes(props.issue.status);
+  return (
+    <Show when={s() && (s().required || latest()) && (open() || latest())}>
+      <section
+        aria-label="Sign-off"
+        data-signoff={s().state}
+        class={cx(
+          'flex gap-3 rounded-2xl px-4 py-3 ring-1',
+          s().state === 'approved'
+            ? 'bg-emerald-50 ring-emerald-200 dark:bg-emerald-400/10 dark:ring-emerald-400/30'
+            : 'bg-violet-50 ring-violet-200 dark:bg-violet-400/10 dark:ring-violet-400/30',
+        )}
+      >
+        <ShieldCheck class="mt-0.5 size-5 shrink-0 text-violet-700 dark:text-violet-300" aria-hidden="true" />
+        <div class="min-w-0 flex-1 text-[15px]">
+          <Switch>
+            <Match when={s().state === 'needed'}>
+              <p>
+                <span class="font-semibold">Needs a person's sign-off</span> ({s().reason}). Agents can't resolve or close it until someone who manages{' '}
+                {props.issue.project} approves.
+              </p>
+            </Match>
+            <Match when={s().state === 'pending' && latest()}>
+              {(l) => (
+                <p>
+                  <span class="font-semibold">Sign-off requested.</span> {l().requested_by} asked{' '}
+                  <span title={dateTime(l().requested_at)}>{ago(l().requested_at, now())}</span> to {l().action} it ({s().reason}).
+                </p>
+              )}
+            </Match>
+            <Match when={s().state === 'approved' && latest()}>
+              {(l) => (
+                <p>
+                  <span class="font-semibold">Signed off</span> by {l().decided_by}
+                  {l().implicit ? ` when ${l().action === 'close' ? 'closing' : 'resolving'} it` : ''}{' '}
+                  <span title={dateTime(l().decided_at!)}>{ago(l().decided_at!, now())}</span>.
+                </p>
+              )}
+            </Match>
+            <Match when={s().state === 'declined' && latest()}>
+              {(l) => (
+                <p>
+                  <span class="font-semibold">Sign-off declined</span> by {l().decided_by}{' '}
+                  <span title={dateTime(l().decided_at!)}>{ago(l().decided_at!, now())}</span>.
+                </p>
+              )}
+            </Match>
+          </Switch>
+          <Show when={latest()?.note && s().state === 'pending'}>
+            <div class="mt-1.5">
+              <Markdown text={latest()!.note} />
+            </div>
+          </Show>
+          <Show when={latest()?.decision_note && s().state !== 'pending' && !latest()!.implicit}>
+            <div class="mt-1.5">
+              <Markdown text={latest()!.decision_note} />
+            </div>
+          </Show>
+          <Show when={open() && ((props.canDecide && s().state !== 'approved') || props.canAsk)}>
+            <div class="mt-2 flex flex-wrap gap-2">
+              <Show when={props.canDecide && s().required && s().state !== 'approved'}>
+                <Button size="sm" variant="primary" onClick={props.onApprove}>
+                  Approve
+                </Button>
+              </Show>
+              <Show when={props.canDecide && s().state === 'pending'}>
+                <Button size="sm" onClick={props.onDecline}>
+                  Decline
+                </Button>
+              </Show>
+              <Show when={props.canAsk && !props.canDecide}>
+                <Button size="sm" onClick={props.onAsk}>
+                  Request sign-off
+                </Button>
+              </Show>
+            </div>
+          </Show>
+        </div>
+      </section>
+    </Show>
+  );
+}
+
+/** Ask for sign-off, or (people who manage the project) approve or decline it. */
+function SignoffSheet(props: { open: boolean; mode: 'request' | 'approve' | 'decline'; issue: IssueDetail; onClose: () => void; onDone: (d: IssueDetail, what: string) => void }) {
+  const [note, setNote] = createSignal('');
+  const [close, setClose] = createSignal(false);
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal<unknown>(null);
+  const reset = () => {
+    setNote('');
+    setClose(false);
+    setError(null);
+  };
+  const dismiss = () => {
+    reset();
+    props.onClose();
+  };
+  const submit = async (e: SubmitEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const key = enc(props.issue.key);
+      const d =
+        props.mode === 'request'
+          ? await api.post<IssueDetail>(`/issues/${key}/signoff`, { note: note().trim(), action: close() ? 'close' : 'resolve' })
+          : await api.post<IssueDetail>(`/issues/${key}/signoff/decide`, { verdict: props.mode, note: note().trim() });
+      reset();
+      props.onDone(
+        d,
+        props.mode === 'request' ? 'Sign-off requested' : props.mode === 'approve' ? `Signed off ${props.issue.key}` : `Sign-off on ${props.issue.key} declined`,
+      );
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const title = () => (props.mode === 'request' ? `Request sign-off on ${props.issue.key}` : props.mode === 'approve' ? `Sign off ${props.issue.key}` : `Decline sign-off on ${props.issue.key}`);
+  return (
+    <Sheet
+      open={props.open}
+      onClose={dismiss}
+      title={title()}
+      footer={
+        <>
+          <Button onClick={dismiss}>Cancel</Button>
+          <Button type="submit" form="signoff-form" variant={props.mode === 'decline' ? 'danger' : 'primary'} busy={busy()} disabled={props.mode === 'decline' && !note().trim()}>
+            {props.mode === 'request' ? 'Request sign-off' : props.mode === 'approve' ? 'Approve' : 'Decline'}
+          </Button>
+        </>
+      }
+    >
+      <form id="signoff-form" onSubmit={submit} class="flex flex-col gap-4">
+        <p class="text-[15px] text-ink-2">
+          {props.mode === 'request'
+            ? `The people who manage ${props.issue.project} are told in the issue's chat thread. Until one approves, agents can't resolve or close it.`
+            : props.mode === 'approve'
+              ? 'Agents can then resolve or close it. The sign-off holds until the issue is reopened.'
+              : 'Agents still can’t resolve or close it. Say what must change; they can ask again after.'}
+        </p>
+        <Show when={props.mode !== 'request' && props.issue.signoff.latest?.note}>
+          <div class="rounded-xl bg-fill px-3 py-2 text-[15px]">
+            <p class="text-sm text-ink-2">
+              <span class="font-medium text-ink">{props.issue.signoff.latest!.requested_by}</span> asked
+            </p>
+            <Markdown text={props.issue.signoff.latest!.note} />
+          </div>
+        </Show>
+        <Show when={props.mode === 'request'}>
+          <Segmented
+            label="What needs approving"
+            value={close() ? 'close' : 'resolve'}
+            onChange={(v) => setClose(v === 'close')}
+            options={[
+              { value: 'resolve', label: 'Resolving it' },
+              { value: 'close', label: 'Closing it' },
+            ]}
+          />
+        </Show>
+        <Field
+          label={props.mode === 'request' ? 'What to check' : props.mode === 'approve' ? 'Note' : 'Why'}
+          id="s-note"
+          hint={props.mode === 'decline' ? 'Required. Markdown supported.' : 'Optional. Markdown supported.'}
+        >
+          <TextArea id="s-note" value={note()} onInput={(e) => setNote(e.currentTarget.value)} />
+        </Field>
+        <Show when={error()}>
+          <ErrorBox error={error()} />
+        </Show>
+      </form>
+    </Sheet>
+  );
+}
+
+/** After a Definition of Done refusal: people who manage the project may resolve anyway, with a reason that is recorded. */
+function overrideOffered(error: unknown, issue: IssueDetail) {
+  return error instanceof ApiError && error.code === 'DONE_RULES_FAILING' && issue.can_sign_off;
+}
+
+function OverrideField(props: { value: string; onInput: (v: string) => void }) {
+  return (
+    <Field label="Override reason" id="override-reason" hint="As a project manager you can resolve anyway. The reason is recorded in the issue's history.">
+      <TextArea id="override-reason" value={props.value} onInput={(e) => props.onInput(e.currentTarget.value)} placeholder="Why it's done although rules fail" />
+    </Field>
   );
 }

@@ -1,8 +1,9 @@
-import { For, Show, type ParentProps } from 'solid-js';
+import { For, Show, onMount, type ParentProps } from 'solid-js';
 import { A, useLocation } from '@solidjs/router';
-import { Activity, BookOpen, FolderKanban, LayoutList, MessagesSquare, Plus, Sparkles, SquareKanban, UserRound } from 'lucide-solid';
+import { Activity, BookOpen, FolderKanban, Inbox, LayoutList, MessagesSquare, Plus, Sparkles, SquareKanban, UserRound } from 'lucide-solid';
 import { store } from '../lib/store';
 import { chat } from '../lib/chatStore';
+import { waiting } from '../lib/waiting';
 import { Avatar, Toaster, cx } from './ui';
 import { Logo } from './Logo';
 
@@ -10,6 +11,8 @@ const NAV = [
   { href: '/', label: 'Issues', icon: LayoutList, match: (p: string) => p === '/' || p.startsWith('/issues') },
   { href: '/board', label: 'Board', icon: SquareKanban, match: (p: string) => p.startsWith('/board') },
   { href: '/chat', label: 'Chat', icon: MessagesSquare, match: (p: string) => p.startsWith('/chat'), badge: true },
+  // Phones reach it from the Account page (the tab bar is full).
+  { href: '/waiting', label: 'Waiting on you', icon: Inbox, match: (p: string) => p.startsWith('/waiting'), waiting: true, desktopOnly: true },
   { href: '/projects', label: 'Projects', icon: FolderKanban, match: (p: string) => p.startsWith('/projects') },
   // Phones reach Skills from the Projects page (the tab bar is full).
   { href: '/skills', label: 'Skills', icon: Sparkles, match: (p: string) => p.startsWith('/skills'), desktopOnly: true },
@@ -47,6 +50,25 @@ function chatBadge() {
   return null;
 }
 
+/** The number of things waiting on me (sign-offs, feedback, reviews, unread mentions). */
+export function WaitingCount(props: { class?: string }) {
+  return (
+    <Show when={waiting.total() > 0}>
+      <span class="sr-only">, {waiting.total()} waiting on you</span>
+      <span
+        class={cx(
+          'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-fill-strong px-1 text-[11px] leading-none font-semibold text-ink tabular-nums',
+          props.class ?? 'ml-auto',
+        )}
+        aria-hidden="true"
+        data-testid="waiting-count"
+      >
+        {waiting.total() > 99 ? '99+' : waiting.total()}
+      </span>
+    </Show>
+  );
+}
+
 function NavBadge(props: { phone?: boolean }) {
   return (
     <Show when={chatBadge()}>
@@ -80,6 +102,7 @@ function NavBadge(props: { phone?: boolean }) {
 
 export function Shell(props: ParentProps) {
   const loc = useLocation();
+  onMount(() => void waiting.refresh());
   /** Chat lays itself out edge to edge at full viewport height. */
   const bare = () => loc.pathname === '/chat' || loc.pathname.startsWith('/chat/');
   return (
@@ -116,6 +139,9 @@ export function Shell(props: ParentProps) {
                 {n.label}
                 <Show when={n.badge}>
                   <NavBadge />
+                </Show>
+                <Show when={n.waiting}>
+                  <WaitingCount />
                 </Show>
               </NavLink>
             )}

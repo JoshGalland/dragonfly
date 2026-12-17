@@ -1,5 +1,7 @@
 import { For, Show, createResource, createSignal } from 'solid-js';
-import { BookOpen, Check, ChevronRight, Copy, KeyRound, LogOut, Plus } from 'lucide-solid';
+import { A } from '@solidjs/router';
+import { BookOpen, Check, ChevronRight, Copy, Inbox, KeyRound, LogOut, Plus } from 'lucide-solid';
+import { WaitingCount } from '../components/Shell';
 import { api, SCOPES, type Token } from '../lib/api';
 import { ago, dateTime, label } from '../lib/format';
 import { authMode, signOut } from '../lib/auth';
@@ -65,6 +67,21 @@ export function Account() {
                     </span>
                   </Row>
                 </Group>
+                {/* Waiting on you is in the desktop sidebar; phones reach it from here. */}
+                <A
+                  href="/waiting"
+                  class="flex items-center gap-3 rounded-2xl bg-surface px-4 py-3 shadow-card ring-1 ring-line transition-colors hover:bg-fill/60 lg:hidden"
+                >
+                  <span class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-text">
+                    <Inbox class="size-4.5" aria-hidden="true" />
+                  </span>
+                  <span class="min-w-0 flex-1">
+                    <span class="block text-[15px] font-medium">Waiting on you</span>
+                    <span class="block truncate text-[13px] text-ink-3">Sign-offs, questions, reviews and mentions</span>
+                  </span>
+                  <WaitingCount class="" />
+                  <ChevronRight class="size-4.5 text-ink-3" aria-hidden="true" />
+                </A>
                 {/* Docs is in the desktop sidebar; phones reach it from here. rel="external": the docs are a separate static site. */}
                 <a
                   href="/docs/"

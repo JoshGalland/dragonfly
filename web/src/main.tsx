@@ -18,6 +18,7 @@ import { Account } from './pages/Account';
 import { Chat } from './pages/Chat';
 import { SkillNew, SkillView, Skills } from './pages/Skills';
 import { NotFound } from './pages/NotFound';
+import { WaitingPage } from './pages/Waiting';
 
 /** Backstop for anything a page throws while rendering: show the error, and try again on navigation or on request. */
 function PageError(props: { error: unknown; reset: () => void }) {
@@ -69,6 +70,7 @@ function App() {
       <Route path="/skills/new" component={SkillNew} />
       <Route path="/skills/:id" component={SkillView} />
       <Route path="/activity" component={ActivityFeed} />
+      <Route path="/waiting" component={WaitingPage} />
       <Route path="/account" component={Account} />
       <Route path="/auth/callback" component={Callback} />
       <Route path="*" component={NotFound} />

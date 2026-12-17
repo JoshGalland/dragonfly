@@ -75,9 +75,49 @@ export interface Issue {
   /** Set while the issue is in review. */
   review: { id: number; requested_by: string; requested_at: string; note: string } | null;
   verification: Verification;
+  /** The project's Definition of Done checked against this issue; mode off has no rules. */
+  done: DoneState;
+  /** Whether a person must approve before an agent resolves or closes it, and where that stands. */
+  signoff: SignoffState;
   allowed_transitions: Status[];
   created_at: string;
   updated_at: string;
+}
+export const DONE_RULES = ['tests_verified', 'commit_recorded', 'reviewed', 'docs_linked'] as const;
+export type DoneRule = (typeof DONE_RULES)[number];
+export type DoneMode = 'off' | 'warn' | 'enforce';
+export interface DoneState {
+  mode: DoneMode;
+  rules: { rule: DoneRule; ok: boolean; detail: string }[];
+  ok: boolean;
+}
+export interface Signoff {
+  id: number;
+  action: 'resolve' | 'close' | string;
+  requested_by: string;
+  requested_at: string;
+  note: string;
+  outcome: 'approved' | 'declined' | null;
+  decided_by: string | null;
+  decision_note: string;
+  decided_at: string | null;
+  implicit: boolean;
+}
+export interface SignoffState {
+  required: boolean;
+  /** e.g. "tag security" or "category Migration". */
+  reason: string | null;
+  state: 'not_required' | 'needed' | 'pending' | 'approved' | 'declined';
+  /** The latest sign-off since the issue was last reopened. */
+  latest: Signoff | null;
+}
+export interface Waiting {
+  signoffs: { key: string; project: string; summary: string; status: Status; signoff_id: number; action: string; note: string; requested_by: string; requested_at: string }[];
+  feedback: { key: string; project: string; summary: string; status: Status; as: 'reporter' | 'handler'; since: string }[];
+  reviews: { key: string; project: string; summary: string; status: Status; note: string; requested_by: string; requested_at: string }[];
+  mentions: { id: number; channel: string; parent_id: number | null; author: string; body: string; created_at: string }[];
+  counts: { signoffs: number; feedback: number; reviews: number; mentions: number };
+  total: number;
 }
 export interface Note {
   id: number;
@@ -166,6 +206,9 @@ export interface IssueDetail extends Issue {
   tests: IssueTest[];
   docs: IssueDoc[];
   reviews: Review[];
+  signoffs: Signoff[];
+  /** Whether you can approve or decline its sign-off (and override its Definition of Done): a person who manages the project. */
+  can_sign_off: boolean;
 }
 export interface Review {
   id: number;
@@ -236,6 +279,10 @@ export interface Project {
   working_agreement: WorkingAgreement;
   /** Skills that apply to the project: its own, and global ones it doesn't override. */
   skills: { id: number; name: string; description: string; scope: 'global' | 'project' }[];
+  /** The Definition of Done the server checks. */
+  done: { mode: DoneMode; rules: Record<DoneRule, { enabled: boolean; tags: string[]; categories: string[] }> };
+  /** Issues with these tags or categories need a person's sign-off; approvers are the people who can give it. */
+  signoff: { tags: string[]; categories: string[]; approvers: string[] };
 }
 export type WipMode = 'warn' | 'enforce';
 export interface Flow {

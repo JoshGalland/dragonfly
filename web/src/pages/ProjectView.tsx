@@ -1,7 +1,10 @@
 import { For, Show, createResource, createSignal, type JSX } from 'solid-js';
 import { A, useParams, useSearchParams } from '@solidjs/router';
 import { ChevronLeft, ChevronRight, Pencil, Plus, Rocket, Sparkles } from 'lucide-solid';
-import { api, enc, OPEN_STATUSES, ROLE_NAMES, SEVERITIES, STATUSES, type Project, type Status, type Summary, type VersionReport, type WipMode, type WorkingAgreement } from '../lib/api';
+import {
+  api, enc, DONE_RULES, OPEN_STATUSES, ROLE_NAMES, SEVERITIES, STATUSES, type DoneMode, type DoneRule, type Project, type Status, type Summary, type VersionReport, type WipMode,
+  type WorkingAgreement,
+} from '../lib/api';
 import { dateTime, label, plural } from '../lib/format';
 import { can, isAgent, store, toast } from '../lib/store';
 import { Avatar, Button, EmptyState, ErrorBox, Field, Group, Input, PageHeader, Row, Segmented, Select, Skeleton, StatusPill, TextArea, cx, opts, statusDot } from '../components/ui';
@@ -357,6 +360,7 @@ function Setup(props: { project: Project; onChange: (p: Partial<Project>) => voi
 
       <div class="flex flex-col gap-6">
         <FlowSettings project={props.project} manager={manager()} onChange={props.onChange} />
+        <QualitySettings project={props.project} manager={manager()} onChange={props.onChange} />
         <Group title="Versions">
           <For each={props.project.versions} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No versions yet</p>}>
             {(v) => (
@@ -710,5 +714,129 @@ function SkillLink(props: { skill: Project['skills'][number] }) {
       </span>
       <ChevronRight class="size-4 shrink-0 text-ink-3" aria-hidden="true" />
     </A>
+  );
+}
+
+const DONE_RULE_TEXT: Record<DoneRule, { label: string; hint: string }> = {
+  tests_verified: { label: 'Tests verified', hint: 'Every test of the issue passes, run since it was last reopened' },
+  commit_recorded: { label: 'Commit recorded', hint: 'A commit on the issue, or on a test run' },
+  reviewed: { label: 'Reviewed by someone else', hint: 'An approved review by someone who did not do the work' },
+  docs_linked: { label: 'Docs linked', hint: 'At least one documentation link' },
+};
+
+/** Comma-separated text to a list. */
+const splitList = (v: string) => v.split(',').map((x) => x.trim()).filter(Boolean);
+
+/**
+ * Quality gates: the Definition of Done the server checks (off, warn or enforce, and which rules) and the tags and
+ * categories whose issues need a person's sign-off. Everyone sees them; managers change them.
+ */
+function QualitySettings(props: { project: Project; manager: boolean; onChange: (p: Partial<Project>) => void }) {
+  const done = () => props.project.done;
+  const signoff = () => props.project.signoff;
+  const [busy, setBusy] = createSignal(false);
+  const [tags, setTags] = createSignal<string | null>(null);
+  const [cats, setCats] = createSignal<string | null>(null);
+  const tagText = () => tags() ?? signoff().tags.join(', ');
+  const catText = () => cats() ?? signoff().categories.join(', ');
+  const signoffDirty = () => tagText() !== signoff().tags.join(', ') || catText() !== signoff().categories.join(', ');
+  const save = async (body: Record<string, unknown>, what: string) => {
+    setBusy(true);
+    try {
+      const p = await api.patch<Project>(`/projects/${enc(props.project.key)}`, body);
+      props.onChange({ done: p.done, signoff: p.signoff });
+      setTags(null);
+      setCats(null);
+      toast(what);
+    } catch (e) {
+      toast(e instanceof Error ? `${e.message}${(e as any).hint ? `. ${(e as any).hint}` : ''}` : String(e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const scope = (r: DoneRule) => {
+    const x = done().rules[r];
+    const bits = [...x.tags.map((t) => `#${t}`), ...x.categories];
+    return bits.length ? `Only ${bits.join(', ')}` : '';
+  };
+  return (
+    <Group
+      title="Quality gates"
+      footer={
+        props.manager
+          ? 'Warn lets resolving as fixed through with a warning per failing rule; enforce refuses it (and approving a review that would resolve) until every rule passes. A person who manages the project can still resolve with a recorded reason. Agents can never sign off: a person approves issues with the sign-off tags or categories before an agent resolves or closes them.'
+          : 'Managers set the Definition of Done and what needs sign-off.'
+      }
+    >
+      <Row label="Definition of Done">
+        <Show
+          when={props.manager}
+          fallback={<span>{done().mode === 'off' ? 'Off' : done().mode === 'enforce' ? 'Enforced' : 'Warns'}</span>}
+        >
+          <Segmented
+            label="Definition of Done"
+            size="sm"
+            value={done().mode}
+            onChange={(v: DoneMode) =>
+              void save({ done: { mode: v } }, v === 'enforce' ? 'Resolving as fixed now needs every rule to pass' : v === 'warn' ? 'Failing rules now warn' : 'Definition of Done checks are off')
+            }
+            options={[
+              { value: 'off', label: 'Off' },
+              { value: 'warn', label: 'Warn' },
+              { value: 'enforce', label: 'Enforce' },
+            ]}
+          />
+        </Show>
+      </Row>
+      <For each={DONE_RULES}>
+        {(r) => (
+          <div class="flex min-h-11 items-center gap-3 px-4 py-2">
+            <span class="min-w-0 flex-1">
+              <label for={`dod-${r}`} class="block text-[15px]">
+                {DONE_RULE_TEXT[r].label}
+              </label>
+              <span class="block text-xs text-ink-3">{scope(r) || DONE_RULE_TEXT[r].hint}</span>
+            </span>
+            <input
+              id={`dod-${r}`}
+              type="checkbox"
+              class="size-5 shrink-0 accent-[var(--df-accent)]"
+              checked={done().rules[r].enabled}
+              disabled={!props.manager || busy()}
+              onChange={(e) => void save({ done: { rules: { [r]: e.currentTarget.checked } } }, `${DONE_RULE_TEXT[r].label}: ${e.currentTarget.checked ? 'on' : 'off'}`)}
+            />
+          </div>
+        )}
+      </For>
+      <form
+        aria-label="Sign-off"
+        class="flex flex-col gap-3 px-4 py-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save({ signoff: { tags: splitList(tagText()), categories: splitList(catText()) } }, 'Sign-off settings saved');
+        }}
+      >
+        <Field label="Sign-off needed for tags" id="signoff-tags" hint="Comma-separated, e.g. release, migration, security">
+          <Input id="signoff-tags" value={tagText()} onInput={(e) => setTags(e.currentTarget.value)} disabled={!props.manager} placeholder="None" />
+        </Field>
+        <Field
+          label="Sign-off needed for categories"
+          id="signoff-categories"
+          hint={props.project.categories.length ? `Comma-separated, from: ${props.project.categories.join(', ')}` : 'Add categories first'}
+        >
+          <Input id="signoff-categories" value={catText()} onInput={(e) => setCats(e.currentTarget.value)} disabled={!props.manager} placeholder="None" />
+        </Field>
+        <Show when={signoff().approvers.length}>
+          <p class="text-xs text-ink-3">Can sign off: {signoff().approvers.join(', ')}</p>
+        </Show>
+        <Show when={props.manager}>
+          <div class="flex justify-end">
+            <Button type="submit" size="sm" variant="primary" busy={busy()} disabled={!signoffDirty()}>
+              Save sign-off
+            </Button>
+          </div>
+        </Show>
+      </form>
+    </Group>
   );
 }
