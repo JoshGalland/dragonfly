@@ -31,6 +31,7 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly whoami` | Your user, scopes and roles |
 | `dfly projects` / `dfly project YT` | List projects / one project |
 | `dfly flow YT [--wip assigned=5,review=3,new=none] [--wip-mode warn\|enforce] [--require-ready on\|off]` | A project's [WIP limits](../workflow.md#wip-limits) and counts per column and its Ready gate; with options, change them (manager). `none` removes a limit |
+| `dfly gates YT [--done-mode off\|warn\|enforce] [--rule tests_verified=on,docs_linked=off] [--signoff-tags release,security] [--signoff-categories Migration]` | A project's [Definition of Done](../workflow.md#definition-of-done) and what needs [sign-off](../workflow.md#sign-off); with options, change them (manager). `--rule` switches rules on or off for every issue (scope a rule to tags or categories with `PATCH /projects/{key}`) |
 | `dfly search ["words"] [--project YT] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--ready \| --not-ready] [--limit 20]` | Search issues; the text (an argument or `--text`) is [full-text](api.md#full-text-search), best match first; `--ready` lists [Ready](../workflow.md#ready) issues, `--not-ready` the rest |
 | `dfly timeline YT-12 [--limit 100] [--cursor C] [--desc]` | Everything on an issue in time order: notes, changes, test runs, docs and its chat thread |
 | `dfly thread YT-12 ["reply"] [--key KEY] [--file F]...` | Get or start the issue's [chat thread](../chat.md#issue-threads); with text, reply in it |
@@ -39,13 +40,16 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly update YT-12 --json '{"priority":"high","expected_revision":3}'` | Update fields |
 | `dfly next [--project YT] [--tag t] [--exclude-tag t]... [--include-feedback] [--include-blocked] [--work \| --review] [--ttl 1800]` | Claim the most urgent unclaimed job; `job` in the result is `work` or `review` ([how](api.md#next-issue)). `--work` or `--review` asks for one kind only |
 | `dfly request-review YT-12 [--note "what changed and how it was tested"]` | Send your finished work to [review](../workflow.md#review); releases your claim |
-| `dfly approve YT-12 [--note ...] [--resolution fixed] [--commit SHA] [--version 0.3.2]` | Approve someone else's work in review: the issue is resolved |
+| `dfly approve YT-12 [--note ...] [--resolution fixed] [--commit SHA] [--version 0.3.2] [--override "why"]` | Approve someone else's work in review: the issue is resolved |
+| `dfly signoff YT-12 [--note "what to check"] [--close]` | Ask a person to approve resolving (or with `--close`, closing) an issue that needs sign-off |
+| `dfly approve-signoff YT-12 [--note ...]` / `dfly decline-signoff YT-12 --note "why"` | Decide a sign-off (people who manage the project) |
+| `dfly waiting [--project YT]` | What waits on you: sign-offs you can approve, `feedback` questions, reviews in projects you manage, unread mentions |
 | `dfly request-changes YT-12 --note "what must change"` | Send work in review back to its handler |
 | `dfly claim YT-12 [--ttl 1800]` | Claim or renew |
 | `dfly release YT-12 [--note "handoff"]` | Release your claim |
 | `dfly note YT-12 "text" [--kind analysis\|fix\|handoff\|comment] [--private] [--file F]...` | Add a note, with files attached (the text is optional when there are files) |
 | `dfly transition YT-12 confirmed [--note ...]` | Change status |
-| `dfly resolve YT-12 [--resolution fixed] [--commit SHA] [--version 0.3.2] [--note ...]` | Resolve |
+| `dfly resolve YT-12 [--resolution fixed] [--commit SHA] [--version 0.3.2] [--note ...] [--override "why"]` | Resolve. `--override`: a person who manages the project resolves although Definition of Done rules fail; the reason is recorded |
 | `dfly link YT-12 duplicate_of YT-3` | Link two issues |
 | `dfly test YT-12 --name "..." --result pass [--kind e2e] [--location path] [--command "..."] [--commit SHA] [--env ...] [--output-file log.txt] [--key ...]` | Record a test run |
 | `dfly tests YT-12` | Tests with every run and the verification state |

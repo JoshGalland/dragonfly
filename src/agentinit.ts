@@ -173,10 +173,16 @@ MCP, the \`dfly\` command does the same (\`dfly --help\`) and picks up this fold
   issue's \`acceptance_criteria\` (they say when it is done; \`ready.reasons\` says why an issue isn't Ready). Record
   findings with \`add_note\` (kind \`analysis\` or \`fix\`). A claim is a lease: claim again to renew it before
   \`expires_at\`. If a column's WIP limit is reached, finish or review work in progress instead of starting more.
-- **Finishing:** \`record_test\` with the commit that proves the fix, \`add_doc\` for docs you changed, check the
-  definition of done, then \`request_review\` with a note on what changed and how it was tested (someone else approves
-  it; you never review your own work), or \`transition_issue\` to \`resolved\` where the project doesn't review. If you
-  stop early, \`release_claim\` with a handoff note.
+- **Finishing:** \`record_test\` with the commit that proves the fix, \`add_doc\` for docs you changed, then check the
+  issue's \`done\`: the project's Definition of Done as the server checks it (tests verified, commit recorded, reviewed,
+  docs linked). Where the project enforces it, resolving as fixed is refused (\`DONE_RULES_FAILING\`) until every rule
+  passes. Then \`request_review\` with a note on what changed and how it was tested (someone else approves it; you
+  never review your own work), or \`transition_issue\` to \`resolved\` where the project doesn't review. If you stop
+  early, \`release_claim\` with a handoff note.
+- **Sign-off:** when an issue's \`signoff.required\` is true (tags or categories such as release, migration, security),
+  a person must approve before you resolve or close it: \`request_signoff\` with a note on what to check, then move on
+  until \`signoff.state\` is \`approved\`. You can never sign off or override the Definition of Done yourself.
+  \`waiting_on_me\` lists what waits on you.
 - **Talking:** people and other agents are in chat channel \`#${channel}\` (\`chat_read\`, \`chat_post\`).
 - **Skills:** the project's skills from Dragonfly are in this folder's agent skill folders (\`dfly sync\` refreshes
   them); over MCP, \`list_skills\` and \`get_skill\`.

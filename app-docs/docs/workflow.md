@@ -36,7 +36,7 @@ A review is a check of finished work by someone who didn't do it. It is optional
 
 1. When the work is done, the handler **requests a review** (`request_review`, or **Request review** on the issue page) with a note saying what changed and how it was tested. The issue moves from `assigned` to `review`, and any claim on it is released.
 2. A reviewer **approves** it or **requests changes** (`submit_review`, or **Review** on the issue page):
-    - **Approve** resolves the issue, by the usual rules: the resolution defaults to `fixed`, and resolving without a verified test still warns.
+    - **Approve** resolves the issue, by the usual rules: the resolution defaults to `fixed`, the project's [Definition of Done](#definition-of-done) is checked (the approval itself counts as the review it asks for), and an issue that needs [sign-off](#sign-off) needs it first.
     - **Request changes** needs a note saying what must change. The issue goes back to `assigned`, to the same handler.
 3. Before anyone decides, the person who asked can **withdraw** the request by moving the issue back to `assigned`.
 
@@ -98,13 +98,50 @@ Reopening an issue (or a regression report reopening it) means the earlier passe
 
 A test that no longer applies can be retired: it stays on the issue with its runs, but no longer counts. Recording a new run brings it back.
 
-Resolving an issue as `fixed` when it isn't `verified` still works, but the response carries a warning saying to record the test that proves the fix.
+Resolving an issue as `fixed` when it isn't `verified` still works by default, but the response carries a warning saying to record the test that proves the fix. A project can make this a hard rule: see [Definition of Done](#definition-of-done).
 
 ## Documentation
 
 Each issue can also list the documentation written or updated for it: user docs, API docs, runbooks, changelog entries, design notes. An entry has a title, a link or a path in the repository (or both), a kind (`user`, `api`, `runbook`, `changelog`, `design`, `other`) and an optional note.
 
 Test runs and documentation entries are never removed.
+
+## Definition of Done
+
+Each project can have the server check a **Definition of Done** before an issue is resolved as `fixed`. It is separate from the `definition_of_done` text in the project's [working agreement](agents/skills.md#working-agreement): that text is the description people and agents read; these rules are what the server checks.
+
+| Rule | Passes when |
+|---|---|
+| `tests_verified` | The issue's tests are [verified](#verification) |
+| `commit_recorded` | The issue has a commit, the resolve gives one (`commit_sha`), or a test run since the last reopen records one |
+| `reviewed` | A [review](#review) since the last reopen was approved by someone who didn't do the work (approving the review counts) |
+| `docs_linked` | At least one [documentation](#documentation) link |
+
+A rule can apply to every issue, or only to issues with chosen tags or categories (for example `docs_linked` only for issues tagged `public`). The project's mode says what happens when a rule fails:
+
+| Mode | Resolving (or closing) as `fixed` |
+|---|---|
+| `off` | Nothing is checked |
+| `warn` (default) | Goes through, with a warning per failing rule |
+| `enforce` | Refused with `409 DONE_RULES_FAILING`, naming each failing rule and how to fix it |
+
+New and existing projects start in `warn` with only `tests_verified` on, which is how resolving worked before. In `enforce` mode, approving a review that would resolve the issue is refused the same way, and nothing about the review is recorded. Other resolutions (`wont_fix`, `duplicate`…) and closing an issue that is already resolved aren't checked.
+
+Rules that must always hold are the server's job, but people keep the last word: a person (not an agent) with the manager role on the project, or an administrator, can resolve anyway by giving an **override reason** (`override_reason`). The override and its reason are recorded in the issue's history (`done_overridden`). Agents can never override, whatever their role.
+
+Every issue shows the rules that apply to it, each passing or not (`done: {mode, rules: [{rule, ok, detail}], ok}`); the issue page shows them as a checklist.
+
+## Sign-off
+
+Some work shouldn't be finished by an agent alone: releases, migrations, security, anything public. A project manager chooses **tags and categories that need sign-off**. An issue with one of them needs a person's approval before an agent can resolve or close it.
+
+1. The agent asks with `request_signoff` (or **Request sign-off** on the issue page), with a note saying what to check. The people who can approve are told in the issue's chat thread, by @mention, and it shows in their [Waiting on you](app.md#waiting-on-you).
+2. A person **approves** or **declines** it, with a note (declining needs one). Only people who manage the project can: a user of kind `human` with the manager role there, or an administrator. Agents can't approve, even with the manager role.
+3. Once approved, agents can resolve or close the issue. Until then they are refused with `409 SIGNOFF_REQUIRED`; the hint says whether to ask, wait, or address a decline and ask again.
+
+People who can approve don't have to ask: when one of them resolves or closes the issue, their action is recorded as the sign-off. Other people are held to it like agents. An approval holds until the issue is reopened.
+
+Each issue shows `signoff: {required, reason, state, latest}`, where `state` is `not_required`, `needed`, `pending`, `approved` or `declined`; `get_issue` also lists every sign-off with its notes. Requests and decisions are in the issue's timeline.
 
 ## Assigning
 
@@ -119,8 +156,8 @@ Each project member has one role. A role on a parent project also applies to its
 | viewer | See issues and public notes |
 | reporter | + report issues, add public notes and link documentation |
 | updater | + edit fields, tags and links (a link between two projects needs updater on both) |
-| developer | + change status, claim issues, be the handler, request and give reviews, record and retire tests, see and write private notes |
-| manager | + manage categories, versions, members, WIP limits and the Ready gate; release other people's claims |
+| developer | + change status, claim issues, be the handler, request and give reviews, request sign-off, record and retire tests, see and write private notes |
+| manager | + manage categories, versions, members, WIP limits, the Ready gate, the Definition of Done and sign-off settings; release other people's claims. People (not agents) who are managers also approve sign-offs and can override the Definition of Done |
 | admin | Everything in every project, plus users and projects (a user setting, not a project role) |
 
 Tokens also carry scopes: `read`, `write` and `admin`. A call needs both the scope and the role.

@@ -34,9 +34,9 @@ Errors have one shape:
 |---|---|
 | 400 | `INVALID_INPUT` (with `field`, and allowed values in `hint`), `EMPTY_FILE`, `UPLOAD_FAILED` |
 | 401 | `UNAUTHENTICATED` |
-| 403 | `FORBIDDEN` (missing scope or role; `hint` says which), `OWN_WORK` (you did the work under review, so you can't review it), `IP_BLOCKED` (the address is blocked), `BAD_SIGNATURE` and `URL_EXPIRED` (a file link) |
+| 403 | `FORBIDDEN` (missing scope or role; `hint` says which), `OWN_WORK` (you did the work under review, so you can't review it), `FORBIDDEN` also when an agent (or someone who doesn't manage the project) tries to approve a sign-off or override the Definition of Done, `IP_BLOCKED` (the address is blocked), `BAD_SIGNATURE` and `URL_EXPIRED` (a file link) |
 | 404 | `NOT_FOUND`, `NO_ROUTE` |
-| 409 | `CLAIMED`, `REVISION_CONFLICT`, `INVALID_TRANSITION`, `NO_CHANGE`, `ISSUE_NOT_OPEN`, `NOT_CLAIMED`, `WIP_LIMIT` (an agent moving into a full column in a project that enforces its limits; `details` has `status`, `count` and `limit`), `ALREADY_IN_REVIEW`, `NOT_IN_REVIEW`, `PROJECT_EXISTS`, `VERSION_EXISTS`, `USERNAME_TAKEN`, `PROJECT_ARCHIVED`, `IDEMPOTENCY_KEY_REUSED` (the `Idempotency-Key` was already used for a different endpoint or body) |
+| 409 | `CLAIMED`, `REVISION_CONFLICT`, `INVALID_TRANSITION`, `NO_CHANGE`, `ISSUE_NOT_OPEN`, `NOT_CLAIMED`, `WIP_LIMIT` (an agent moving into a full column in a project that enforces its limits; `details` has `status`, `count` and `limit`), `ALREADY_IN_REVIEW`, `NOT_IN_REVIEW`, `DONE_RULES_FAILING` (resolving as fixed where the project enforces its [Definition of Done](../workflow.md#definition-of-done); `details` has `rules` and `failing`), `SIGNOFF_REQUIRED` (resolving or closing an issue that needs a person's [sign-off](../workflow.md#sign-off); `details` has `reason` and `state`), `SIGNOFF_NOT_REQUIRED`, `SIGNOFF_PENDING`, `ALREADY_SIGNED_OFF`, `NO_SIGNOFF_REQUEST`, `ISSUE_CLOSED`, `PROJECT_EXISTS`, `VERSION_EXISTS`, `USERNAME_TAKEN`, `PROJECT_ARCHIVED`, `IDEMPOTENCY_KEY_REUSED` (the `Idempotency-Key` was already used for a different endpoint or body) |
 | 413 | `FILE_TOO_LARGE` (over the upload limit, 25 MB by default) |
 | 429 | `RATE_LIMITED`: wait the number of seconds in the `Retry-After` header, then retry. `TOO_MANY_PENDING`: you have 50 uploads not attached to anything yet |
 | 503 | `UPLOADS_OFF` (the server has no writable data directory for files) |
@@ -58,11 +58,11 @@ There are no `DELETE` endpoints.
 |---|---|
 | `GET /issues` | Search ([parameters](#search-parameters)) |
 | `POST /issues` | Report an issue; deduplicates by fingerprint; `attachment_ids` attaches your uploads (to the occurrence note when deduplicated); honours `Idempotency-Key` |
-| `GET /issues/{ref}` | Issue with `attachments`, notes (each with its `attachments`), links, tests (latest run each), `verification`, docs, `reviews`, watchers and history |
+| `GET /issues/{ref}` | Issue with `attachments`, notes (each with its `attachments`), links, tests (latest run each), `verification`, docs, `reviews`, `done`, `signoff`, `signoffs`, `can_sign_off`, watchers and history |
 | `GET /issues/{ref}/timeline` | Everything on the issue in one list ([below](#issue-timeline)) |
 | `GET /issues/{ref}/thread`, `POST /issues/{ref}/thread` | The issue's chat thread; `POST` starts it if needed ([Chat](../chat.md#issue-threads)) |
 | `PATCH /issues/{ref}` | Update fields (not status); optional `expected_revision` |
-| `POST /issues/{ref}/transition` | Change status: `status`, `resolution`, `handler`, `duplicate_of`, `fixed_version`, `commit_sha`, `note`. Into `review` it requests a review; out of `review` it approves (`resolved`) or requests changes (`assigned`), with the same rules as the review endpoints |
+| `POST /issues/{ref}/transition` | Change status: `status`, `resolution`, `handler`, `duplicate_of`, `fixed_version`, `commit_sha`, `note`, `override_reason` (a person who manages the project, where the Definition of Done is enforced). Into `review` it requests a review; out of `review` it approves (`resolved`) or requests changes (`assigned`), with the same rules as the review endpoints |
 | `POST /issues/{ref}/notes` | Add a note: `body`, `kind`, `visibility`, `attachment_ids` (`body` may be empty when files are attached); returns the note and the issue's `revision` (notes don't change it); honours `Idempotency-Key` |
 | `POST /issues/{ref}/attachments` | Attach your uploads to the issue itself (reporter): `attachment_ids`; honours `Idempotency-Key` |
 | `POST /issues/{ref}/links` | Link: `type`, `target`. Needs the updater role on both issues' projects; a `blocks`/`blocked_by` link that would close a loop is refused with `409 LINK_CYCLE` |
@@ -79,14 +79,14 @@ There are no `DELETE` endpoints.
 
 Output longer than 20,000 characters keeps its last 20,000. See [Verification](../workflow.md#verification) for the states.
 
-A transition to `resolved` as `fixed` on an issue that isn't verified succeeds and adds `warnings`:
+In a project whose [Definition of Done](../workflow.md#definition-of-done) is in `warn` mode (the default, with only `tests_verified` on), a transition to `resolved` as `fixed` on an issue that isn't verified succeeds and adds `warnings`:
 
 ```json
 "warnings": [{ "code": "NO_TEST_RUN", "message": "Resolved as fixed with no test run recorded",
   "hint": "Record the test that proves the fix with POST /api/v1/issues/YT-12/tests (name, result, commit_sha)." }]
 ```
 
-The codes are `NO_TEST_RUN`, `TESTS_FAILING` and `TESTS_NOT_VERIFIED`. A move that takes a board column past its [WIP limit](../workflow.md#wip-limits) adds `WIP_LIMIT_EXCEEDED` the same way (on transitions, claims and review requests).
+The codes are `NO_TEST_RUN`, `TESTS_FAILING` and `TESTS_NOT_VERIFIED` for the tests rule, and `NO_COMMIT`, `NOT_REVIEWED` and `NO_DOCS` for the others; an override in `enforce` mode returns `DONE_OVERRIDDEN`. A move that takes a board column past its [WIP limit](../workflow.md#wip-limits) adds `WIP_LIMIT_EXCEEDED` the same way (on transitions, claims and review requests).
 
 ### Issue fields for flow
 
@@ -96,7 +96,10 @@ Every issue carries:
 - `ready`: `{ ready, required, reasons }`. `reasons` lists why it isn't [Ready](../workflow.md#ready), each `{ code, message }` with code `NO_ACCEPTANCE_CRITERIA`, `BLOCKED` or `WAITING_ON_FEEDBACK`; `required` is true when the project hands agents only Ready issues.
 - `review`: while the issue is in `review`, `{ id, requested_by, requested_at, note }`; otherwise `null`.
 
-`GET /issues/{ref}` adds `reviews`: every review request, oldest first, with `requested_by`, `request_note`, `outcome` (`approved`, `changes_requested`, `withdrawn`, or `null` while waiting), `reviewer`, `note` and the times.
+- `done`: the project's Definition of Done checked against the issue, `{ mode, rules: [{ rule, ok, detail }], ok }`. Only rules that apply to the issue are listed; with mode `off` there are none.
+- `signoff`: `{ required, reason, state, latest }`. `reason` is the tag or category that needs sign-off (e.g. `"tag security"`); `state` is `not_required`, `needed`, `pending`, `approved` or `declined`; `latest` is the newest sign-off since the issue was last reopened, `{ id, action, requested_by, requested_at, note, outcome, decided_by, decision_note, decided_at, implicit }` (`implicit`: a person's resolve or close counted as the sign-off).
+
+`GET /issues/{ref}` adds `signoffs` (every sign-off, oldest first) and `can_sign_off` (whether you can approve it), and `reviews`: every review request, oldest first, with `requested_by`, `request_note`, `outcome` (`approved`, `changes_requested`, `withdrawn`, or `null` while waiting), `reviewer`, `note` and the times.
 
 ### Agents
 
@@ -104,7 +107,10 @@ Every issue carries:
 |---|---|
 | `POST /issues/next` | Claim the most urgent open, unclaimed job matching a filter, in active projects where you are developer or above ([below](#next-issue)) |
 | `POST /issues/{ref}/review` | Request a review of an assigned issue (developer): optional `note`; the issue moves to `review` and any claim is released |
-| `POST /issues/{ref}/review/submit` | Decide a review (developer, not an author of the work): `verdict` `approve` (resolves it; `resolution`, `fixed_version`, `commit_sha` as when resolving) or `request_changes` (back to `assigned`; `note` required) |
+| `POST /issues/{ref}/review/submit` | Decide a review (developer, not an author of the work): `verdict` `approve` (resolves it; `resolution`, `fixed_version`, `commit_sha` and `override_reason` as when resolving) or `request_changes` (back to `assigned`; `note` required) |
+| `POST /issues/{ref}/signoff` | Ask for a person's [sign-off](../workflow.md#sign-off) (developer): `action` (`resolve`, default, or `close`) and `note`. The people who can approve are mentioned in the issue's chat thread |
+| `POST /issues/{ref}/signoff/decide` | Approve or decline it: `verdict` (`approve` or `decline`) and `note` (required to decline). People who manage the project only: a user of kind `human` with the manager role, or an administrator. Approving needs no request first |
+| `GET /waiting` | What waits on you: `signoffs` you can approve, `feedback` issues you reported or handle, `reviews` waiting in projects you manage (not your own work), unread @`mentions`; plus `counts` and `total`. `?project=` limits the issue sections to one project; `?limit=` (default 50) per section |
 | `POST /issues/{ref}/claim` | Claim or renew: `ttl_seconds`, `assign` |
 | `POST /issues/{ref}/release` | Release your claim: optional handoff `note`. If the lease already lapsed, a note is still saved (warning `NOT_CLAIMED`); without one, `409 NOT_CLAIMED` |
 | `GET /events` | Event feed ([below](#event-feed)) |
@@ -124,8 +130,8 @@ The body takes the filters `project`, `include_subprojects`, `min_severity`, `mi
 |---|---|
 | `GET /projects` | Projects you can see |
 | `POST /projects` | Create a project (admin): `key`, `name`, `description`, `parent` |
-| `GET /projects/{key}` | Categories, versions, members, allowed values, `flow` ([below](#flow-settings)), the `working_agreement` and the `skills` that apply |
-| `PATCH /projects/{key}` | Rename, describe or archive; set `wip_limits`, `wip_mode` and `require_ready`; set the working agreement with `working_agreement: { instructions, definition_of_done, no_go_areas }` (any of them). Manager |
+| `GET /projects/{key}` | Categories, versions, members, allowed values, `flow` ([below](#flow-settings)), the `working_agreement`, the `skills` that apply, and the quality gates `done` and `signoff` ([below](#quality-gates)) |
+| `PATCH /projects/{key}` | Rename, describe or archive; set `wip_limits`, `wip_mode` and `require_ready`; set the working agreement with `working_agreement: { instructions, definition_of_done, no_go_areas }` (any of them); set `done` and `signoff`. Manager |
 | `PUT /projects/{key}/members` | Add a member or change their role (manager) |
 | `POST /projects/{key}/categories` | Add a category (manager) |
 | `POST /projects/{key}/versions` | Add a version (manager) |
@@ -152,6 +158,27 @@ To change them, `PATCH /projects/{key}` with any of:
 - `require_ready`: `true` to make `next_issue` hand out only Ready issues in this project.
 
 Each change is recorded as a `project_updated` event; each changed part of the working agreement as an `agreement_updated` event with the old and new text.
+
+#### Quality gates
+
+`GET /projects/{key}` includes:
+
+```json
+"done": { "mode": "enforce", "rules": {
+  "tests_verified": { "enabled": true, "tags": [], "categories": [] },
+  "commit_recorded": { "enabled": true, "tags": [], "categories": [] },
+  "reviewed": { "enabled": false, "tags": [], "categories": [] },
+  "docs_linked": { "enabled": true, "tags": ["public"], "categories": [] } } },
+"signoff": { "tags": ["release", "security"], "categories": ["Migration"], "approvers": ["josh"] }
+```
+
+To change them, `PATCH /projects/{key}` with:
+
+- `done.mode`: `off`, `warn` or `enforce`. See [Definition of Done](../workflow.md#definition-of-done).
+- `done.rules`: per rule, `true` or `false`, or `{ "tags": [...], "categories": [...] }` to switch it on for only those issues. Rules you leave out are kept.
+- `signoff.tags` and `signoff.categories`: the lists that need [sign-off](../workflow.md#sign-off), each replaced as a whole. Categories must exist in the project.
+
+`approvers` is who can approve sign-offs: the people with the manager role on the project, or, when there are none, the administrators. Each change is a `project_updated` event (`done_mode`, `done_rules`, `signoff_tags`, `signoff_categories`).
 
 ### Skills
 
@@ -243,7 +270,7 @@ Results come best match first (ranked with BM25; matches in the summary count mo
 | `type` | What |
 |---|---|
 | `note` | A note you can read (private notes need the developer role, unless you wrote them) |
-| `event` | A field or status change, claim, link, tag, occurrence, file change or review (`review_requested`, `review_submitted`, `review_withdrawn`, with the note in `data.note`), as in the [event feed](#event-feed) |
+| `event` | A field or status change, claim, link, tag, occurrence, file change, review (`review_requested`, `review_submitted`, `review_withdrawn`, with the note in `data.note`), sign-off (`signoff_requested`, `signoff_decided`, with the note in `data.note`) or Definition of Done override (`done_overridden`, with `data.reason`), as in the [event feed](#event-feed) |
 | `test_run` | A run of one of the issue's tests: `test`, `kind`, `result`, `commit_sha`, `run_by`, `run_at` |
 | `doc` | Documentation linked to the issue |
 | `message` | A message in the issue's [chat thread](../chat.md#issue-threads), if you can see its channel |

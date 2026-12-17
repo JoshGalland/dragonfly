@@ -1,6 +1,6 @@
 # Using the app
 
-The app has six sections. On a computer they're in the sidebar on the left; on a phone they're in the tab bar at the bottom.
+The app has six main sections. On a computer they're in the sidebar on the left; on a phone they're in the tab bar at the bottom. **Waiting on you**, **Skills** and **Docs** are in the sidebar too; on a phone, Waiting on you and Docs are on the Account page and Skills on the Projects page.
 
 ## Issues
 
@@ -17,7 +17,9 @@ Each row shows the issue key (for example `YT-12`), summary, status, severity, p
 
 - **Header**: key, summary, status, severity and priority, with **Change status**, **Request review** (for an assigned issue) or **Review** (for an issue waiting for review that you didn't work on), **Link** and **Watch**.
 - **Review**: while the issue waits for review, a banner says who asked, when, and what to look at.
+- **Sign-off**: on an issue that needs a person's [sign-off](workflow.md#sign-off), whether it is needed, requested, approved or declined, with the notes. People who manage the project get **Approve** and **Decline**; developers get **Request sign-off**.
 - **Readiness**: before work starts, whether the issue is [Ready](workflow.md#ready) and, if not, why.
+- **Definition of Done**: when the project checks one, each [rule](workflow.md#definition-of-done) that applies to the issue with a tick or a cross and why, and whether it is enforced or only warns.
 - **Details**: resolution, reproducibility, category, target and fixed versions, handler, reporter, commit and branch, fingerprint, occurrences, last seen and environment.
 - **Description**, acceptance criteria, steps to reproduce, expected and actual results.
 - **Tests**: the tests that prove the fix, with the [verification](workflow.md#verification) state. Each shows its latest result, kind, who ran it, when and on which commit. Open a test to see where it lives, the command that runs it, and every run with its output.
@@ -26,7 +28,7 @@ Each row shows the issue key (for example `YT-12`), summary, status, severity, p
 - **Discuss in chat** opens the issue's own thread in its project's channel, starting it the first time. Every issue has at most one thread, so the whole discussion stays in one place; see [Chat](chat.md#issue-threads).
 - **Links**, **tags** and **watchers**.
 
-**Change status** only offers the moves the [workflow](workflow.md#statuses) allows from the current status. Resolving asks for a resolution; marking an issue a duplicate asks which issue it duplicates.
+**Change status** only offers the moves the [workflow](workflow.md#statuses) allows from the current status. Resolving asks for a resolution; marking an issue a duplicate asks which issue it duplicates. Where the project enforces its Definition of Done and a rule fails, resolving as fixed is refused with what to fix; if you manage the project, an **Override reason** box appears, and resolving with a reason records it in the history.
 
 **Request review** moves the issue to *review* with a note on what to look at. **Review** lets someone else approve it (the issue is resolved) or request changes (it goes back to its handler; a note saying what must change is required). You never get **Review** on work you did; see [Review](workflow.md#review).
 
@@ -78,7 +80,18 @@ Each project has four tabs:
 - **Overview**: open, unclaimed, resolved and closed counts, and breakdowns by status, severity and handler.
 - **Roadmap**: each unreleased version with the issues targeting it and a progress bar.
 - **Changelog**: each released version with the issues fixed in it.
-- **Setup** (managers): categories, versions (add and release), members and their roles, and **Flow**: a WIP limit for each board column, what happens when a column is full (**Warn**, or **Refuse agents**), and whether agents get only Ready issues. Everyone can see the flow settings.
+- **Setup** (managers): categories, versions (add and release), members and their roles, and **Flow**: a WIP limit for each board column, what happens when a column is full (**Warn**, or **Refuse agents**), and whether agents get only Ready issues. **Quality gates**: the [Definition of Done](workflow.md#definition-of-done) mode (**Off**, **Warn** or **Enforce**) with a switch per rule, and the tags and categories that need [sign-off](workflow.md#sign-off), with who can give it. Everyone can see these settings.
+
+## Waiting on you
+
+What needs you, in one list, with a count next to **Waiting on you** in the sidebar:
+
+- **Sign-offs**: issues an agent asked you to approve (if you manage the project).
+- **Questions**: issues in `feedback` that you reported or handle.
+- **Reviews**: work waiting for review in projects you manage, done by someone else.
+- **Mentions**: chat messages that mention you and you haven't read.
+
+Each row opens the issue or the message. It only shows what you can see, and refreshes every minute while the tab is open.
 
 ## Activity
 

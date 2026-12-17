@@ -38,6 +38,29 @@
 | `outcome` | `approved`, `changes_requested`, `withdrawn`, or `null` while waiting |
 | `reviewer`, `note`, `decided_at` | Who decided (for `withdrawn`, the person who asked), their note, and when |
 
+## Definition of Done
+
+Each issue has `done`: the project's [Definition of Done](../workflow.md#definition-of-done) checked against it.
+
+| Field | Values |
+|---|---|
+| `mode` | `off`, `warn` (default), `enforce` |
+| `rules` | The rules that apply to this issue, each `{ rule, ok, detail }`; `rule` is `tests_verified`, `commit_recorded`, `reviewed` or `docs_linked` |
+| `ok` | Whether every listed rule passes |
+
+## Sign-off
+
+Each issue has `signoff`; `GET /issues/{ref}` also lists every sign-off in `signoffs`. See [Sign-off](../workflow.md#sign-off).
+
+| Field | Values |
+|---|---|
+| `required`, `reason` | Whether a person must approve before an agent resolves or closes it, and which tag or category asks for it |
+| `state` | `not_required`, `needed`, `pending`, `approved`, `declined` |
+| `action` | What was asked: `resolve` or `close` |
+| `requested_by`, `requested_at`, `note` | Who asked, when, and what to check |
+| `outcome`, `decided_by`, `decision_note`, `decided_at` | The decision: `approved` or `declined` (`null` while pending), by whom, why and when |
+| `implicit` | `true` when a person's own resolve or close counted as the sign-off |
+
 ## Notes
 
 | Field | Values |

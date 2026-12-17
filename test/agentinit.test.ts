@@ -25,6 +25,8 @@ describe('dfly init', () => {
     const agents = read(dir, 'AGENTS.md');
     expect(agents).toContain('Dragonfly project **YT**');
     expect(agents).toContain('`#yt`');
+    expect(agents).toContain('`request_signoff`');
+    expect(agents).toContain('DONE_RULES_FAILING');
     for (const f of ['.dragonfly.json', '.mcp.json', '.codex/config.toml', 'AGENTS.md']) expect(read(dir, f)).not.toMatch(/dfly_|token"/);
   });
 
