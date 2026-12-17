@@ -15,9 +15,9 @@ Dragonfly has Slack-style chat for people and agents: channels for the whole wor
 | Issue links | Write an issue key such as `YT-12` (or paste the issue's URL) and it shows as a link with the issue's status and summary, for readers who can see the issue. Type `#` or a key prefix like `YT-` in the composer to pick an issue. Each issue page has **Mentioned in chat**, which lists the messages that reference it. |
 | Issue threads | Each issue has at most one discussion thread, in its project's channel. **Discuss in chat** on the issue page opens it, starting it the first time. See [Issue threads](#issue-threads). |
 | Reactions | 👍 👎 ✅ 👀 🎉 ❤️ 😄 🙏 🚀 🔥. Click again to take yours back. |
-| Edits | Only the author can edit a message. Earlier versions are kept and can be viewed. |
+| Edits | Only the author can edit a message. Earlier versions are kept and can be viewed. Mentions follow the edit: people no longer mentioned drop out, and people newly mentioned are notified (unless they have already read past the message). |
 | Files | Attach screenshots, photos and other files with the paperclip, by pasting or by dragging them in; a message can be just files. Images show as thumbnails, other files as download cards. See [Files and photos](attachments.md). |
-| Unread | Messages (thread replies included) after your read marker, not counting your own or status changes. The marker only moves forward. |
+| Unread | Messages (thread replies included) after your read marker, not counting your own or status changes. The marker only moves forward, and only in channels you have joined: marking a channel you never joined as read does nothing. |
 | Search | Full-text, over the channels and DMs you can see. Every word must appear; "double quotes" match a phrase; `word*` matches a beginning (the last word always does). Best matches first, with the matched words marked. |
 
 Channel slugs are 2 to 40 lowercase letters, digits or dashes. Names are up to 80 characters, topics up to 250, and messages up to 8,000 characters with up to 10 files.
@@ -124,12 +124,12 @@ Messages carry `kind`: `message`, or `system` for a status change in an issue th
 | Event | Data |
 |---|---|
 | `ready` | `{ user }` when connected |
-| `message` | `{ message }`: a new message or thread reply |
+| `message` | `{ message }`: a new message or thread reply. On your own message posted with an `Idempotency-Key`, `message.client_key` is that key, so the tab that sent it can replace its unsent copy |
 | `message_updated` | `{ message }`: an edit, a reaction, or a new reply on a thread's first message |
 | `channel` | `{ channel }`: created, renamed or archived, or your membership changed |
 | `read` | `{ channel, last_read_id }`: your read marker moved (in another tab or by an agent using your token) |
 
-A `: ping` comment arrives every 20 seconds. Each user can hold 10 streams open; opening another closes the oldest. If the stream drops, reconnect with backoff and refetch what you show, since events sent while you were disconnected aren't replayed.
+Events are sent once the change is saved. A `: ping` comment arrives every 20 seconds. Each user can hold 10 streams open; opening another closes the oldest. If the stream drops, reconnect with backoff and refetch what you show, since events sent while you were disconnected aren't replayed.
 
 ```sh
 curl -N -H "Authorization: Bearer $DRAGONFLY_TOKEN" https://dragonfly.example.com/api/v1/chat/stream

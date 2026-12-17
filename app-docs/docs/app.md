@@ -6,7 +6,7 @@ The app has six sections. On a computer they're in the sidebar on the left; on a
 
 The home screen. It lists issues across your projects, most urgent first.
 
-- **Search** is full-text: it looks through the summary, description, steps, expected and actual results, and the notes you can read. Every word must appear (in any order); put words in "double quotes" to match them as a phrase, and end a word with `*` to match its beginning (the last word you type always matches as a beginning, so results follow your typing). The best matches come first unless you pick a sort. Matched words are marked, and a line under the summary shows where the match was. See [Search](reference/api.md#full-text-search).
+- **Search** is full-text: it looks through the summary, description, steps, expected and actual results, acceptance criteria, and the notes you can read. Every word must appear (in any order); put words in "double quotes" to match them as a phrase, and end a word with `*` to match its beginning (the last word you type always matches as a beginning, so results follow your typing). The best matches come first unless you pick a sort. Matched words are marked, and a line under the summary shows where the match was. See [Search](reference/api.md#full-text-search).
 - **Open / Resolved / Closed / All** switches the status group.
 - **Filters**: project, minimum severity, minimum priority, handler (you, unassigned or a person), and tag.
 - **Sort**: by priority, severity, last updated, created, or issue number.

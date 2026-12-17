@@ -65,7 +65,7 @@ There are no `DELETE` endpoints.
 | `POST /issues/{ref}/transition` | Change status: `status`, `resolution`, `handler`, `duplicate_of`, `fixed_version`, `commit_sha`, `note`. Into `review` it requests a review; out of `review` it approves (`resolved`) or requests changes (`assigned`), with the same rules as the review endpoints |
 | `POST /issues/{ref}/notes` | Add a note: `body`, `kind`, `visibility`, `attachment_ids` (`body` may be empty when files are attached); returns the note and the issue's `revision` (notes don't change it); honours `Idempotency-Key` |
 | `POST /issues/{ref}/attachments` | Attach your uploads to the issue itself (reporter): `attachment_ids`; honours `Idempotency-Key` |
-| `POST /issues/{ref}/links` | Link: `type`, `target` |
+| `POST /issues/{ref}/links` | Link: `type`, `target`. Needs the updater role on both issues' projects; a `blocks`/`blocked_by` link that would close a loop is refused with `409 LINK_CYCLE` |
 | `PUT /issues/{ref}/watch` | `{ "watching": true }` or `false` |
 
 ### Verification and documentation
@@ -190,7 +190,7 @@ Attach with `attachment_ids` (up to 10) on `POST /chat/channels/{channel}/messag
 | `POST /tokens` | Create a token; the secret is in the response once |
 | `POST /tokens/{id}/revoke` | Revoke a token |
 | `GET /queries` | Your saved searches |
-| `PUT /queries/{name}` | Save a search: `{ "query": { ... } }` |
+| `PUT /queries/{name}` | Save a search: `{ "query": { ... } }`, with the [search parameters](#search-parameters) (checked when saved; unknown names are refused) |
 
 ## Search parameters
 
@@ -214,13 +214,13 @@ Attach with `attachment_ids` (up to 10) on `POST /chat/channels/{channel}/messag
 | `updated_since` | `2026-12-15T00:00:00Z` | |
 | `sort`, `order` | `priority`, `desc` | `relevance`, `priority`, `severity`, `updated`, `created`, `number`. Default: `relevance` with `text`, otherwise `priority` |
 | `limit`, `offset` | `50`, `0` | Up to 200; follow `next_offset` |
-| `saved` | `ble` | One of your saved searches; other parameters override it |
+| `saved` | `ble` | One of your saved searches, its own `sort`, `order` and `limit` included; parameters you send override it, defaults never do |
 
 Every issue in a result has `status_changed_at` (when it entered its current status) and `handler_kind`.
 
 ### Full-text search
 
-`text` searches the summary, description, steps, expected and actual results, and the notes you can read: public notes, your own, and private notes on projects where you are a developer or above. Chat search (`GET /chat/search?q=`) works the same way over the channels and DMs you can see.
+`text` searches the summary, description, steps, expected and actual results, acceptance criteria, and the notes you can read: public notes, your own, and private notes on projects where you are a developer or above. Chat search (`GET /chat/search?q=`) works the same way over the channels and DMs you can see.
 
 - Every word must appear, in any order, ignoring case and accents.
 - `"double quotes"` match words as a phrase, in order.
@@ -234,7 +234,7 @@ Results come best match first (ranked with BM25; matches in the summary count mo
   "highlights": [[4, 8]], "summary": [[0, 9]] }
 ```
 
-`field` is where the snippet comes from (`summary`, `description`, `steps`, `expected`, `actual` or `note`, with `note_id`); `highlights` are `[start, end)` character ranges of the matched words in `snippet`, and `summary` the same for the issue's summary. Snippets are plain text: mark the ranges yourself rather than rendering them as HTML.
+`field` is where the snippet comes from (`summary`, `description`, `steps`, `expected`, `actual`, `acceptance_criteria` or `note`, with `note_id`); `highlights` are `[start, end)` character ranges of the matched words in `snippet`, and `summary` the same for the issue's summary. Snippets are plain text: mark the ranges yourself rather than rendering them as HTML.
 
 ## Issue timeline
 
@@ -253,6 +253,10 @@ Results come best match first (ranked with BM25; matches in the summary count mo
 ## Event feed
 
 `GET /events` returns `{ events, next_after }`. Poll with `?after=<next_after>` to get only new events, oldest first. To read history newest first, use `?order=desc` and page back with `?before=<id>`. Filter with `project` or `issue`; `limit` up to 500.
+
+To keep up, poll with `?after=` oldest first and repeat with the new `next_after` while a page comes back full: polling newest first with `after` and a `limit` skips events whenever more than `limit` arrived since the last poll.
+
+A `linked` event names the other issue (`new` is `"<link type> <KEY>"`, and `data.issue` its key) only to readers who can see that issue's project; anyone else gets `"<link type> an issue you can't see"` and `data.issue: null`.
 
 ## Examples
 

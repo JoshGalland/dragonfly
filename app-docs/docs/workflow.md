@@ -51,7 +51,7 @@ Every request and decision is kept, with its note, on the issue (`reviews`) and 
 An issue is **Ready** to be worked on when:
 
 - it has **acceptance criteria**: a Markdown checklist of what must be true for it to be done, for example `- [ ] Calls survive 30 seconds with the phone locked`;
-- nothing blocks it: no `blocked_by` link to an issue that isn't resolved or closed;
+- nothing blocks it: no `blocked_by` link to an issue that isn't resolved or closed (Dragonfly refuses a `blocks` link that would close a loop, since issues in a loop would wait on each other forever);
 - it isn't in `feedback` (waiting on a person).
 
 Every issue says whether it is Ready and, if not, why (`ready.reasons`: `NO_ACCEPTANCE_CRITERIA`, `BLOCKED`, `WAITING_ON_FEEDBACK`). Search with `ready=true` or `ready=false` to list them.
@@ -118,7 +118,7 @@ Each project member has one role. A role on a parent project also applies to its
 |---|---|
 | viewer | See issues and public notes |
 | reporter | + report issues, add public notes and link documentation |
-| updater | + edit fields, tags and links |
+| updater | + edit fields, tags and links (a link between two projects needs updater on both) |
 | developer | + change status, claim issues, be the handler, request and give reviews, record and retire tests, see and write private notes |
 | manager | + manage categories, versions, members, WIP limits and the Ready gate; release other people's claims |
 | admin | Everything in every project, plus users and projects (a user setting, not a project role) |
