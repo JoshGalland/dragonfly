@@ -1,16 +1,16 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
 import { A, useSearchParams } from '@solidjs/router';
 import {
-  Brain, CircleCheck, CircleX, Construction, ExternalLink, GitBranch, GitMerge, GitPullRequest, Loader, Pause, Play, PlugZap, RefreshCw, Rocket,
-  Upload, UsersRound,
+  Brain, CircleAlert, CircleCheck, CircleX, Construction, ExternalLink, GitBranch, GitMerge, GitPullRequest, Inbox, Loader, Pause, Play, PlugZap, RefreshCw,
+  Rocket, ShieldCheck, Upload, UsersRound,
 } from 'lucide-solid';
 import { api, enc } from '../lib/api';
 import { ago, dateTime, label, plural, timeLeft } from '../lib/format';
 import { now, store } from '../lib/store';
 import { chat } from '../lib/chatStore';
 import {
-  CHECK_TEXT, DETAIL_TEXT, PART_LABEL, PHASES, PHASE_HELP, REVIEW_TEXT, STAGE_TEXT, widthClass, type FactoryState, type Loop, type Part, type Phase, type ShipItem,
-  type ShipStage,
+  CHECK_TEXT, DETAIL_TEXT, PART_LABEL, PHASES, PHASE_HELP, REVIEW_TEXT, STAGE_TEXT, doneText, widthClass, type DoneBrief, type FactoryState, type Loop, type Part,
+  type Phase, type ShipItem, type ShipStage, type SignoffPart,
 } from '../lib/factory';
 import { Avatar, Button, EmptyState, ErrorBox, PageHeader, Segmented, SelectChip, Skeleton, cx } from '../components/ui';
 
@@ -207,7 +207,7 @@ function Missing(props: { part: Part; title: string; class?: string }) {
   );
 }
 
-function IssueChip(props: { k: string; text?: string; title?: string; class?: string; children?: JSX.Element }) {
+function IssueChip(props: { k: string; text?: string; title?: string; class?: string; children?: JSX.Element; after?: JSX.Element }) {
   return (
     <A
       href={`/issues/${props.k}`}
@@ -222,7 +222,32 @@ function IssueChip(props: { k: string; text?: string; title?: string; class?: st
       <Show when={props.text}>
         <span class="min-w-0 truncate text-ink-3">{props.text}</span>
       </Show>
+      {props.after}
     </A>
+  );
+}
+
+/** The Definition of Done on an item, small: a check when it is met, else how many rules fail (details in the title). */
+function DoneBadge(props: { d: DoneBrief | null | undefined }) {
+  return (
+    <Show when={props.d}>
+      {(d) => (
+        <span
+          data-done={d().ok ? 'ok' : 'failing'}
+          title={doneText(d())}
+          class={cx(
+            'inline-flex shrink-0 items-center gap-0.5 font-mono text-[11px] font-semibold whitespace-nowrap',
+            d().ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-800 dark:text-amber-300',
+          )}
+        >
+          <Show when={d().ok} fallback={<CircleAlert class="size-3.5" aria-hidden="true" />}>
+            <CircleCheck class="size-3.5" aria-hidden="true" />
+          </Show>
+          DoD{d().ok ? '' : ` ${d().rules - d().failing.length}/${d().rules}`}
+          <span class="sr-only">: {doneText(d())}</span>
+        </span>
+      )}
+    </Show>
   );
 }
 
@@ -589,7 +614,15 @@ function ReviewGate(props: { s: FactoryState }) {
                     <IssueChip
                       k={i.key}
                       text={i.reviewer ? `${i.reviewer} reviewing` : `waiting ${i.requested_at ? ago(i.requested_at, now()).replace(/ ago$/, '') : ''}`}
-                      title={`${i.key}: ${i.summary} · review asked by ${i.requested_by ?? 'someone'}${i.requested_at ? ` ${ago(i.requested_at, now())}` : ''}`}
+                      title={`${i.key}: ${i.summary} · review asked by ${i.requested_by ?? 'someone'}${i.requested_at ? ` ${ago(i.requested_at, now())}` : ''}${i.signoff ? ` · sign-off ${i.signoff}` : ''}`}
+                      after={
+                        <>
+                          <Show when={i.signoff === 'pending' || i.signoff === 'needed'}>
+                            <ShieldCheck class="size-3.5 shrink-0 text-violet-700 dark:text-violet-300" aria-label={`sign-off ${i.signoff}`} />
+                          </Show>
+                          <DoneBadge d={i.done} />
+                        </>
+                      }
                     >
                       <span class="h-full w-1 shrink-0 rounded-l-lg bg-orange-500" aria-hidden="true" />
                     </IssueChip>
@@ -604,9 +637,80 @@ function ReviewGate(props: { s: FactoryState }) {
             </p>
           </Show>
         </div>
-        <Missing part={r().signoff} title="Sign-off" class="self-center" />
+        <Show when={r().signoff.status === 'live'} fallback={<Missing part={r().signoff} title="Sign-off" class="self-center" />}>
+          <Signoff so={r().signoff} />
+        </Show>
       </div>
     </section>
+  );
+}
+
+/** Sign-off by a person: requests waiting (oldest first) and recent decisions, each linking to its issue. */
+function Signoff(props: { so: SignoffPart }) {
+  const so = () => props.so;
+  const scope = () => [...so().tags.map((t) => `#${t}`), ...so().categories].join(', ');
+  return (
+    <div data-part-status="live" data-testid="factory-signoff" class="w-full max-w-sm self-center rounded-xl bg-surface px-3 py-2.5 ring-1 ring-line lg:justify-self-start">
+      <div class="flex items-center gap-2">
+        <ShieldCheck class="size-4 shrink-0 text-violet-700 dark:text-violet-300" aria-hidden="true" />
+        <h3 class="text-[14px] font-semibold text-ink">Sign-off</h3>
+        <span class="ml-auto font-mono text-[12px] text-ink-3">{so().pending.length} waiting</span>
+      </div>
+      <p class="mt-0.5 text-[12.5px] text-ink-3">
+        <Show when={scope()} fallback="No tags or categories ask for it now.">
+          A person approves {scope()} before an agent resolves it.
+        </Show>
+      </p>
+      <Show when={so().pending.length} fallback={<p class="mt-2 text-[13px] text-ink-3">Nothing waits for sign-off.</p>}>
+        <ul class="mt-2 flex flex-col gap-1" aria-label="Waiting for sign-off">
+          <For each={so().pending}>
+            {(x) => (
+              <li class="flex min-w-0 flex-col">
+                <div class="flex min-w-0 items-center gap-1.5">
+                  <A href={`/issues/${x.key}`} class="shrink-0 font-mono text-[13px] font-semibold whitespace-nowrap text-ink hover:underline">
+                    {x.key}
+                  </A>
+                  <span class="min-w-0 truncate text-[12.5px] text-ink-2" title={x.summary}>
+                    {x.summary}
+                  </span>
+                </div>
+                <p class="min-w-0 truncate text-[11.5px] text-ink-3" title={x.note || undefined}>
+                  {x.requested_by} asked {ago(x.requested_at, now())}
+                  <Show when={x.required_by}> · {x.required_by}</Show>
+                  <Show when={x.action === 'close'}> · to close</Show>
+                </p>
+              </li>
+            )}
+          </For>
+        </ul>
+        <Show when={so().can_decide}>
+          <A href="/waiting" class="mt-1.5 inline-flex items-center gap-1 text-[12.5px] font-medium text-accent-text hover:underline">
+            <Inbox class="size-3.5" aria-hidden="true" />
+            Decide in Waiting on you
+          </A>
+        </Show>
+      </Show>
+      <Show when={so().recent.length}>
+        <p class="mt-2.5 font-mono text-[10.5px] font-semibold tracking-wider text-ink-3 uppercase">Recent decisions</p>
+        <ul class="mt-1 flex flex-col gap-0.5" aria-label="Recent sign-off decisions">
+          <For each={so().recent}>
+            {(x) => (
+              <li class="flex min-w-0 items-center gap-1.5 text-[12px] text-ink-3" title={x.decision_note || undefined}>
+                <Show when={x.outcome === 'approved'} fallback={<CircleX class="size-3.5 shrink-0 text-rose-600 dark:text-rose-400" aria-label="declined" />}>
+                  <CircleCheck class="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-label="approved" />
+                </Show>
+                <A href={`/issues/${x.key}`} class="shrink-0 font-mono font-medium text-ink hover:underline">
+                  {x.key}
+                </A>
+                <span class="min-w-0 truncate">
+                  {x.outcome} by {x.decided_by ?? 'someone'} {ago(x.decided_at, now())}
+                </span>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+    </div>
   );
 }
 
@@ -720,7 +824,8 @@ function Production(props: { s: FactoryState }) {
 /** One line on where a fix is, for the table. */
 function shipDetail(i: ShipItem): string {
   const where = i.tag ? `in ${i.tag}` : i.stage === 'shipped' && i.source === 'version' ? `version ${i.fixed_version} released` : (DETAIL_TEXT[i.detail] ?? i.detail);
-  if (!i.pr) return where;
+  const dod = i.stage === 'ready_to_push' && i.done ? `; ${doneText(i.done)}` : '';
+  if (!i.pr) return where + dod;
   return i.stage === 'in_pr' ? `PR #${i.pr.number}, ${CHECK_TEXT[i.pr.checks]}, ${REVIEW_TEXT[i.pr.review]}` : `PR #${i.pr.number}, ${where}`;
 }
 
@@ -783,6 +888,11 @@ function ShipRow(props: { i: ShipItem }) {
         </Show>
         <Show when={i().stale}>
           <span>· cached</span>
+        </Show>
+        <Show when={i().stage === 'ready_to_push' && i().done}>
+          <span class="ml-auto">
+            <DoneBadge d={i().done} />
+          </span>
         </Show>
       </div>
     </li>
@@ -1013,16 +1123,18 @@ function FactoryTable(props: { s: FactoryState }) {
               <th class={th} scope="col">Asked by</th>
               <th class={th} scope="col">Since</th>
               <th class={th} scope="col">Reviewer</th>
+              <th class={th} scope="col">Definition of Done</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-line">
-            <For each={s().review.items} fallback={<tr><td class={td} colspan="4">Nothing waits for review.</td></tr>}>
+            <For each={s().review.items} fallback={<tr><td class={td} colspan="5">Nothing waits for review.</td></tr>}>
               {(i) => (
                 <tr>
                   <td class={td}><Key k={i.key} /> {i.summary}</td>
                   <td class={td}>{i.requested_by ?? ''}</td>
                   <td class={td}>{dateTime(i.requested_at)}</td>
                   <td class={td}>{i.reviewer ?? 'nobody yet'}</td>
+                  <td class={td}>{i.done ? (i.done.ok ? 'Met' : i.done.failing.map((f) => f.detail).join('; ')) : 'Off'}{i.signoff ? ` · sign-off ${i.signoff}` : ''}</td>
                 </tr>
               )}
             </For>
@@ -1031,6 +1143,47 @@ function FactoryTable(props: { s: FactoryState }) {
         <p class="px-4 py-3 text-[13px] text-ink-3">
           Ready to push: {s().review.ready_to_push}. Sign-off: <Status part={s().review.signoff} />
         </p>
+        <Show when={s().review.signoff.status === 'live'}>
+          <table class="w-full">
+            <caption class="sr-only">Sign-off: waiting and recently decided</caption>
+            <thead>
+              <tr>
+                <th class={th} scope="col">Sign-off</th>
+                <th class={th} scope="col">State</th>
+                <th class={th} scope="col">Asked by</th>
+                <th class={th} scope="col">When</th>
+                <th class={th} scope="col">Needed for</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-line">
+              <For each={s().review.signoff.pending}>
+                {(x) => (
+                  <tr>
+                    <td class={td}><Key k={x.key} /> {x.summary}</td>
+                    <td class={td}>Waiting{x.action === 'close' ? ' (to close)' : ''}</td>
+                    <td class={td}>{x.requested_by}</td>
+                    <td class={td}>{dateTime(x.requested_at)}</td>
+                    <td class={td}>{x.required_by ?? ''}</td>
+                  </tr>
+                )}
+              </For>
+              <For each={s().review.signoff.recent}>
+                {(x) => (
+                  <tr>
+                    <td class={td}><Key k={x.key} /> {x.summary}</td>
+                    <td class={td}>{label(x.outcome)} by {x.decided_by ?? 'someone'}{x.decision_note ? `: ${x.decision_note}` : ''}</td>
+                    <td class={td}>{x.requested_by}</td>
+                    <td class={td}>{dateTime(x.decided_at)}</td>
+                    <td class={td} />
+                  </tr>
+                )}
+              </For>
+              <Show when={!s().review.signoff.pending.length && !s().review.signoff.recent.length}>
+                <tr><td class={td} colspan="5">Nothing waits for sign-off.</td></tr>
+              </Show>
+            </tbody>
+          </table>
+        </Show>
       </Section>
       <Section title="3 Verify: production" part={s().production}>
         <table class="w-full">

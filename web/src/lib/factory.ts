@@ -36,6 +36,25 @@ export interface Loop {
   last_activity_at: string | null;
   stale: boolean;
 }
+/** An issue's Definition of Done check in brief (null when the project's Definition of Done is off). */
+export interface DoneBrief {
+  mode: 'warn' | 'enforce';
+  ok: boolean;
+  rules: number;
+  failing: { rule: string; detail: string }[];
+}
+
+export type SignoffStateName = 'needed' | 'pending' | 'approved' | 'declined';
+
+export interface SignoffPart extends Part {
+  tags: string[];
+  categories: string[];
+  approvers: string[];
+  can_decide: boolean;
+  pending: { key: string; summary: string; status: string; action: string; note: string; requested_by: string; requested_by_kind: 'human' | 'agent'; requested_at: string; required_by: string | null }[];
+  recent: { key: string; summary: string; outcome: 'approved' | 'declined'; decided_by: string | null; decided_at: string; decision_note: string; requested_by: string; implicit: boolean }[];
+}
+
 export interface ShipItem {
   key: string;
   summary: string;
@@ -49,6 +68,7 @@ export interface ShipItem {
   stage: ShipStage | 'unknown';
   detail: string;
   source: 'github' | 'version' | 'none';
+  done?: DoneBrief | null;
   pr?: { number: number; title: string; url: string; draft: boolean; merged: boolean; checks: CheckState; review: ReviewState };
   tag?: string;
   stale?: boolean;
@@ -82,8 +102,12 @@ export interface FactoryState {
     runner: Part;
   };
   review: Part & {
-    items: { key: string; summary: string; handler: string | null; requested_by: string | null; requested_at: string | null; reviewer: string | null }[];
-    signoff: Part & { items: unknown[] };
+    items: {
+      key: string; summary: string; handler: string | null; requested_by: string | null; requested_at: string | null; reviewer: string | null;
+      done: DoneBrief | null; signoff: SignoffStateName | null;
+    }[];
+    signoff: SignoffPart;
+    done_mode: 'off' | 'warn' | 'enforce';
     ready_to_push: number;
   };
   production: Part & {
@@ -154,6 +178,19 @@ export const DETAIL_TEXT: Record<string, string> = {
 };
 export const CHECK_TEXT: Record<CheckState, string> = { success: 'checks pass', failure: 'checks fail', pending: 'checks running', none: 'no checks' };
 export const REVIEW_TEXT: Record<ReviewState, string> = { approved: 'approved', changes_requested: 'changes requested', commented: 'commented', none: 'no review yet' };
+/** Definition of Done rule names, short. */
+export const DONE_RULE_TEXT: Record<string, string> = {
+  tests_verified: 'tests verified',
+  commit_recorded: 'commit recorded',
+  reviewed: 'reviewed',
+  docs_linked: 'docs linked',
+};
+
+/** "DoD ok" or the failing rules, for a title or the table. */
+export function doneText(d: DoneBrief): string {
+  return d.ok ? `Definition of Done met (${d.rules} ${d.rules === 1 ? 'rule' : 'rules'})` : `Definition of Done: ${d.failing.map((f) => f.detail.toLowerCase()).join('; ')}`;
+}
+
 export const PART_LABEL: Record<PartStatus, string> = { live: 'Live', offline: 'Offline', not_built: 'Not built yet' };
 
 /** Tailwind width class for a share (0..1) of a bar, in quarters (no inline styles under the CSP). */
