@@ -336,7 +336,7 @@ describe('GET /factory', () => {
     await kim('PATCH', '/projects/YT', { github_repo: 'acme/secret' });
     f = (await asAdmin('GET', '/factory?project=YT')).body;
     expect(f.production).toMatchObject({ status: 'offline', reason: expect.stringContaining("can't read it") });
-    expect(f.production.reason).toContain('Contents, Pull requests, Checks, Commit statuses and Metadata');
+    expect(f.production.reason).toContain('Actions, Commit statuses, Contents, Metadata and Pull requests');
   });
 
   it('anonymous GitHub: a private repository says to set the token; GitHub off and outages are offline', async () => {

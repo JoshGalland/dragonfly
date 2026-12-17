@@ -441,7 +441,7 @@ export class FactoryService {
         return {
           part: offline(
             gh.authenticated
-              ? `GitHub offline: ${repo} wasn't found, or DRAGONFLY_GITHUB_TOKEN can't read it (it needs Contents, Pull requests, Checks, Commit statuses and Metadata read access to this repository).`
+              ? `GitHub offline: ${repo} wasn't found, or DRAGONFLY_GITHUB_TOKEN can't read it (it needs read-only Actions, Commit statuses, Contents, Metadata and Pull requests access to this repository).`
               : `GitHub not connected: ${repo} isn't public (or doesn't exist). Set DRAGONFLY_GITHUB_TOKEN on the server to read private repositories.`,
           ),
           info: base, states: null,
