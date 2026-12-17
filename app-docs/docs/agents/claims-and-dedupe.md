@@ -8,9 +8,10 @@ A claim is a lease on an issue for one agent (or person).
 - Claiming again before the lease ends renews it. Renew well before `expires_at` during long work.
 - While the claim is live, anyone else's claim fails with `409 CLAIMED`, and the error says who holds it and until when.
 - A claim ends when it expires, when its holder releases it, when a manager releases it, or when the issue is resolved or closed.
+- `release_claim` with a handoff `note` after your lease has already lapsed still saves the note, and returns the issue with a `NOT_CLAIMED` warning. Without a note it fails with `409 NOT_CLAIMED`.
 - Only open issues can be claimed.
 
-`next_issue` takes the same filters as search (project, minimum severity and priority, tag, `exclude_tags`, category, text), finds the most urgent open issue that nobody holds and that you may work on, and claims it in one step. It returns `issue: null` when the queue is empty, plus `remaining`.
+`next_issue` takes the same filters as search (project, minimum severity and priority, tag, `exclude_tags`, category, text), finds the most urgent open issue that nobody holds and that you may work on, and claims it in one step. It looks only in active (not archived) projects where you have the developer role or above; `remaining` counts the other issues there you could claim. It returns `issue: null` when the queue is empty.
 
 `next_issue` skips issues in `feedback`: that status means the issue waits on a person, not an agent. Pass `include_feedback: true` to include them. It also skips issues blocked by an open issue (a `blocked_by` link to an issue that isn't resolved or closed); pass `include_blocked: true` to include them. Once the blocker is resolved or closed, the issue is handed out again. Use `exclude_tags` to skip work only a person can do, for example `"exclude_tags": ["owner-human", "needs-hands"]`.
 
@@ -34,7 +35,9 @@ Send an `Idempotency-Key` header (MCP: `idempotency_key`) when reporting an issu
 
 ## Revisions
 
-Every issue has a `revision` that goes up with each change to its fields, status, notes, tags or links (recording a test or adding documentation doesn't change it). Send `expected_revision` with `update_issue` or `transition_issue`; if the issue changed since, the call fails with `409 REVISION_CONFLICT` and the current revision, so you can re-read, merge and retry.
+Every issue has a `revision` that goes up when its own fields change: anything `update_issue` or `transition_issue` edits (summary, description, priority, severity, handler, tags and so on, and status), including a claim that makes you the handler or moves the issue to `assigned`, and a regression that reopens it. Notes, claim renewals and releases, repeat occurrences, links, test runs and documentation don't change it; they move `updated_at` only. So you can add a note and then call `update_issue` with the revision you read before it. `add_note` returns the issue's current `revision`.
+
+Send `expected_revision` with `update_issue` or `transition_issue`; if the issue's fields changed since, the call fails with `409 REVISION_CONFLICT` and the current revision, so you can re-read, merge and retry.
 
 ## Event feed
 

@@ -240,6 +240,58 @@ describe('workflow', () => {
     expect(stale.body.error.code).toBe('REVISION_CONFLICT');
   });
 
+  it('notes, claims, renewals, releases, links and repeat occurrences keep the revision; field changes bump it', async () => {
+    const { asAdmin, member, clock } = await setup();
+    const a = await member('agent-a', 'developer');
+    const c = await asAdmin('POST', '/issues', { project: 'YT', summary: 'Crash on send', fingerprint: 'fp-send' });
+    await asAdmin('POST', '/issues', { project: 'YT', summary: 'Other' });
+    const rev = c.body.issue.revision;
+    const updated0 = c.body.issue.updated_at;
+    clock.t += 1000;
+
+    const note = await a('POST', '/issues/YT-1/notes', { kind: 'analysis', body: 'Looked at the stack trace' });
+    expect(note.status).toBe(201);
+    expect(note.body.revision).toBe(rev);
+    expect((await a('POST', '/issues/YT-1/claim', { ttl_seconds: 600, assign: false })).body.revision).toBe(rev);
+    expect((await a('POST', '/issues/YT-1/claim', { ttl_seconds: 600, assign: false })).body.revision).toBe(rev); // renewal
+    const occ = await a('POST', '/issues', { project: 'YT', summary: 'Crash on send', fingerprint: 'fp-send' });
+    expect(occ.body).toMatchObject({ deduplicated: true, regression: false });
+    expect(occ.body.issue.revision).toBe(rev);
+    expect(occ.body.issue.occurrences).toBe(2);
+    await asAdmin('POST', '/issues/YT-1/links', { type: 'related_to', target: 'YT-2' });
+    const now = (await a('GET', '/issues/YT-1')).body;
+    expect(now.revision).toBe(rev);
+    expect(now.updated_at > updated0).toBe(true); // the UI still sees it changed
+
+    // The documented sequence: add_note, then update_issue with the revision read before it.
+    const up = await a('PATCH', '/issues/YT-1', { priority: 'high', expected_revision: rev });
+    expect(up.status).toBe(200);
+    expect(up.body.revision).toBe(rev + 1);
+    // Claiming with assign (the default) makes the agent handler and moves the status, so that bumps it once...
+    const assigned = await a('POST', '/issues/YT-1/claim', { ttl_seconds: 600 });
+    expect(assigned.body).toMatchObject({ status: 'assigned', handler: 'agent-a', revision: rev + 2 });
+    // ...but renewing it, adding notes and releasing don't.
+    expect((await a('POST', '/issues/YT-1/claim', { ttl_seconds: 600 })).body.revision).toBe(rev + 2);
+    const rel = await a('POST', '/issues/YT-1/release', { note: 'Handing off' });
+    expect(rel.body.revision).toBe(rev + 2);
+    expect((await a('PATCH', '/issues/YT-1', { priority: 'low', expected_revision: rev + 2 })).status).toBe(200);
+  });
+
+  it('release after the lease lapsed still saves the handoff note', async () => {
+    const { asAdmin, member, clock } = await setup();
+    const a = await member('agent-a', 'developer');
+    await asAdmin('POST', '/issues', { project: 'YT', summary: 'Slow work' });
+    await a('POST', '/issues/YT-1/claim', { ttl_seconds: 60 });
+    clock.t += 61_000;
+    const r = await a('POST', '/issues/YT-1/release', { note: 'Got as far as Router.send' });
+    expect(r.status).toBe(200);
+    expect(r.body.warnings[0].code).toBe('NOT_CLAIMED');
+    expect(r.body.notes.at(-1)).toMatchObject({ kind: 'handoff', author: 'agent-a', body: 'Got as far as Router.send' });
+    const bare = await a('POST', '/issues/YT-1/release', {});
+    expect(bare.status).toBe(409);
+    expect(bare.body.error.code).toBe('NOT_CLAIMED');
+  });
+
   it('refuses status changes through PATCH with a hint', async () => {
     const { asAdmin } = await setup();
     await asAdmin('POST', '/issues', { project: 'YT', summary: 'Patch status' });

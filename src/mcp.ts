@@ -44,7 +44,7 @@ export function mcpHints(json: any): any {
 const INSTRUCTIONS =`Dragonfly is the defect tracker. Workflow for agents:
 1. search_issues (or report_issue with a fingerprint/error, which deduplicates for you) before filing anything new.
 2. To work on something: next_issue (claims the most urgent unclaimed issue; skips status "feedback", which means waiting on a person, and issues blocked_by an open issue; filter with tag and exclude_tags) or claim_issue. Claims are leases: re-claim to renew before expires_at.
-3. Record findings with add_note (kind: analysis | fix | handoff). Update fields with update_issue, passing expected_revision.
+3. Record findings with add_note (kind: analysis | fix | handoff). Update fields with update_issue, passing expected_revision (notes, claim renewals and releases don't change the revision; field and status changes do).
 4. Record the test that proves the fix with record_test (name, result, commit_sha) before or when resolving; add_doc for any docs you wrote or updated. Then finish with transition_issue status=resolved (resolution, commit_sha, fixed_version), or release_claim with a handoff note if you stop.
 5. Chat: chat_inbox is how to find messages addressed to you (@mentions and unread DMs); handle them, reply with chat_post (parent_id to answer in the thread) or chat_dm, then chat_mark_read. Posting joins the channel.
 Nothing can be deleted. Every error includes a hint saying how to fix the call.`;

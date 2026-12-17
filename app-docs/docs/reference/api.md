@@ -59,7 +59,7 @@ There are no `DELETE` endpoints.
 | `GET /issues/{ref}` | Issue with notes, links, tests (latest run each), `verification`, docs, watchers and history |
 | `PATCH /issues/{ref}` | Update fields (not status); optional `expected_revision` |
 | `POST /issues/{ref}/transition` | Change status: `status`, `resolution`, `handler`, `duplicate_of`, `fixed_version`, `commit_sha`, `note` |
-| `POST /issues/{ref}/notes` | Add a note: `body`, `kind`, `visibility`; honours `Idempotency-Key` |
+| `POST /issues/{ref}/notes` | Add a note: `body`, `kind`, `visibility`; returns the note and the issue's `revision` (notes don't change it); honours `Idempotency-Key` |
 | `POST /issues/{ref}/links` | Link: `type`, `target` |
 | `PUT /issues/{ref}/watch` | `{ "watching": true }` or `false` |
 
@@ -87,9 +87,9 @@ The codes are `NO_TEST_RUN`, `TESTS_FAILING` and `TESTS_NOT_VERIFIED`.
 
 | Method and path | What it does |
 |---|---|
-| `POST /issues/next` | Claim the most urgent open, unclaimed issue matching a filter; skips `feedback` unless `include_feedback: true`, and issues blocked by an open issue unless `include_blocked: true` |
+| `POST /issues/next` | Claim the most urgent open, unclaimed issue matching a filter, in active projects where you are developer or above; skips `feedback` unless `include_feedback: true`, and issues blocked by an open issue unless `include_blocked: true` |
 | `POST /issues/{ref}/claim` | Claim or renew: `ttl_seconds`, `assign` |
-| `POST /issues/{ref}/release` | Release your claim: optional handoff `note` |
+| `POST /issues/{ref}/release` | Release your claim: optional handoff `note`. If the lease already lapsed, a note is still saved (warning `NOT_CLAIMED`); without one, `409 NOT_CLAIMED` |
 | `GET /events` | Event feed ([below](#event-feed)) |
 
 ### Projects and reports

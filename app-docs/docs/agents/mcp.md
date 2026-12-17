@@ -40,7 +40,7 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `transition_issue` | Change status through the workflow | yes |
 | `add_note` | Add a comment, analysis, fix or handoff note | yes |
 | `claim_issue` | Claim or renew a lease on an issue | yes |
-| `release_claim` | Release your claim, with a handoff note | yes |
+| `release_claim` | Release your claim, with a handoff note (saved even if the lease already lapsed) | yes |
 | `next_issue` | Claim and return the most urgent unclaimed issue; skips `feedback` unless `include_feedback` and open-blocked issues unless `include_blocked`; `exclude_tags` skips tagged work | yes |
 | `link_issues` | Link two issues | yes |
 | `record_test` | Record a run of a test that proves the fix; the first run of a name creates the test | yes |

@@ -21,7 +21,7 @@
 | `commit_sha` | 7–64 hex characters | |
 | `branch` | Text | |
 | `claim` | `{ holder, expires_at }` or `null` | Read-only; see [Claims](../agents/claims-and-dedupe.md#claims) |
-| `revision` | Integer | Goes up with every change |
+| `revision` | Integer | Goes up when the issue's fields or status change (not for notes, claims, links, tests or docs) |
 | `allowed_transitions` | Statuses | The moves you may make now |
 | `verification` | `state`, `detail`, counts | `untested`, `failing`, `pending` or `verified` ([how](../workflow.md#verification)) |
 

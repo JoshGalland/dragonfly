@@ -718,6 +718,11 @@ export class Service {
 
   // ---------------------------------------------------------------- issues: writing
 
+  /**
+   * The issue's own fields changed (what update_issue and transition_issue edit: status, summary, handler, tags...):
+   * bump revision and updated_at. Notes, claims, occurrences, links, tests and docs use touchUpdated instead, so an
+   * agent's expected_revision stays valid across them.
+   */
   private touch(id: number, extra = '') {
     this.db.prepare(`UPDATE issues SET revision = revision + 1, updated_at = ?${extra} WHERE id = ?`).run(this.ts(), id);
   }
@@ -779,7 +784,8 @@ export class Service {
                 .run(dup.id);
               this.event(actor, p.id, dup.id, 'status_changed', 'status', dup.status, 'confirmed', { reason: 'regression' });
             }
-            this.touch(dup.id);
+            if (regression) this.touch(dup.id);
+            else this.touchUpdated(dup.id);
             const { row, role } = this.issueRow(actor, String(dup.id));
             return { issue: this.issueDto(row, role), created: false, deduplicated: true, regression };
           }
@@ -859,8 +865,11 @@ export class Service {
         if (input.visibility === 'private' && role < ROLES.developer)
           throw forbidden('Private notes need the developer role', 'Post with visibility "public".');
         const id = this.insertNote(actor, row as any, input.kind, input.visibility, input.body);
-        this.touch(row.id);
-        return { note: { id, issue: `${row.project_key}-${row.number}`, author: actor.username, kind: input.kind, visibility: input.visibility, body: input.body } };
+        this.touchUpdated(row.id);
+        return {
+          note: { id, issue: `${row.project_key}-${row.number}`, author: actor.username, kind: input.kind, visibility: input.visibility, body: input.body },
+          revision: row.revision as number,
+        };
       }),
     );
   }
@@ -1000,7 +1009,7 @@ export class Service {
     return { state, detail, tests: n, passing: passing - stale, failing, last_run_at: last, reopened_at: cycle.reopened ? cycle.at : null };
   }
 
-  /** Recording a test or doc changes what the issue shows but not its fields, so updated_at moves and revision doesn't. */
+  /** Notes, claims, occurrences, links, tests and docs change what the issue shows but not its fields: updated_at moves, revision doesn't. */
   private touchUpdated(id: number) {
     this.db.prepare('UPDATE issues SET updated_at = ? WHERE id = ?').run(this.ts(), id);
   }
@@ -1163,17 +1172,22 @@ export class Service {
       const expires = new Date(this.now().getTime() + input.ttl_seconds * 1000).toISOString();
       this.db.prepare('UPDATE issues SET claim_user_id = ?, claim_expires_at = ? WHERE id = ?').run(actor.id, expires, row.id);
       this.event(actor, project.id, row.id, renew ? 'claim_renewed' : 'claimed', null, null, null, { expires_at: expires });
+      let fieldsChanged = false;
       if (input.assign) {
         if (row.handler_id !== actor.id) {
           this.db.prepare('UPDATE issues SET handler_id = ? WHERE id = ?').run(this.handlerId(actor, project, actor.username), row.id);
           this.event(actor, project.id, row.id, 'updated', 'handler', row.handler, actor.username);
+          fieldsChanged = true;
         }
         if (row.status !== 'assigned' && WORKFLOW[row.status as Status].includes('assigned')) {
           this.db.prepare("UPDATE issues SET status = 'assigned' WHERE id = ?").run(row.id);
           this.event(actor, project.id, row.id, 'status_changed', 'status', row.status, 'assigned');
+          fieldsChanged = true;
         }
       }
-      this.touch(row.id);
+      // A claim or renewal alone doesn't change the issue's fields, so revision stays; assigning does.
+      if (fieldsChanged) this.touch(row.id);
+      else this.touchUpdated(row.id);
       return this.getIssue(actor, String(row.id));
     });
   }
@@ -1182,13 +1196,24 @@ export class Service {
     this.need(actor, 'write');
     return tx(this.db, () => {
       const { row, project } = this.issueRow(actor, ref);
+      const key = `${row.project_key}-${row.number}`;
       const active = row.claim_user_id && row.claim_expires_at > this.ts();
-      if (!active) throw conflict('NOT_CLAIMED', `${row.project_key}-${row.number} has no active claim`, 'Nothing to release.');
+      if (!active) {
+        if (!input.note) throw conflict('NOT_CLAIMED', `${key} has no active claim`, 'Nothing to release.');
+        // The lease lapsed before the agent stopped: still keep its handoff note, and say the claim was already gone.
+        this.requireRole(actor, project.id, 'reporter', 'add notes');
+        this.insertNote(actor, row as any, 'handoff', 'public', input.note);
+        this.touchUpdated(row.id);
+        return {
+          ...this.getIssue(actor, String(row.id)),
+          warnings: [{ code: 'NOT_CLAIMED', message: `${key} had no active claim (it lapsed or was released); the handoff note was saved`, hint: 'Renew claims before expires_at while you work.' }],
+        };
+      }
       if (row.claim_user_id !== actor.id) this.requireRole(actor, project.id, 'manager', "release someone else's claim");
       this.db.prepare('UPDATE issues SET claim_user_id = NULL, claim_expires_at = NULL WHERE id = ?').run(row.id);
       this.event(actor, project.id, row.id, 'claim_released', null, row.claim_holder, null);
       if (input.note) this.insertNote(actor, row as any, 'handoff', 'public', input.note);
-      this.touch(row.id);
+      this.touchUpdated(row.id);
       return this.getIssue(actor, String(row.id));
     });
   }
@@ -1233,8 +1258,8 @@ export class Service {
         const bKey = `${b.row.project_key}-${b.row.number}`;
         this.event(actor, a.project.id, a.row.id, 'linked', 'links', null, `${input.type} ${bKey}`);
         this.event(actor, b.project.id, b.row.id, 'linked', 'links', null, `${LINK_INVERSE[input.type]} ${aKey}`);
-        this.touch(a.row.id);
-        this.touch(b.row.id);
+        this.touchUpdated(a.row.id);
+        this.touchUpdated(b.row.id);
       }
       return { links: this.linksFor(actor, a.row.id) };
     });
