@@ -9,6 +9,8 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE=dragonfly:ui-test NAME=dragonfly-ui-test VOL=dragonfly-ui-test-data PORT="${E2E_PORT:-18095}"
+# The Factory tests answer for GitHub from a fixture server the Playwright container starts on this port (factory.spec.ts).
+GH_PORT="${E2E_GH_PORT:-18097}"
 PW_VERSION=1.65.1
 SHOTS="${E2E_SHOTS:-$ROOT/test-e2e/shots}"
 SECRETS="$(mktemp -d)"; chmod 700 "$SECRETS"
@@ -30,6 +32,7 @@ docker rm -f "$NAME" >/dev/null 2>&1 || true
 docker volume rm "$VOL" >/dev/null 2>&1 || true
 # Every browser in the run shares one IP, so the per-IP API limit (600 a minute) is raised for the throwaway server.
 docker run -d --name "$NAME" --read-only --tmpfs /tmp -p "127.0.0.1:$PORT:8080" -v "$VOL:/data" -e DRAGONFLY_RATE_LIMIT=5000 \
+  --add-host=host.docker.internal:host-gateway -e DRAGONFLY_GITHUB_API="http://host.docker.internal:$GH_PORT" \
   -e DRAGONFLY_OIDC_ISSUER=https://auth.example.com/realms/myrealm -e DRAGONFLY_OIDC_CLIENT_ID=dragonfly \
   "$IMAGE" >/dev/null
 for _ in $(seq 1 30); do curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && break; sleep 0.5; done
@@ -51,7 +54,7 @@ export E2E_TOKEN
 WATCH=$!
 
 docker run --rm --network host --ipc host -u "$(id -u):$(id -g)" -e HOME=/tmp \
-  -e E2E_URL="http://127.0.0.1:$PORT" -e E2E_TOKEN -e E2E_SHOTS=/shots -e E2E_CTL=/ctl \
+  -e E2E_URL="http://127.0.0.1:$PORT" -e E2E_GH_PORT="$GH_PORT" -e E2E_TOKEN -e E2E_SHOTS=/shots -e E2E_CTL=/ctl \
   -v "$ROOT/test-e2e:/e2e" -v "$SHOTS:/shots" -v "$CTL:/ctl" -w /e2e \
   "mcr.microsoft.com/playwright:v$PW_VERSION-noble" \
   sh -c 'npm install --no-audit --no-fund --loglevel=error && npx playwright test "$@"' -- "$@"
