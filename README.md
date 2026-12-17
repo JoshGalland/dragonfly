@@ -126,7 +126,7 @@ claude mcp add --transport http dragonfly https://dragonfly.example.com/mcp \
 ```sh
 docker run --rm -i \
   -e DRAGONFLY_URL=https://dragonfly.example.com -e DRAGONFLY_TOKEN \
-  dragonfly:0.12.0 dfly mcp
+  dragonfly:0.13.0 dfly mcp
 ```
 
 **Any coding agent in a folder.** `dfly init` sets up a folder so that Claude Code, Codex, Gemini CLI and Cursor all use the same project, instructions (`AGENTS.md`) and identity, with no token in the folder:
@@ -191,7 +191,7 @@ Set these as environment variables on the container.
 | `DRAGONFLY_DB` | `/data/dragonfly.db` | SQLite database path (WAL mode) |
 | `DRAGONFLY_FILES` | `files/` beside the database | Where attachment files are stored (content-addressed) |
 | `DRAGONFLY_MAX_UPLOAD_MB` | `25` | Largest upload in megabytes |
-| `DRAGONFLY_GITHUB_TOKEN` | unset | The server's one read-only GitHub token for the [Factory view](app-docs/docs/factory.md#github), covering every project: a fine-grained token that selects all the repositories the projects use, with read-only Contents, Pull requests, Checks, Commit statuses and Metadata. Never stored or logged. Unset: public repositories only, anonymously |
+| `DRAGONFLY_GITHUB_TOKEN` | unset | The server's one read-only GitHub token for the [Factory view](app-docs/docs/factory.md#github), covering every project: a fine-grained token that selects all the repositories the projects use, with read-only Actions, Commit statuses, Contents, Metadata and Pull requests. Never stored or logged. Unset: public repositories only, anonymously |
 | `DRAGONFLY_GITHUB_API` | `https://api.github.com` | GitHub API root (GitHub Enterprise Server: `https://<host>/api/v3`) |
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | Listen address |
 
