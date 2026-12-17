@@ -15,7 +15,7 @@ Each row shows the issue key (for example `YT-12`), summary, status, severity, p
 
 ## Issue detail
 
-- **Header**: key, summary, status, severity and priority, with **Change status**, **Request review** (for an assigned issue) or **Review** (for an issue waiting for review that you didn't work on), **Edit**, **Link** and **Watch**.
+- **Header**: key, summary, status, severity and priority, with **Change status**, **Request review** (for an assigned issue) or **Review** (for an issue waiting for review that you didn't work on), **Link** and **Watch**.
 - **Review**: while the issue waits for review, a banner says who asked, when, and what to look at.
 - **Readiness**: before work starts, whether the issue is [Ready](workflow.md#ready) and, if not, why.
 - **Details**: resolution, reproducibility, category, target and fixed versions, handler, reporter, commit and branch, fingerprint, occurrences, last seen and environment.
@@ -30,11 +30,30 @@ Each row shows the issue key (for example `YT-12`), summary, status, severity, p
 
 **Request review** moves the issue to *review* with a note on what to look at. **Review** lets someone else approve it (the issue is resolved) or request changes (it goes back to its handler; a note saying what must change is required). You never get **Review** on work you did; see [Review](workflow.md#review).
 
-**Edit** remembers the revision you started from. If someone (or an agent) changed the issue while you were editing, Dragonfly stops and asks you to reload instead of overwriting their change.
-
 Notes, descriptions, steps and expected and actual results are shown as **Markdown**: bold, italics, `code`, fenced code blocks, lists, quotes, headings, tables and links. Use **Preview** under the note box to check a note before you add it. Raw HTML shows as plain text. Links can be `http`, `https`, `mailto` or a path in Dragonfly such as `/issues/YT-12`; outside links open in a new tab. Images show as links rather than loading.
 
 If an agent's claim is stuck, a manager can **Release claim**.
+
+### Editing an issue
+
+Edit a field where it is shown; there is no separate edit form. If your role on the project lets you update issues (updater and above), every editable field has a visible control:
+
+- **Summary**: the pencil next to the title. **Enter** saves, **Esc** cancels.
+- **Description**, acceptance criteria, steps to reproduce, expected and actual: the **Edit** button on each section opens a Markdown editor with **Write** and **Preview**. **Ctrl+Enter** (**Cmd+Enter** on a Mac) or **Save** saves; **Esc** or **Cancel** throws the draft away. Empty fields are listed as **Add …** buttons under the text.
+- **Severity**, **priority**, **reproducible**, **category**, **target version** and **handler** in Details: pick a value and it saves straight away.
+- **Commit** and **branch** in Details: the pencil on the row.
+- **Tags**: type one into **Add a tag**, or remove one with the **×** on its chip.
+- **Status**: the status row in Details opens the same **Change status** sheet as the header button.
+
+Each field saves on its own, with the issue's revision, and shows **Saved** when it is done (screen readers hear it too). Saving one field never touches a field you are still editing.
+
+If someone (or an agent) changed the issue while you were editing:
+
+- when they changed other fields, yours saves on top and keeps their changes;
+- when they changed the same field, nothing is overwritten: their saved value appears next to your draft, and you choose **Use theirs** (your draft is dropped) or **Keep mine (save again)** (your draft replaces theirs, now that you have seen it);
+- tags never conflict: your addition or removal is applied to the current set.
+
+Viewers, and anyone signed in with a token that can only read, see the same page with no edit controls.
 
 ## Board
 
