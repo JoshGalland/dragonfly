@@ -41,6 +41,18 @@ function sentence(e: DfEvent): string {
       return `linked it: ${String(e.new).replace(/_/g, ' ')}`;
     case 'member_set':
       return `set ${e.data?.username ?? 'a member'}'s role to ${e.new}`;
+    case 'review_requested':
+      return 'asked for a review';
+    case 'review_submitted':
+      return e.new === 'approved' ? 'approved the work' : 'requested changes';
+    case 'review_withdrawn':
+      return 'withdrew the review request';
+    case 'project_updated':
+      return e.field === 'wip_limits'
+        ? `set the WIP limits to ${Object.entries(JSON.parse(e.new ?? '{}') as Record<string, number>).map(([k, v]) => `${label(k)} ${v}`).join(', ') || 'none'}`
+        : e.field === 'wip_mode'
+          ? e.new === 'enforce' ? 'made full columns refuse agents' : 'made full columns only warn'
+          : e.new === 'true' ? 'made next_issue hand out only Ready issues' : 'turned off the Ready gate';
     default:
       return testEventText(e) ?? label(e.type).toLowerCase();
   }
