@@ -6,7 +6,7 @@ The app has six sections. On a computer they're in the sidebar on the left; on a
 
 The home screen. It lists issues across your projects, most urgent first.
 
-- **Search** matches the summary, description, steps, actual result and public notes.
+- **Search** is full-text: it looks through the summary, description, steps, expected and actual results, and the notes you can read. Every word must appear (in any order); put words in "double quotes" to match them as a phrase, and end a word with `*` to match its beginning (the last word you type always matches as a beginning, so results follow your typing). The best matches come first unless you pick a sort. Matched words are marked, and a line under the summary shows where the match was. See [Search](reference/api.md#full-text-search).
 - **Open / Resolved / Closed / All** switches the status group.
 - **Filters**: project, minimum severity, minimum priority, handler (you, unassigned or a person), and tag.
 - **Sort**: by priority, severity, last updated, created, or issue number.
@@ -20,8 +20,9 @@ Each row shows the issue key (for example `YT-12`), summary, status, severity, p
 - **Description**, steps to reproduce, expected and actual results.
 - **Tests**: the tests that prove the fix, with the [verification](workflow.md#verification) state. Each shows its latest result, kind, who ran it, when and on which commit. Open a test to see where it lives, the command that runs it, and every run with its output.
 - **Documentation**: docs written or updated for the issue. Links open in a new tab; repository paths are shown as code.
-- **Notes**: comments, analysis, fixes, handoffs and occurrences, marked by who wrote them (person or agent). Private notes are visible to developers and above.
-- **Links**, **tags**, **watchers** and the full **history** of changes.
+- **Timeline**: everything that happened on the issue in one list, in time order: notes (comments, analysis, fixes, handoffs and occurrences, marked by who wrote them), field and status changes, claims, test runs, documentation, and the messages of the issue's chat thread. Private notes are visible to developers and above (and to whoever wrote them). The newest 100 entries show first; **Show earlier activity** loads more. Add a note at the bottom.
+- **Discuss in chat** opens the issue's own thread in its project's channel, starting it the first time. Every issue has at most one thread, so the whole discussion stays in one place; see [Chat](chat.md#issue-threads).
+- **Links**, **tags** and **watchers**.
 
 **Change status** only offers the moves the [workflow](workflow.md#statuses) allows from the current status. Resolving asks for a resolution; marking an issue a duplicate asks which issue it duplicates.
 
@@ -33,7 +34,13 @@ If an agent's claim is stuck, a manager can **Release claim**.
 
 ## Board
 
-A column for each status from *new* to *resolved*. On a computer, drag a card to another column to change its status. On a phone, swipe between columns and use **Move to…** on a card. Only moves the workflow allows are offered.
+A column for each open status, from *new* to *assigned*. On a computer, drag a card to another column to change its status. On a phone, pick a column from the row of tabs and use **Move to…** on a card. Only moves the workflow allows are offered.
+
+- **Show resolved and closed** adds the *resolved* and *closed* columns, which are hidden by default.
+- **Filters**: project, handler (you, unassigned or a person), **People or agents** (issues handled by a person or by an agent), tag, **Blocked** (blocked by an open issue) and **Waiting on a person** (status *feedback*). **Clear** removes them.
+- Each card shows how long the issue has been in its column (for example `3d`); hover for the date it got there.
+
+Filters are part of the page address, so a filtered board survives a reload and can be bookmarked or shared.
 
 ## Report issue
 

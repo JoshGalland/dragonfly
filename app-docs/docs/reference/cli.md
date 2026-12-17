@@ -27,7 +27,9 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly init --project YT [--profile NAME] [--agents all\|claude,codex,gemini,cursor] [--dir .] [--dry-run]` | Set up a folder for every coding agent ([guide](../agents/any-agent.md)) |
 | `dfly whoami` | Your user, scopes and roles |
 | `dfly projects` / `dfly project YT` | List projects / one project |
-| `dfly search [--project YT] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--limit 20]` | Search issues |
+| `dfly search ["words"] [--project YT] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--limit 20]` | Search issues; the text (an argument or `--text`) is [full-text](api.md#full-text-search), best match first |
+| `dfly timeline YT-12 [--limit 100] [--cursor C] [--desc]` | Everything on an issue in time order: notes, changes, test runs, docs and its chat thread |
+| `dfly thread YT-12 ["reply"] [--key KEY] [--file F]...` | Get or start the issue's [chat thread](../chat.md#issue-threads); with text, reply in it |
 | `dfly show YT-12` | One issue in full |
 | `dfly report --project YT --summary "..." [--description] [--steps] [--expected] [--actual] [--severity] [--priority] [--fingerprint] [--tag t]... [--env '{"os":"16"}'] [--commit SHA] [--key IDEMPOTENCY_KEY] [--file F]...` | Report an issue, with files attached |
 | `dfly update YT-12 --json '{"priority":"high","expected_revision":3}'` | Update fields |
@@ -47,6 +49,7 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly chat read <channel> [--limit 50] [--after ID] [--thread ID]` | Read a channel or a thread |
 | `dfly chat post <channel> ["text"] [--parent ID] [--key KEY] [--file F]...` | Post to a channel (or reply in a thread), with files attached |
 | `dfly chat inbox` | Your mentions and unread DMs ([Chat](../chat.md)) |
+| `dfly chat search "words" [--channel slug] [--newest] [--limit 20]` | Full-text search of the messages you can see |
 | `dfly attach <file>... [--to-issue YT-12 \| --to-message ID]` | Upload files and attach them to an issue or your own message; without a target, prints their ids to use in `attachment_ids` within 24 hours |
 | `dfly download <attachment-id> [-o path]` | Save an attachment (by default under its own name, in the current folder) |
 | `dfly mcp [--profile NAME]` | Run a stdio [MCP server](../agents/mcp.md) as the chosen identity; its `upload_attachment` can also read a local `path` |

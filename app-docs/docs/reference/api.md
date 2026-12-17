@@ -59,6 +59,8 @@ There are no `DELETE` endpoints.
 | `GET /issues` | Search ([parameters](#search-parameters)) |
 | `POST /issues` | Report an issue; deduplicates by fingerprint; `attachment_ids` attaches your uploads (to the occurrence note when deduplicated); honours `Idempotency-Key` |
 | `GET /issues/{ref}` | Issue with `attachments`, notes (each with its `attachments`), links, tests (latest run each), `verification`, docs, watchers and history |
+| `GET /issues/{ref}/timeline` | Everything on the issue in one list ([below](#issue-timeline)) |
+| `GET /issues/{ref}/thread`, `POST /issues/{ref}/thread` | The issue's chat thread; `POST` starts it if needed ([Chat](../chat.md#issue-threads)) |
 | `PATCH /issues/{ref}` | Update fields (not status); optional `expected_revision` |
 | `POST /issues/{ref}/transition` | Change status: `status`, `resolution`, `handler`, `duplicate_of`, `fixed_version`, `commit_sha`, `note` |
 | `POST /issues/{ref}/notes` | Add a note: `body`, `kind`, `visibility`, `attachment_ids` (`body` may be empty when files are attached); returns the note and the issue's `revision` (notes don't change it); honours `Idempotency-Key` |
@@ -148,17 +150,52 @@ Attach with `attachment_ids` (up to 10) on `POST /chat/channels/{channel}/messag
 | `status` | `new,confirmed` | Comma-separated |
 | `open` | `true` | `true` for new to assigned, `false` for resolved and closed |
 | `handler` | `me`, `none`, a username | |
+| `handler_kind` | `agent` | `human` or `agent`: who handles the issue |
 | `reporter` | `me`, a username | |
 | `min_severity`, `min_priority` | `major`, `high` | At least this level |
 | `tag`, `category`, `target_version`, `fingerprint` | | Exact match |
 | `blocked` | `false` | `true`: only issues blocked by an open issue; `false`: only issues with no open blocker |
 | `exclude_tags` | `owner-human,needs-hands` | Skip issues with any of these tags (a JSON array in `POST /issues/next`) |
-| `text` | `bluetooth` | Summary, description, steps, actual and public notes |
+| `text` | `bluetooth crash` | [Full-text search](#full-text-search) |
 | `claimed` | `false` | Live claims only |
 | `updated_since` | `2026-12-15T00:00:00Z` | |
-| `sort`, `order` | `priority`, `desc` | `priority`, `severity`, `updated`, `created`, `number` |
+| `sort`, `order` | `priority`, `desc` | `relevance`, `priority`, `severity`, `updated`, `created`, `number`. Default: `relevance` with `text`, otherwise `priority` |
 | `limit`, `offset` | `50`, `0` | Up to 200; follow `next_offset` |
 | `saved` | `ble` | One of your saved searches; other parameters override it |
+
+Every issue in a result has `status_changed_at` (when it entered its current status) and `handler_kind`.
+
+### Full-text search
+
+`text` searches the summary, description, steps, expected and actual results, and the notes you can read: public notes, your own, and private notes on projects where you are a developer or above. Chat search (`GET /chat/search?q=`) works the same way over the channels and DMs you can see.
+
+- Every word must appear, in any order, ignoring case and accents.
+- `"double quotes"` match words as a phrase, in order.
+- `word*` matches words that start with `word`. The last word always does, so a search box can search as you type.
+- Anything else, including `AND`, `OR`, `NOT`, `NEAR`, brackets and `field:` prefixes, is plain text: no input causes a syntax error.
+
+Results come best match first (ranked with BM25; matches in the summary count most) unless you give `sort`. Each issue then carries `match`:
+
+```json
+"match": { "field": "description", "snippet": "…the GATT session is null when the peer drops…",
+  "highlights": [[4, 8]], "summary": [[0, 9]] }
+```
+
+`field` is where the snippet comes from (`summary`, `description`, `steps`, `expected`, `actual` or `note`, with `note_id`); `highlights` are `[start, end)` character ranges of the matched words in `snippet`, and `summary` the same for the issue's summary. Snippets are plain text: mark the ranges yourself rather than rendering them as HTML.
+
+## Issue timeline
+
+`GET /issues/{ref}/timeline` returns `{ issue, items, total, next_cursor }`. Each item is `{ type, at }` plus one of `note`, `event`, `test_run`, `doc` or `message`, in time order:
+
+| `type` | What |
+|---|---|
+| `note` | A note you can read (private notes need the developer role, unless you wrote them) |
+| `event` | A field or status change, claim, link, tag, occurrence or file change, as in the [event feed](#event-feed) |
+| `test_run` | A run of one of the issue's tests: `test`, `kind`, `result`, `commit_sha`, `run_by`, `run_at` |
+| `doc` | Documentation linked to the issue |
+| `message` | A message in the issue's [chat thread](../chat.md#issue-threads), if you can see its channel |
+
+`?order=desc` lists newest first. `?limit=` is 1 to 200 (default 100); pass `?cursor=<next_cursor>` for the next page, until `next_cursor` is `null`.
 
 ## Event feed
 

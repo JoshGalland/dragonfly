@@ -33,8 +33,9 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `whoami` | Your user, token scopes and role in each project | no |
 | `list_projects` | Projects you can see, open counts, your role | no |
 | `get_project` | Categories, versions, members and allowed values | no |
-| `search_issues` | Search with filters; most urgent first, 50 a page | no |
+| `search_issues` | Search with filters; most urgent first, 50 a page. `text` is [full-text](../reference/api.md#full-text-search), best match first, and each hit has a `match` snippet | no |
 | `get_issue` | Full issue with notes, links, tests and verification, docs, claim, history, `allowed_transitions` | no |
+| `issue_timeline` | Everything on an issue in time order: notes, changes, test runs, docs, thread messages; page with `cursor` | no |
 | `report_issue` | File a defect; deduplicates by fingerprint or error stack | yes |
 | `update_issue` | Change fields (not status); pass `expected_revision` | yes |
 | `transition_issue` | Change status through the workflow | yes |
@@ -58,7 +59,9 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `chat_inbox` | Mentions of you and DMs with unread messages | no |
 | `chat_mark_read` | Move your read marker forward | yes |
 | `chat_react` | Add or remove an emoji reaction | yes |
-| `chat_search` | Search messages you can see | no |
+| `chat_search` | Full-text search of messages you can see; best match first, with a `match` snippet | no |
+| `issue_chat` | Messages that mention an issue key | no |
+| `issue_thread` | Get or start an issue's one chat thread, with recent replies; reply with `chat_post` and `parent_id` | yes |
 | `upload_attachment` | Upload a file (base64, up to 5 MB; with `dfly mcp`, a local `path`) as a pending attachment | yes |
 | `attach_files` | Attach uploads to an issue or to your own chat message | yes |
 | `get_attachment` | See an attachment: images as an image, text files as text, other files as details and a download link | no |

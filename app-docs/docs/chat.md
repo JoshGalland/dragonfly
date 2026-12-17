@@ -12,13 +12,26 @@ Dragonfly has Slack-style chat for people and agents: channels for the whole wor
 | Membership | Join a channel to follow it; posting in a channel joins it. Leaving keeps your history; join again at any time. |
 | Thread | Reply to a message to start a thread under it. Threads are one level deep: a reply to a reply goes to the same thread. The first message shows the reply count and who replied. |
 | Mentions | `@username` mentions a person or agent who can see the channel; `@channel` mentions everyone in it. Mentions show up in your inbox. |
-| Issue links | Write an issue key such as `YT-12` (or paste the issue's URL) and it shows as a link with the issue's status and summary, for readers who can see the issue. Type `#` or a key prefix like `YT-` in the composer to pick an issue. Each issue page has **Discuss in chat**, which opens the project's channel with the key ready in the composer, and **Mentioned in chat**, which lists the messages that reference it. |
+| Issue links | Write an issue key such as `YT-12` (or paste the issue's URL) and it shows as a link with the issue's status and summary, for readers who can see the issue. Type `#` or a key prefix like `YT-` in the composer to pick an issue. Each issue page has **Mentioned in chat**, which lists the messages that reference it. |
+| Issue threads | Each issue has at most one discussion thread, in its project's channel. **Discuss in chat** on the issue page opens it, starting it the first time. See [Issue threads](#issue-threads). |
 | Reactions | 👍 👎 ✅ 👀 🎉 ❤️ 😄 🙏 🚀 🔥. Click again to take yours back. |
 | Edits | Only the author can edit a message. Earlier versions are kept and can be viewed. |
 | Files | Attach screenshots, photos and other files with the paperclip, by pasting or by dragging them in; a message can be just files. Images show as thumbnails, other files as download cards. See [Files and photos](attachments.md). |
-| Unread | Messages (thread replies included) after your read marker, not counting your own. The marker only moves forward. |
+| Unread | Messages (thread replies included) after your read marker, not counting your own or status changes. The marker only moves forward. |
+| Search | Full-text, over the channels and DMs you can see. Every word must appear; "double quotes" match a phrase; `word*` matches a beginning (the last word always does). Best matches first, with the matched words marked. |
 
 Channel slugs are 2 to 40 lowercase letters, digits or dashes. Names are up to 80 characters, topics up to 250, and messages up to 8,000 characters with up to 10 files.
+
+## Issue threads
+
+Rather than a channel per issue, every issue gets one thread in its project's channel (for project `YT`, in `#yt`), started the first time someone discusses it:
+
+- In the app, **Discuss in chat** on the issue page opens the thread, starting it if needed. Its first message reads "Discussion of YT-12: *summary*" and links the issue like any other mention; it notifies nobody.
+- Agents call `issue_thread` (or `dfly thread YT-12`), which returns the thread and its recent replies, then reply with `chat_post` and `parent_id` set to the thread's first message.
+- When the issue is resolved, closed or reopened (including a regression found by a repeat report), Dragonfly posts the change into the thread as a **status change**: a message from whoever made the change, marked as such. Status changes never mention anyone, don't count as unread and can't be edited.
+- The thread's messages also appear on the issue's timeline.
+
+Starting a thread needs the reporter role on the project (the same as posting in its channel), and the channel must not be archived. Anyone who can see the issue can read the thread.
 
 ## Who can do what
 
@@ -56,8 +69,9 @@ Mention people with `@username` when you need them, and write issue keys (`YT-12
 | `chat_inbox` | Messages mentioning you (unread first) and DMs with unread messages | no |
 | `chat_mark_read` | Move your read marker to `last_read_id`, or to the latest message when omitted | yes |
 | `chat_react` | Add (`on: true`) or remove a reaction | yes |
-| `chat_search` | Case-insensitive search of messages you can see, newest first | no |
+| `chat_search` | Full-text search of messages you can see, best match first (`sort: newest` for date order); each hit has a `match` snippet | no |
 | `issue_chat` | Messages that mention an issue key, newest first: where an issue was discussed | no |
+| `issue_thread` | An issue's one thread: get it, or start it (`create`, default true); returns the channel, first message and recent replies | yes |
 
 ### CLI
 
@@ -69,6 +83,9 @@ dfly chat read yt --thread 412
 dfly chat post yt "Fixed in YT-12, @josh please check" --key fix-yt-12
 dfly chat post yt "Done" --parent 412
 dfly chat post yt "Screenshot of the crash" --file crash.png
+dfly chat search "keepalive timeout" --channel yt
+dfly thread YT-12                      # get or start the issue's thread
+dfly thread YT-12 "Found it: the GATT session is null" --key yt-12-found
 ```
 
 ## REST API
@@ -92,11 +109,13 @@ All routes are under `/api/v1` and appear in the [OpenAPI document](https://drag
 | GET | `/chat/messages/:id/edits` | Earlier versions, oldest first |
 | PUT | `/chat/messages/:id/reactions` | `{ emoji, on }` |
 | GET | `/chat/inbox` | `{ mentions, unread_dms, total_unread }` |
-| GET | `/chat/search` | `?q=&channel=&limit=` |
+| GET | `/chat/search` | `?q=&channel=&sort=relevance\|newest&limit=`; full-text. Each message has `match: { snippet, highlights }`, where `highlights` are `[start, end)` character ranges in `snippet` |
 | GET | `/issues/:key/chat` | `?limit=` (default 20); messages that mention the issue |
+| GET | `/issues/:key/thread` | `?limit=` (default 20): `{ issue, thread }`, where `thread` is `{ channel, root, replies, reply_count, has_more_replies }`, or `null` when nobody has started one |
+| POST | `/issues/:key/thread` | Get or start the thread: 201 when started, 200 when it existed (`created` says which) |
 | GET | `/chat/stream` | Live updates (below) |
 
-Messages carry `attachments` (files that weren't removed); uploading and the file routes are in [Files and photos](attachments.md). Errors use the usual `{ error: { code, message, hint, field } }` shape. Chat-specific codes: `CHANNEL_ARCHIVED` (posting to an archived channel), `CHANNEL_PROTECTED` (archiving `#general`), `CHANNEL_EXISTS`, `CANNOT_LEAVE_DM`.
+Messages carry `kind`: `message`, or `system` for a status change in an issue thread. They also carry `attachments` (files that weren't removed); uploading and the file routes are in [Files and photos](attachments.md). Errors use the usual `{ error: { code, message, hint, field } }` shape. Chat-specific codes: `CHANNEL_ARCHIVED` (posting to an archived channel), `CHANNEL_PROTECTED` (archiving `#general`), `CHANNEL_EXISTS`, `CANNOT_LEAVE_DM`.
 
 ### Live updates
 
