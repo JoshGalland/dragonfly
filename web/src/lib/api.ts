@@ -233,6 +233,9 @@ export interface Project {
   versions: Version[];
   members: { username: string; kind: 'human' | 'agent'; role: RoleName }[];
   flow: Flow;
+  working_agreement: WorkingAgreement;
+  /** Skills that apply to the project: its own, and global ones it doesn't override. */
+  skills: { id: number; name: string; description: string; scope: 'global' | 'project' }[];
 }
 export type WipMode = 'warn' | 'enforce';
 export interface Flow {
@@ -242,6 +245,39 @@ export interface Flow {
   /** Each open column's count against its limit. */
   columns: { status: Status; count: number; limit: number | null; full: boolean; over: boolean }[];
 }
+export interface WorkingAgreement {
+  instructions: string;
+  definition_of_done: string;
+  no_go_areas: string;
+  updated_at: string | null;
+  updated_by: string | null;
+}
+export interface Skill {
+  id: number;
+  name: string;
+  description: string;
+  scope: 'global' | 'project';
+  project: string | null;
+  revision: number;
+  archived: boolean;
+  archived_at: string | null;
+  created_by: string;
+  created_at: string;
+  updated_by: string;
+  updated_at: string;
+  can_edit: boolean;
+  body?: string;
+}
+export interface SkillRevision {
+  revision: number;
+  description: string;
+  body: string;
+  archived: boolean;
+  edited_by: string;
+  edited_at: string;
+}
+/** Skill names as agent tools expect them. */
+export const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export interface VersionReport {
   project: string;
   versions: {

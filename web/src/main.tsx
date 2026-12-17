@@ -16,6 +16,7 @@ import { ProjectView } from './pages/ProjectView';
 import { ActivityFeed } from './pages/Activity';
 import { Account } from './pages/Account';
 import { Chat } from './pages/Chat';
+import { SkillNew, SkillView, Skills } from './pages/Skills';
 import { NotFound } from './pages/NotFound';
 
 /** Backstop for anything a page throws while rendering: show the error, and try again on navigation or on request. */
@@ -64,6 +65,9 @@ function App() {
       <Route path="/report" component={Report} />
       <Route path="/projects" component={Projects} />
       <Route path="/projects/:key" component={ProjectView} />
+      <Route path="/skills" component={Skills} />
+      <Route path="/skills/new" component={SkillNew} />
+      <Route path="/skills/:id" component={SkillView} />
       <Route path="/activity" component={ActivityFeed} />
       <Route path="/account" component={Account} />
       <Route path="/auth/callback" component={Callback} />

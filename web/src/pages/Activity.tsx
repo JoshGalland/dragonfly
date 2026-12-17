@@ -39,6 +39,14 @@ function sentence(e: DfEvent): string {
       return `removed tag #${e.old}`;
     case 'linked':
       return `linked it: ${String(e.new).replace(/_/g, ' ')}`;
+    case 'agreement_updated':
+      return `updated the working agreement (${label(e.field).toLowerCase()})`;
+    case 'skill_saved':
+      return `${e.data?.created ? 'added' : 'edited'} skill ${e.new}`;
+    case 'skill_archived':
+      return `archived skill ${e.new}`;
+    case 'skill_restored':
+      return `restored skill ${e.new}`;
     case 'member_set':
       return `set ${e.data?.username ?? 'a member'}'s role to ${e.new}`;
     case 'review_requested':

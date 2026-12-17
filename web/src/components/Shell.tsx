@@ -1,6 +1,6 @@
 import { For, Show, type ParentProps } from 'solid-js';
 import { A, useLocation } from '@solidjs/router';
-import { Activity, BookOpen, FolderKanban, LayoutList, MessagesSquare, Plus, SquareKanban, UserRound } from 'lucide-solid';
+import { Activity, BookOpen, FolderKanban, LayoutList, MessagesSquare, Plus, Sparkles, SquareKanban, UserRound } from 'lucide-solid';
 import { store } from '../lib/store';
 import { chat } from '../lib/chatStore';
 import { Avatar, Toaster, cx } from './ui';
@@ -11,6 +11,8 @@ const NAV = [
   { href: '/board', label: 'Board', icon: SquareKanban, match: (p: string) => p.startsWith('/board') },
   { href: '/chat', label: 'Chat', icon: MessagesSquare, match: (p: string) => p.startsWith('/chat'), badge: true },
   { href: '/projects', label: 'Projects', icon: FolderKanban, match: (p: string) => p.startsWith('/projects') },
+  // Phones reach Skills from the Projects page (the tab bar is full).
+  { href: '/skills', label: 'Skills', icon: Sparkles, match: (p: string) => p.startsWith('/skills'), desktopOnly: true },
   { href: '/activity', label: 'Activity', icon: Activity, match: (p: string) => p.startsWith('/activity') },
   // The Zensical docs site (built from app-docs/) is a separate static site: a full page load, not a client route.
   { href: '/docs/', label: 'Docs', icon: BookOpen, match: (_p: string) => false, external: true, desktopOnly: true },

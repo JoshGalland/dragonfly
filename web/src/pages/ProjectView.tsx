@@ -1,17 +1,19 @@
 import { For, Show, createResource, createSignal, type JSX } from 'solid-js';
 import { A, useParams, useSearchParams } from '@solidjs/router';
-import { ChevronLeft, Plus, Rocket } from 'lucide-solid';
-import { api, enc, OPEN_STATUSES, ROLE_NAMES, SEVERITIES, STATUSES, type Project, type Status, type Summary, type VersionReport, type WipMode } from '../lib/api';
+import { ChevronLeft, ChevronRight, Pencil, Plus, Rocket, Sparkles } from 'lucide-solid';
+import { api, enc, OPEN_STATUSES, ROLE_NAMES, SEVERITIES, STATUSES, type Project, type Status, type Summary, type VersionReport, type WipMode, type WorkingAgreement } from '../lib/api';
 import { dateTime, label, plural } from '../lib/format';
 import { can, isAgent, store, toast } from '../lib/store';
-import { Avatar, Button, EmptyState, ErrorBox, Group, Input, PageHeader, Row, Segmented, Select, Skeleton, StatusPill, cx, opts, statusDot } from '../components/ui';
+import { Avatar, Button, EmptyState, ErrorBox, Field, Group, Input, PageHeader, Row, Segmented, Select, Skeleton, StatusPill, TextArea, cx, opts, statusDot } from '../components/ui';
+import { Markdown } from '../components/Markdown';
 import { safe } from '../lib/resource';
 
-type Tab = 'overview' | 'roadmap' | 'changelog' | 'team';
+type Tab = 'overview' | 'roadmap' | 'changelog' | 'agents' | 'team';
 const TABS: { value: Tab; label: string }[] = [
   { value: 'overview', label: 'Overview' },
   { value: 'roadmap', label: 'Roadmap' },
   { value: 'changelog', label: 'Changelog' },
+  { value: 'agents', label: 'Agents' },
   { value: 'team', label: 'Setup' },
 ];
 
@@ -72,6 +74,9 @@ export function ProjectView() {
               </Show>
               <Show when={tab() === 'changelog'}>
                 <Versions report={changelog()} error={changelog.error} kind="changelog" project={p().key} />
+              </Show>
+              <Show when={tab() === 'agents'}>
+                <Agents project={p()} onChange={(next) => mutate((cur) => (cur ? { ...cur, ...next } : cur))} />
               </Show>
               <Show when={tab() === 'team'}>
                 <Setup
@@ -565,5 +570,145 @@ function AddRow(props: { placeholder: string; value: string; setValue: (v: strin
         Add
       </Button>
     </form>
+  );
+}
+
+const AGREEMENT_PARTS: { key: keyof Omit<WorkingAgreement, 'updated_at' | 'updated_by'>; label: string; hint: string; placeholder: string }[] = [
+  { key: 'instructions', label: 'Instructions', hint: 'How to work on this project: conventions, commands, who to ask.', placeholder: 'Run `npm test` before every commit.' },
+  { key: 'definition_of_done', label: 'Definition of done', hint: 'A Markdown checklist an issue must meet before it is resolved.', placeholder: '- [ ] A test proves the fix\n- [ ] Docs updated' },
+  { key: 'no_go_areas', label: 'No-go areas', hint: 'What agents must not touch or do.', placeholder: 'Never change the database schema without a manager.' },
+];
+
+/** The project's working agreement and skills: what every agent on the project reads. */
+function Agents(props: { project: Project; onChange: (p: Partial<Project>) => void }) {
+  const manager = () => can(props.project.key, 'manager');
+  const wa = () => props.project.working_agreement;
+  const [editing, setEditing] = createSignal(false);
+  const [draft, setDraft] = createSignal({ instructions: '', definition_of_done: '', no_go_areas: '' });
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal<unknown>(null);
+  const startEdit = () => {
+    setDraft({ instructions: wa().instructions, definition_of_done: wa().definition_of_done, no_go_areas: wa().no_go_areas });
+    setError(null);
+    setEditing(true);
+  };
+  const save = async (e: Event) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const p = await api.patch<Project>(`/projects/${enc(props.project.key)}`, { working_agreement: draft() });
+      props.onChange({ working_agreement: p.working_agreement });
+      setEditing(false);
+      toast('Working agreement saved. Agents get it from get_project now, and in AGENTS.md at their next dfly sync.');
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const empty = () => !wa().instructions.trim() && !wa().definition_of_done.trim() && !wa().no_go_areas.trim();
+  const own = () => props.project.skills.filter((s) => s.scope === 'project');
+  const global = () => props.project.skills.filter((s) => s.scope === 'global');
+  return (
+    <div class="grid grid-cols-1 gap-6 lg:grid-cols-[3fr_2fr]">
+      <Group
+        title="Working agreement"
+        action={
+          <Show when={manager() && !editing()}>
+            <Button size="sm" variant="plain" icon={<Pencil class="size-4" aria-hidden="true" />} onClick={startEdit}>
+              Edit
+            </Button>
+          </Show>
+        }
+        footer={
+          wa().updated_at
+            ? `Updated by ${wa().updated_by ?? 'someone'} on ${dateTime(wa().updated_at)}. Agents read it with get_project; dfly sync copies it into AGENTS.md.`
+            : 'Agents read it with get_project; dfly sync copies it into AGENTS.md.'
+        }
+      >
+        <Show
+          when={editing()}
+          fallback={
+            <Show
+              when={!empty()}
+              fallback={
+                <p class="px-4 py-3 text-[15px] text-ink-3">
+                  {manager() ? 'No working agreement yet. Set the rules every agent on this project should follow.' : 'No working agreement yet. Managers set it.'}
+                </p>
+              }
+            >
+              <For each={AGREEMENT_PARTS.filter((part) => wa()[part.key].trim())}>
+                {(part) => (
+                  <section class="px-4 py-3" aria-label={part.label}>
+                    <h3 class="mb-1.5 text-[13px] font-medium tracking-wide text-ink-3 uppercase">{part.label}</h3>
+                    <Markdown text={wa()[part.key]} />
+                  </section>
+                )}
+              </For>
+            </Show>
+          }
+        >
+          <form class="flex flex-col gap-4 px-4 py-4" onSubmit={save} aria-label="Working agreement">
+            <Show when={error()}>
+              <ErrorBox error={error()} />
+            </Show>
+            <For each={AGREEMENT_PARTS}>
+              {(part) => (
+                <Field label={part.label} id={`wa-${part.key}`} hint={part.hint}>
+                  <TextArea
+                    id={`wa-${part.key}`}
+                    value={draft()[part.key]}
+                    onInput={(e) => setDraft({ ...draft(), [part.key]: e.currentTarget.value })}
+                    placeholder={part.placeholder}
+                    class="min-h-28 font-mono text-[14px]"
+                  />
+                </Field>
+              )}
+            </For>
+            <div class="flex justify-end gap-2">
+              <Button onClick={() => setEditing(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" busy={busy()}>
+                Save agreement
+              </Button>
+            </div>
+          </form>
+        </Show>
+      </Group>
+
+      <div class="flex flex-col gap-6">
+        <Group
+          title={`${props.project.key} skills`}
+          action={
+            <Show when={manager()}>
+              <A href={`/skills/new?project=${enc(props.project.key)}`} class="inline-flex h-8 items-center gap-1 rounded-full px-3 text-[13px] font-medium text-accent-text hover:bg-accent-soft">
+                <Plus class="size-4" aria-hidden="true" /> New skill
+              </A>
+            </Show>
+          }
+        >
+          <For each={own()} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No project skills yet</p>}>{(s) => <SkillLink skill={s} />}</For>
+        </Group>
+        <Group title="Global skills used here" footer="A project skill with the same name replaces the global one in this project.">
+          <For each={global()} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">None</p>}>{(s) => <SkillLink skill={s} />}</For>
+        </Group>
+        <A href="/skills" class="px-4 text-sm text-accent-text hover:underline">
+          All skills
+        </A>
+      </div>
+    </div>
+  );
+}
+
+function SkillLink(props: { skill: Project['skills'][number] }) {
+  return (
+    <A href={`/skills/${props.skill.id}`} class="flex items-center gap-3 px-4 py-2.5 hover:bg-fill/60">
+      <Sparkles class="size-4 shrink-0 text-accent-text" aria-hidden="true" />
+      <span class="min-w-0 flex-1">
+        <span class="block truncate font-mono text-[15px]">{props.skill.name}</span>
+        <span class="block truncate text-sm text-ink-3">{props.skill.description}</span>
+      </span>
+      <ChevronRight class="size-4 shrink-0 text-ink-3" aria-hidden="true" />
+    </A>
   );
 }

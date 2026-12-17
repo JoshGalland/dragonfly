@@ -1,6 +1,6 @@
 import { For, Show } from 'solid-js';
 import { A } from '@solidjs/router';
-import { ChevronRight, FolderKanban } from 'lucide-solid';
+import { ChevronRight, FolderKanban, Sparkles } from 'lucide-solid';
 import { label, plural } from '../lib/format';
 import { store } from '../lib/store';
 import { EmptyState, ErrorBox, Group, PageHeader, Skeleton } from '../components/ui';
@@ -8,7 +8,15 @@ import { EmptyState, ErrorBox, Group, PageHeader, Skeleton } from '../components
 export function Projects() {
   return (
     <div class="animate-page">
-      <PageHeader title="Projects" subtitle={store.projects() ? plural(store.projects()!.length, 'project') : ' '} />
+      <PageHeader
+        title="Projects"
+        subtitle={store.projects() ? plural(store.projects()!.length, 'project') : ' '}
+        actions={
+          <A href="/skills" class="inline-flex h-9 items-center gap-1.5 rounded-full bg-fill px-3.5 text-[15px] font-medium hover:bg-fill-strong">
+            <Sparkles class="size-4" aria-hidden="true" /> Skills
+          </A>
+        }
+      />
       <div class="mt-5">
         <Show when={store.projects.error}>
           <ErrorBox error={store.projects.error} />
