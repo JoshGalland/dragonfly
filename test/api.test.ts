@@ -335,6 +335,27 @@ describe('agents', () => {
     expect((await a('POST', '/issues/next', { project: 'YT' })).body.issue.key).toBe('YT-1');
   });
 
+  it('next_issue searches only active projects where the agent is a developer, so a busy project it only reports on cannot starve it', async () => {
+    const { asAdmin, member } = await setup();
+    await asAdmin('POST', '/projects', { key: 'WEB', name: 'Web' });
+    await asAdmin('POST', '/projects', { key: 'OLD', name: 'Old' });
+    const a = await member('agent-a', 'reporter'); // reporter on YT
+    await asAdmin('PUT', '/projects/WEB/members', { username: 'agent-a', role: 'developer' });
+    await asAdmin('PUT', '/projects/OLD/members', { username: 'agent-a', role: 'developer' });
+    for (let i = 0; i < 55; i++) await asAdmin('POST', '/issues', { project: 'YT', summary: `Urgent YT work ${i}`, priority: 'urgent' });
+    await asAdmin('POST', '/issues', { project: 'OLD', summary: 'Archived project work', priority: 'immediate' });
+    await asAdmin('PATCH', '/projects/OLD', { archived: true });
+    await asAdmin('POST', '/issues', { project: 'WEB', summary: 'Low web work', priority: 'low' });
+    await asAdmin('POST', '/issues', { project: 'WEB', summary: 'Normal web work', priority: 'normal' });
+
+    const n = await a('POST', '/issues/next', {});
+    expect(n.status).toBe(200);
+    expect(n.body.issue.key).toBe('WEB-2');
+    expect(n.body.remaining).toBe(1); // only WEB-1 is left that agent-a could claim
+    expect((await a('POST', '/issues/next', {})).body.issue.key).toBe('WEB-1');
+    expect((await a('POST', '/issues/next', {})).body).toEqual({ issue: null, remaining: 0 });
+  });
+
   it('resolving clears the claim', async () => {
     const { asAdmin } = await setup();
     await asAdmin('POST', '/issues', { project: 'YT', summary: 'Fix me' });

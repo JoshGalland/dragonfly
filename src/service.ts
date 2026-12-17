@@ -629,7 +629,8 @@ export class Service {
     };
   }
 
-  searchIssues(actor: Actor, q: S.SearchQueryT) {
+  /** `within` limits the search to these project ids (used by nextIssue to search only projects the actor can work in). */
+  searchIssues(actor: Actor, q: S.SearchQueryT, within?: Set<number>) {
     this.need(actor, 'read');
     if (q.saved) {
       const s = this.db.prepare('SELECT query FROM saved_queries WHERE user_id = ? AND name = ?').get(actor.id, q.saved) as Row | undefined;
@@ -639,6 +640,7 @@ export class Service {
     }
     const roles = this.roles(actor);
     let projectIds = [...roles.keys()];
+    if (within) projectIds = projectIds.filter((id) => within.has(id));
     if (q.project) {
       const p = this.projectByKey(actor, q.project);
       const ids = new Set([p.id as number]);
@@ -1196,17 +1198,20 @@ export class Service {
     this.need(actor, 'write');
     return tx(this.db, () => {
       const { ttl_seconds, include_feedback, include_blocked, ...filter } = input;
-      const roles = this.roles(actor);
+      // Search only active projects where the actor can claim (developer or above), so a busy project where the actor is
+      // only a reporter can't crowd out its own work, and `remaining` counts only issues it could claim.
+      const archived = new Set((this.db.prepare('SELECT id FROM projects WHERE archived = 1').all() as Row[]).map((r) => r.id as number));
+      const workable = new Set([...this.roles(actor)].filter(([id, role]) => role >= ROLES.developer && !archived.has(id)).map(([id]) => id));
       const status = include_feedback ? OPEN_STATUSES : OPEN_STATUSES.filter((st) => st !== 'feedback');
-      const found = this.searchIssues(actor, { ...filter, status, claimed: false, blocked: include_blocked ? undefined : false, sort: 'priority', order: 'desc', limit: 50, offset: 0 } as S.SearchQueryT);
-      const pick = found.issues.find((i) => (roles.get(this.projectIdOf(i.project)) ?? 0) >= ROLES.developer);
+      const found = this.searchIssues(
+        actor,
+        { ...filter, status, claimed: false, blocked: include_blocked ? undefined : false, sort: 'priority', order: 'desc', limit: 1, offset: 0 } as S.SearchQueryT,
+        workable,
+      );
+      const pick = found.issues[0];
       if (!pick) return { issue: null, remaining: 0 };
       return { issue: this.claim(actor, pick.key, { ttl_seconds, assign: true }), remaining: found.total - 1 };
     });
-  }
-
-  private projectIdOf(key: string) {
-    return (this.db.prepare('SELECT id FROM projects WHERE key = ?').get(key) as Row).id as number;
   }
 
   // ---------------------------------------------------------------- links, watching
