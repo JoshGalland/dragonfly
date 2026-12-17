@@ -1,7 +1,7 @@
 import { For, Show, createMemo, createResource, createSignal, type JSX } from 'solid-js';
 import { A, useSearchParams } from '@solidjs/router';
-import { Ban, CircleCheck, Clock, GripVertical, Hourglass, Inbox } from 'lucide-solid';
-import { api, ApiError, BOARD_STATUSES, enc, type Issue, type SearchResult, type Status } from '../lib/api';
+import { Ban, CircleCheck, CircleDashed, Clock, GripVertical, Hourglass, Inbox, ListChecks } from 'lucide-solid';
+import { api, ApiError, BOARD_STATUSES, PRE_WORK_STATUSES, enc, type Flow, type Issue, type IssueDetail, type Project, type SearchResult, type Status } from '../lib/api';
 import { dateTime, label, shortAge } from '../lib/format';
 import { TagChip } from './Issues';
 import { canWrite, isAgent, now, store, toast } from '../lib/store';
@@ -34,6 +34,11 @@ export function Board() {
     (q) => api.get<SearchResult>('/issues', { ...q, limit: 200, sort: 'priority' }),
   );
   const issues = safe(issuesRes);
+  // WIP limits belong to a project: shown when the board is filtered to one (or there is only one).
+  const flowKey = () => params.project || (store.projects()?.length === 1 ? store.projects()![0]!.key : undefined);
+  const [flowRes, { refetch: refetchFlow }] = createResource(flowKey, (key) => api.get<Project>(`/projects/${enc(key)}`).then((p) => p.flow));
+  const flow = safe(flowRes);
+  const wip = (s: Status) => (flow.latest as Flow | undefined)?.columns.find((c) => c.status === s && c.limit !== null);
   const byStatus = createMemo(() => {
     const m = new Map<Status, Issue[]>(BOARD_STATUSES.map((s) => [s, []]));
     for (const i of issues.latest?.issues ?? []) m.get(i.status)?.push(i);
@@ -55,8 +60,9 @@ export function Board() {
     const before = issues.latest;
     if (before) mutate({ ...before, issues: before.issues.map((i) => (i.key === issue.key ? { ...i, status: to, status_changed_at: new Date().toISOString() } : i)) });
     try {
-      await api.post(`/issues/${enc(issue.key)}/transition`, { status: to, expected_revision: issue.revision });
+      const d = await api.post<IssueDetail>(`/issues/${enc(issue.key)}/transition`, { status: to, expected_revision: issue.revision });
       toast(`${issue.key} moved to ${label(to)}`);
+      for (const w of d.warnings ?? []) if (w.code.startsWith('WIP')) toast(`${w.message}.`, 'info');
     } catch (e) {
       if (before) mutate(before);
       const msg = e instanceof ApiError && e.code === 'REVISION_CONFLICT' ? `${issue.key} changed since the board loaded. Refreshed; try again.` : e instanceof ApiError ? `${e.message}${e.hint ? `. ${e.hint}` : ''}` : String(e);
@@ -64,6 +70,7 @@ export function Board() {
     } finally {
       setMoving(null);
       void refetch();
+      void refetchFlow();
     }
   };
 
@@ -140,6 +147,7 @@ export function Board() {
                 <span class={cx('size-1.5 rounded-full', statusDot(s))} aria-hidden="true" />
                 {label(s)}
                 <span class={cx('tabular-nums', phoneCol() === s ? 'opacity-70' : 'text-ink-3')}>{byStatus().get(s)?.length ?? 0}</span>
+                <Show when={wip(s)}>{(w) => <WipCount count={w().count} limit={w().limit!} over={w().over} compact />}</Show>
               </button>
             )}
           </For>
@@ -195,7 +203,9 @@ export function Board() {
                   <h2 class="flex items-center gap-2 px-2 pt-1 pb-2.5 text-[13px] font-semibold text-ink-2">
                     <span class={cx('size-2 rounded-full', statusDot(s))} aria-hidden="true" />
                     {label(s)}
-                    <span class="ml-auto font-normal text-ink-3 tabular-nums">{byStatus().get(s)?.length ?? 0}</span>
+                    <Show when={wip(s)} fallback={<span class="ml-auto font-normal text-ink-3 tabular-nums">{byStatus().get(s)?.length ?? 0}</span>}>
+                      {(w) => <WipCount count={w().count} limit={w().limit!} over={w().over} />}
+                    </Show>
                   </h2>
                   <div class="flex flex-col gap-2">
                     <For each={byStatus().get(s)} fallback={<p class="px-2 py-6 text-center text-sm text-ink-3">No issues</p>}>
@@ -277,6 +287,7 @@ function Card(props: {
         <PriorityBadge priority={i().priority} withLabel={false} />
         <Occurrences n={i().occurrences} />
         <Show when={i().claim}>{(c) => <ClaimBadge claim={c()} now={now()} />}</Show>
+        <ReadyChip issue={i()} />
       </div>
       <div class="mt-2 flex items-center justify-between gap-2">
         <Avatar name={i().handler} agent={isAgent(i().handler)} class="size-6! text-[10px]!" />
@@ -318,5 +329,47 @@ function ToggleChip(props: { pressed: boolean; onClick: () => void; icon?: JSX.E
       {props.icon}
       {props.children}
     </button>
+  );
+}
+
+/** A column's count against its WIP limit, e.g. "4 / 3", highlighted when the column is over its limit. */
+function WipCount(props: { count: number; limit: number; over: boolean; compact?: boolean }) {
+  return (
+    <span
+      class={cx(
+        'inline-flex items-center rounded-full font-medium tabular-nums',
+        props.compact ? 'text-xs' : 'ml-auto h-6 px-2 text-xs',
+        props.over ? 'bg-red-50 text-red-700 ring-1 ring-red-300 dark:bg-red-400/15 dark:text-red-300 dark:ring-red-400/40' : props.compact ? 'opacity-70' : 'text-ink-3',
+      )}
+      title={`WIP limit ${props.limit}${props.over ? `: over by ${props.count - props.limit}` : ''}`}
+      data-wip={props.over ? 'over' : 'ok'}
+    >
+      {props.count} / {props.limit}
+      <span class="sr-only">{props.over ? ', over the work-in-progress limit' : ', work-in-progress limit'}</span>
+    </span>
+  );
+}
+
+/**
+ * Readiness, on cards that haven't started: a check when Ready; when the project only hands out Ready work, a dashed
+ * circle on the ones that aren't, with the reasons in its title.
+ */
+function ReadyChip(props: { issue: Issue }) {
+  const r = () => props.issue.ready;
+  const show = () => PRE_WORK_STATUSES.includes(props.issue.status) && r() && (r()!.ready || r()!.required);
+  return (
+    <Show when={show()}>
+      <span
+        class={cx(
+          'inline-flex h-6 items-center gap-1 rounded-full px-2 text-xs font-medium',
+          r()!.ready ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-300' : 'bg-fill text-ink-3',
+        )}
+        title={r()!.ready ? 'Ready: acceptance criteria, no open blockers' : `Not ready: ${r()!.reasons.map((x) => x.message.toLowerCase()).join('; ')}`}
+        data-ready={r()!.ready ? 'yes' : 'no'}
+      >
+        {r()!.ready ? <ListChecks class="size-3" aria-hidden="true" /> : <CircleDashed class="size-3" aria-hidden="true" />}
+        {r()!.ready ? 'Ready' : 'Not ready'}
+      </span>
+    </Show>
   );
 }

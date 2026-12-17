@@ -50,6 +50,7 @@ export function Report() {
           steps: v('steps'),
           expected: v('expected'),
           actual: v('actual'),
+          acceptance_criteria: v('acceptance_criteria'),
           severity: v('severity'),
           priority: v('priority'),
           reproducibility: v('reproducibility'),
@@ -118,6 +119,9 @@ export function Report() {
                 <TextArea id="r-act" value={v('actual')} onInput={set('actual')} class="min-h-20" />
               </Field>
             </div>
+            <Field label="Acceptance criteria" id="r-acc" hint="Optional. What must be true for this to be done, as a checklist. Needed before the issue is Ready.">
+              <TextArea id="r-acc" value={v('acceptance_criteria')} onInput={set('acceptance_criteria')} placeholder={'- [ ] Messages send while Bluetooth is off\n- [ ] The other phone shows them when it reconnects'} class="min-h-20" />
+            </Field>
           </div>
 
           <div class="grid grid-cols-2 gap-4 rounded-2xl bg-surface p-4 shadow-card ring-1 ring-line sm:grid-cols-3 sm:p-5">

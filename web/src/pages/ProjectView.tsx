@@ -1,7 +1,7 @@
 import { For, Show, createResource, createSignal, type JSX } from 'solid-js';
 import { A, useParams, useSearchParams } from '@solidjs/router';
 import { ChevronLeft, Plus, Rocket } from 'lucide-solid';
-import { api, enc, ROLE_NAMES, SEVERITIES, STATUSES, type Project, type Summary, type VersionReport } from '../lib/api';
+import { api, enc, OPEN_STATUSES, ROLE_NAMES, SEVERITIES, STATUSES, type Project, type Status, type Summary, type VersionReport, type WipMode } from '../lib/api';
 import { dateTime, label, plural } from '../lib/format';
 import { can, isAgent, store, toast } from '../lib/store';
 import { Avatar, Button, EmptyState, ErrorBox, Group, Input, PageHeader, Row, Segmented, Select, Skeleton, StatusPill, cx, opts, statusDot } from '../components/ui';
@@ -351,6 +351,7 @@ function Setup(props: { project: Project; onChange: (p: Partial<Project>) => voi
       </Group>
 
       <div class="flex flex-col gap-6">
+        <FlowSettings project={props.project} manager={manager()} onChange={props.onChange} />
         <Group title="Versions">
           <For each={props.project.versions} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No versions yet</p>}>
             {(v) => (
@@ -433,6 +434,117 @@ function Setup(props: { project: Project; onChange: (p: Partial<Project>) => voi
         </Show>
       </div>
     </div>
+  );
+}
+
+/**
+ * Flow: a WIP limit per board column, warn or enforce, and the Ready gate. Everyone sees them; managers change them.
+ */
+function FlowSettings(props: { project: Project; manager: boolean; onChange: (p: Partial<Project>) => void }) {
+  const flow = () => props.project.flow;
+  const [limits, setLimits] = createSignal<Record<string, string>>({});
+  const [busy, setBusy] = createSignal(false);
+  const value = (s: Status) => limits()[s] ?? String(flow().wip_limits[s] ?? '');
+  const dirty = () => OPEN_STATUSES.some((s) => value(s) !== String(flow().wip_limits[s] ?? ''));
+  const save = async (body: Record<string, unknown>, done: string) => {
+    setBusy(true);
+    try {
+      const p = await api.patch<Project>(`/projects/${enc(props.project.key)}`, body);
+      props.onChange({ flow: p.flow });
+      setLimits({});
+      toast(done);
+    } catch (e) {
+      toast(e instanceof Error ? `${e.message}${(e as any).hint ? `. ${(e as any).hint}` : ''}` : String(e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const saveLimits = (e: SubmitEvent) => {
+    e.preventDefault();
+    const wip: Record<string, number | null> = {};
+    for (const s of OPEN_STATUSES) {
+      const v = value(s).trim();
+      if (v === String(flow().wip_limits[s] ?? '')) continue;
+      wip[s] = v === '' || v === '0' ? null : Number(v);
+    }
+    void save({ wip_limits: wip }, 'WIP limits saved');
+  };
+  return (
+    <Group
+      title="Flow"
+      footer={
+        props.manager
+          ? 'A limit caps the issues in a board column. Warn lets every move through with a warning; enforce refuses agents (people still only get a warning). Leave a limit empty for none.'
+          : 'Managers set WIP limits and the Ready gate.'
+      }
+    >
+      <form onSubmit={saveLimits} aria-label="WIP limits">
+        <For each={flow().columns}>
+          {(c) => (
+            <div class="flex min-h-11 items-center gap-3 px-4 py-1.5">
+              <span class={cx('size-2 rounded-full', statusDot(c.status))} aria-hidden="true" />
+              <label for={`wip-${c.status}`} class="min-w-0 flex-1 text-[15px]">
+                {label(c.status)}
+              </label>
+              <span class={cx('shrink-0 text-sm whitespace-nowrap tabular-nums', c.over ? 'font-medium text-red-700 dark:text-red-300' : 'text-ink-3')}>
+                {c.count}
+                {c.limit !== null ? ` of ${c.limit}` : ''}
+              </span>
+              <Show when={props.manager} fallback={<span class="w-20 shrink-0 text-right text-sm text-ink-2">{c.limit ?? 'No limit'}</span>}>
+                <div class="w-20 shrink-0">
+                  <Input
+                  id={`wip-${c.status}`}
+                  type="number"
+                  min="1"
+                  max="1000"
+                  inputmode="numeric"
+                  placeholder="None"
+                  value={value(c.status)}
+                  onInput={(e) => setLimits((l) => ({ ...l, [c.status]: e.currentTarget.value }))}
+                  class="h-9 text-right tabular-nums"
+                  />
+                </div>
+              </Show>
+            </div>
+          )}
+        </For>
+        <Show when={props.manager}>
+          <div class="flex justify-end px-4 py-2">
+            <Button type="submit" size="sm" variant="primary" busy={busy()} disabled={!dirty()}>
+              Save limits
+            </Button>
+          </div>
+        </Show>
+      </form>
+      <Row label="When a column is full">
+        <Show when={props.manager} fallback={<span>{flow().wip_mode === 'enforce' ? 'Refuse agents' : 'Warn'}</span>}>
+          <Segmented
+            label="When a column is full"
+            size="sm"
+            value={flow().wip_mode}
+            onChange={(v: WipMode) => void save({ wip_mode: v }, v === 'enforce' ? 'Agents are now refused moves into a full column' : 'Full columns now only warn')}
+            options={[
+              { value: 'warn', label: 'Warn' },
+              { value: 'enforce', label: 'Refuse agents' },
+            ]}
+          />
+        </Show>
+      </Row>
+      <Row label="Agents get only Ready issues">
+        <Show when={props.manager} fallback={<span>{flow().require_ready ? 'Yes' : 'No'}</span>}>
+          <Segmented
+            label="Agents get only Ready issues"
+            size="sm"
+            value={flow().require_ready ? 'on' : 'off'}
+            onChange={(v) => void save({ require_ready: v === 'on' }, v === 'on' ? 'next_issue now hands out only Ready issues' : 'next_issue hands out any open issue')}
+            options={[
+              { value: 'off', label: 'No' },
+              { value: 'on', label: 'Yes' },
+            ]}
+          />
+        </Show>
+      </Row>
+    </Group>
   );
 }
 

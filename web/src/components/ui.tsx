@@ -59,6 +59,7 @@ const STATUS_STYLE: Record<Status, { pill: string; dot: string }> = {
   acknowledged: { pill: 'bg-teal-50 text-teal-800 dark:bg-teal-400/15 dark:text-teal-300', dot: 'bg-teal-500' },
   confirmed: { pill: 'bg-indigo-50 text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300', dot: 'bg-indigo-500' },
   assigned: { pill: 'bg-sky-50 text-sky-800 dark:bg-sky-400/15 dark:text-sky-300', dot: 'bg-sky-500' },
+  review: { pill: 'bg-orange-50 text-orange-800 dark:bg-orange-400/15 dark:text-orange-300', dot: 'bg-orange-500' },
   resolved: { pill: 'bg-emerald-50 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-300', dot: 'bg-emerald-500' },
   closed: { pill: 'bg-zinc-100 text-zinc-600 dark:bg-zinc-400/15 dark:text-zinc-400', dot: 'bg-zinc-400' },
 };

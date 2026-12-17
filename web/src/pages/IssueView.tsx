@@ -1,12 +1,13 @@
 import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, on, onCleanup, type JSX } from 'solid-js';
 import { A, useLocation, useParams } from '@solidjs/router';
 import {
-  Bell, BellOff, Bot, ChevronLeft, GitBranch, History, Link2, Lock, MessagesSquare, Paperclip, Pencil, Plus, Repeat, TriangleAlert,
+  Bell, BellOff, Bot, ChevronLeft, CircleDashed, GitBranch, History, Link2, ListChecks, Lock, MessagesSquare, Paperclip, Pencil, Plus, Repeat,
+  ScanEye, TriangleAlert,
 } from 'lucide-solid';
 import { createUploads, filesFrom, type Attachment } from '../lib/attachments';
 import { AttachButtons, AttachmentList, UploadTray, createDropTarget } from '../components/Attachments';
 import {
-  api, enc, ApiError, LINK_TYPES, NOTE_KINDS, PRIORITIES, REPRODUCIBILITY, RESOLUTIONS, ROLE_LEVEL, SEVERITIES,
+  api, enc, ApiError, LINK_TYPES, NOTE_KINDS, PRE_WORK_STATUSES, PRIORITIES, REPRODUCIBILITY, RESOLUTIONS, ROLE_LEVEL, SEVERITIES,
   type IssueDetail, type Note, type Project, type Status, type Timeline as TimelineT, type TimelineItem,
 } from '../lib/api';
 import { messageLink, type Message as ChatMessage } from '../lib/chat';
@@ -38,7 +39,7 @@ export function IssueView() {
   );
   const project = safe(projectRes);
 
-  const [sheet, setSheet] = createSignal<null | 'status' | 'edit' | 'link'>(null);
+  const [sheet, setSheet] = createSignal<null | 'status' | 'edit' | 'link' | 'request-review' | 'review'>(null);
   const [nextStatus, setNextStatus] = createSignal<Status | null>(null);
 
   const i = () => issue.latest;
@@ -58,6 +59,16 @@ export function IssueView() {
       toast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
+  const me = () => store.me()?.username;
+  /** Whoever asked for the review, or handled the issue then, did the work and can't review it. */
+  const isAuthor = () => !!i() && (i()!.review?.requested_by === me() || i()!.handler === me());
+  const canRequestReview = () => !!i() && canWrite() && i()!.status === 'assigned' && can(i()!.project, 'developer');
+  const canReview = () => !!i() && canWrite() && i()!.status === 'review' && can(i()!.project, 'developer') && !isAuthor();
+  /** Warnings on a successful change: say what to do next. */
+  const showWarnings = (d: IssueDetail) => {
+    for (const w of d.warnings ?? []) toast(w.code.startsWith('WIP') ? `${w.message}.` : `${w.message}. Record the test that proves the fix.`, 'info');
+  };
+
   const release = async () => {
     try {
       mutate(await api.post<IssueDetail>(`/issues/${enc(i()!.key)}/release`, {}));
@@ -114,6 +125,16 @@ export function IssueView() {
                       Change status
                     </Button>
                   </Show>
+                  <Show when={canRequestReview()}>
+                    <Button size="sm" icon={<ScanEye class="size-3.5" aria-hidden="true" />} onClick={() => setSheet('request-review')}>
+                      Request review
+                    </Button>
+                  </Show>
+                  <Show when={canReview()}>
+                    <Button variant="primary" size="sm" icon={<ScanEye class="size-3.5" aria-hidden="true" />} onClick={() => setSheet('review')}>
+                      Review
+                    </Button>
+                  </Show>
                   {/* Second on purpose: on phones this row scrolls sideways, and discussing an issue is a common next step. */}
                   <Show when={canWrite()}>
                     <DiscussInChat issueKey={it().key} project={it().project} />
@@ -152,6 +173,28 @@ export function IssueView() {
                   </div>
                 </Show>
 
+                <Show when={it().review}>
+                  {(r) => (
+                    <section aria-label="Review" class="flex gap-3 rounded-2xl bg-orange-50 px-4 py-3 ring-1 ring-orange-200 dark:bg-orange-400/10 dark:ring-orange-400/30">
+                      <ScanEye class="mt-0.5 size-5 shrink-0 text-orange-700 dark:text-orange-300" aria-hidden="true" />
+                      <div class="min-w-0 flex-1 text-[15px]">
+                        <p>
+                          <span class="font-semibold">Waiting for review.</span> {r().requested_by} asked{' '}
+                          <span title={dateTime(r().requested_at)}>{ago(r().requested_at, now())}</span>.
+                          <Show when={isAuthor()}>
+                            <span class="text-ink-3"> Someone else has to review it.</span>
+                          </Show>
+                        </p>
+                        <Show when={r().note}>
+                          <div class="mt-1.5">
+                            <Markdown text={r().note} />
+                          </div>
+                        </Show>
+                      </div>
+                    </section>
+                  )}
+                </Show>
+
                 <Show when={it().claim}>
                   {(c) => (
                     <div class="flex items-center gap-3 rounded-2xl bg-surface px-4 py-3 shadow-card ring-1 ring-line">
@@ -183,6 +226,7 @@ export function IssueView() {
                     <MentionedInChat issueKey={it().key} />
                   </div>
                   <aside class="flex min-w-0 flex-col gap-6" aria-label="Details">
+                    <Readiness issue={it()} />
                     <Details issue={it()} />
                     <Show when={it().environment && Object.keys(it().environment!).length}>
                       <Group title="Environment">
@@ -222,7 +266,21 @@ export function IssueView() {
                   setSheet(null);
                   toast(`${d.key} is now ${label(d.status).toLowerCase()}`);
                   // e.g. resolved as fixed with no passing test: the change stands, but say so.
-                  for (const w of d.warnings ?? []) toast(`${w.message}. Record the test that proves the fix.`, 'info');
+                  showWarnings(d);
+                }}
+                onReload={refetch}
+              />
+              <ReviewSheet
+                open={sheet() === 'request-review' || sheet() === 'review'}
+                mode={sheet() === 'review' ? 'review' : 'request'}
+                issue={it()}
+                project={project()}
+                onClose={() => setSheet(null)}
+                onDone={(d, what) => {
+                  mutate(d);
+                  setSheet(null);
+                  toast(what);
+                  showWarnings(d);
                 }}
                 onReload={refetch}
               />
@@ -277,6 +335,7 @@ function Body(props: { issue: IssueDetail }) {
   const sections = () =>
     [
       ['Description', props.issue.description],
+      ['Acceptance criteria', props.issue.acceptance_criteria],
       ['Steps to reproduce', props.issue.steps],
       ['Expected', props.issue.expected],
       ['Actual', props.issue.actual],
@@ -296,6 +355,41 @@ function Body(props: { issue: IssueDetail }) {
           )}
         </For>
       </div>
+    </Show>
+  );
+}
+
+/** Whether the issue is Ready to be worked on (before work starts), and if not, why. */
+function Readiness(props: { issue: IssueDetail }) {
+  const r = () => props.issue.ready;
+  return (
+    <Show when={PRE_WORK_STATUSES.includes(props.issue.status) && r()}>
+      <section
+        aria-label="Readiness"
+        data-ready={r().ready ? 'yes' : 'no'}
+        class={cx(
+          'flex gap-3 rounded-2xl px-4 py-3 ring-1',
+          r().ready ? 'bg-emerald-50 ring-emerald-200 dark:bg-emerald-400/10 dark:ring-emerald-400/30' : 'bg-surface shadow-card ring-line',
+        )}
+      >
+        <Show when={r().ready} fallback={<CircleDashed class="mt-0.5 size-5 shrink-0 text-ink-3" aria-hidden="true" />}>
+          <ListChecks class="mt-0.5 size-5 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
+        </Show>
+        <div class="min-w-0 flex-1 text-[15px]">
+          <p class="font-semibold">{r().ready ? 'Ready' : 'Not ready'}</p>
+          <Show
+            when={!r().ready}
+            fallback={<p class="text-sm text-ink-2">Acceptance criteria are set and nothing blocks it.</p>}
+          >
+            <ul class="mt-0.5 list-disc pl-4 text-sm text-ink-2">
+              <For each={r().reasons}>{(x) => <li>{x.message}</li>}</For>
+            </ul>
+          </Show>
+          <Show when={r().required}>
+            <p class="mt-1 text-xs text-ink-3">{props.issue.project} hands agents only Ready issues.</p>
+          </Show>
+        </div>
+      </section>
     </Show>
   );
 }
@@ -560,6 +654,28 @@ function TimelineEntry(props: { item: TimelineItem; project: string; onChange: (
   return (
     <Switch>
       <Match when={x().note}>{(n) => <NoteItem note={n()} project={props.project} onChange={props.onChange} />}</Match>
+      <Match when={x().event?.type.startsWith('review_') && x().event}>
+        {(e) => (
+          <li class="flex gap-3 px-1 text-sm" data-timeline="review">
+            <span class="flex w-9 shrink-0 justify-center pt-0.5" aria-hidden="true">
+              <ScanEye class="size-4 text-orange-600 dark:text-orange-300" />
+            </span>
+            <div class="min-w-0 flex-1 text-ink-2">
+              <p>
+                <span class="font-medium text-ink">{e().actor}</span> {describeEvent(e())}
+              </p>
+              <Show when={e().data?.note}>
+                <div class="mt-1 rounded-xl bg-fill px-3 py-2 text-[15px] text-ink">
+                  <Markdown text={String(e().data!.note)} />
+                </div>
+              </Show>
+            </div>
+            <span class="shrink-0 text-xs text-ink-3" title={dateTime(x().at)}>
+              {ago(x().at, now())}
+            </span>
+          </li>
+        )}
+      </Match>
       <Match when={x().event}>{(e) => line(e().actor, describeEvent(e()))}</Match>
       <Match when={x().test_run}>
         {(r) =>
@@ -748,7 +864,7 @@ function describeEvent(e: IssueDetail['history'][number]): string {
     case 'status_changed':
       return `changed status from ${label(e.old)} to ${label(e.new)}${e.data?.reason === 'regression' ? ' (regression)' : ''}`;
     case 'updated':
-      return e.new == null || e.new === '' ? `cleared ${label(e.field).toLowerCase()}` : `set ${label(e.field).toLowerCase()} to ${e.field === 'description' || e.field === 'steps' || e.field === 'actual' || e.field === 'expected' ? 'new text' : e.new}`;
+      return e.new == null || e.new === '' ? `cleared ${label(e.field).toLowerCase()}` : `set ${label(e.field).toLowerCase()} to ${['description', 'steps', 'actual', 'expected', 'acceptance_criteria'].includes(e.field ?? '') ? 'new text' : e.new}`;
     case 'note_added':
       return `added ${e.data?.visibility === 'private' ? 'a private' : 'a'} ${e.data?.kind ?? 'comment'} note`;
     case 'occurrence':
@@ -771,6 +887,12 @@ function describeEvent(e: IssueDetail['history'][number]): string {
       return `removed the file ${e.old}`;
     case 'attachment_restored':
       return `restored the file ${e.new}`;
+    case 'review_requested':
+      return 'asked for a review';
+    case 'review_submitted':
+      return e.new === 'approved' ? 'approved the work' : 'requested changes';
+    case 'review_withdrawn':
+      return 'withdrew the review request';
     default:
       return testEventText(e) ?? label(e.type).toLowerCase();
   }
@@ -1025,8 +1147,165 @@ function TransitionSheet(props: {
             />
           </Field>
         </Show>
-        <Field label="Note" id="t-note" hint={target() === 'resolved' ? 'Posted as a fix note. Markdown supported.' : 'Optional. Markdown supported.'}>
+        <Field
+          label="Note"
+          id="t-note"
+          hint={
+            target() === 'review' || props.issue.status === 'review'
+              ? 'Kept with the review. Markdown supported.'
+              : target() === 'resolved'
+                ? 'Posted as a fix note. Markdown supported.'
+                : 'Optional. Markdown supported.'
+          }
+        >
           <TextArea id="t-note" value={note()} onInput={(e) => setNote(e.currentTarget.value)} placeholder="Why the change?" />
+        </Field>
+        <Show when={error()}>
+          <Conflict
+            error={error()}
+            onReload={() => {
+              setError(null);
+              props.onReload();
+            }}
+          />
+        </Show>
+      </form>
+    </Sheet>
+  );
+}
+
+/** Ask for a review (mode request), or decide one (mode review): approve to resolve, or request changes. */
+function ReviewSheet(props: {
+  open: boolean;
+  mode: 'request' | 'review';
+  issue: IssueDetail;
+  project: Project | undefined;
+  onClose: () => void;
+  onDone: (d: IssueDetail, what: string) => void;
+  onReload: () => void;
+}) {
+  const [verdict, setVerdict] = createSignal<'approve' | 'request_changes'>('approve');
+  const [note, setNote] = createSignal('');
+  const [fixedVersion, setFixedVersion] = createSignal('');
+  const [commit, setCommit] = createSignal('');
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal<unknown>(null);
+  const reset = () => {
+    setVerdict('approve');
+    setNote('');
+    setFixedVersion('');
+    setCommit('');
+    setError(null);
+  };
+  const close = () => {
+    reset();
+    props.onClose();
+  };
+  const submit = async (e: SubmitEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const key = enc(props.issue.key);
+      let d: IssueDetail;
+      let what: string;
+      if (props.mode === 'request') {
+        d = await api.post<IssueDetail>(`/issues/${key}/review`, { note: note().trim(), expected_revision: props.issue.revision });
+        what = `${props.issue.key} is waiting for review`;
+      } else {
+        const body: Record<string, unknown> = { verdict: verdict(), note: note().trim(), expected_revision: props.issue.revision };
+        if (verdict() === 'approve') {
+          if (fixedVersion()) body.fixed_version = fixedVersion();
+          if (commit().trim()) body.commit_sha = commit().trim();
+        }
+        d = await api.post<IssueDetail>(`/issues/${key}/review/submit`, body);
+        what = verdict() === 'approve' ? `Approved: ${props.issue.key} is resolved` : `Changes requested: ${props.issue.key} is back with ${d.handler ?? 'its handler'}`;
+      }
+      reset();
+      props.onDone(d, what);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const approving = () => props.mode === 'review' && verdict() === 'approve';
+  return (
+    <Sheet
+      open={props.open}
+      onClose={close}
+      title={props.mode === 'request' ? `Request review of ${props.issue.key}` : `Review ${props.issue.key}`}
+      footer={
+        <>
+          <Button onClick={close}>Cancel</Button>
+          <Button
+            type="submit"
+            form="review-form"
+            variant="primary"
+            busy={busy()}
+            disabled={props.mode === 'review' && verdict() === 'request_changes' && !note().trim()}
+          >
+            {props.mode === 'request' ? 'Request review' : approving() ? 'Approve and resolve' : 'Request changes'}
+          </Button>
+        </>
+      }
+    >
+      <form id="review-form" onSubmit={submit} class="flex flex-col gap-4">
+        <Show when={props.mode === 'request'}>
+          <p class="text-[15px] text-ink-2">
+            The issue moves to review and any claim is released. Someone else on the project approves it or asks for changes; you can't approve your own work.
+          </p>
+        </Show>
+        <Show when={props.mode === 'review' && props.issue.review}>
+          {(r) => (
+            <div class="rounded-xl bg-fill px-3 py-2 text-[15px]">
+              <p class="text-sm text-ink-2">
+                <span class="font-medium text-ink">{r().requested_by}</span> asked for review
+              </p>
+              <Show when={r().note}>
+                <Markdown text={r().note} />
+              </Show>
+            </div>
+          )}
+        </Show>
+        <Show when={props.mode === 'review'}>
+          <Segmented
+            label="Verdict"
+            value={verdict()}
+            onChange={(v) => setVerdict(v as 'approve' | 'request_changes')}
+            options={[
+              { value: 'approve', label: 'Approve' },
+              { value: 'request_changes', label: 'Request changes' },
+            ]}
+          />
+        </Show>
+        <Show when={approving()}>
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field label="Fixed in version" id="r-ver">
+              <Select
+                id="r-ver"
+                value={fixedVersion()}
+                onChange={(e) => setFixedVersion(e.currentTarget.value)}
+                options={opts((props.project?.versions ?? []).map((v) => v.name), 'Not set')}
+              />
+            </Field>
+            <Field label="Commit reviewed" id="r-commit">
+              <Input id="r-commit" value={commit()} onInput={(e) => setCommit(e.currentTarget.value)} placeholder="abc1234" class="font-mono" spellcheck={false} />
+            </Field>
+          </div>
+        </Show>
+        <Field
+          label={props.mode === 'request' ? 'What to look at' : verdict() === 'approve' ? 'Note' : 'What must change'}
+          id="r-note"
+          hint={
+            props.mode === 'request'
+              ? 'What changed, where, and how it was tested. Markdown supported.'
+              : verdict() === 'approve'
+                ? 'Optional: what you checked. Markdown supported.'
+                : 'Required. The issue goes back to its handler with this note.'
+          }
+        >
+          <TextArea id="r-note" value={note()} onInput={(e) => setNote(e.currentTarget.value)} />
         </Field>
         <Show when={error()}>
           <Conflict
@@ -1139,6 +1418,9 @@ function EditSheet(props: {
         </div>
         <Field label="Description" id="e-desc" hint="Markdown supported">
           <TextArea id="e-desc" value={v('description')} onInput={set('description')} />
+        </Field>
+        <Field label="Acceptance criteria" id="e-acc" hint="A checklist of what must be true for this to be done, e.g. “- [ ] Calls survive 30 s idle”. Needed for the issue to be Ready.">
+          <TextArea id="e-acc" value={v('acceptance_criteria')} onInput={set('acceptance_criteria')} />
         </Field>
         <Field label="Steps to reproduce" id="e-steps">
           <TextArea id="e-steps" value={v('steps')} onInput={set('steps')} />

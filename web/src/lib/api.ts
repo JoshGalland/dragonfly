@@ -2,9 +2,11 @@
 import { currentToken, handleUnauthorized } from './auth';
 import type { Attachment } from './attachments';
 
-export const STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'resolved', 'closed'] as const;
-export const OPEN_STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned'] as const;
-export const BOARD_STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'resolved', 'closed'] as const;
+export const STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'review', 'resolved', 'closed'] as const;
+export const OPEN_STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'review'] as const;
+export const BOARD_STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'review', 'resolved', 'closed'] as const;
+/** Before work starts: where an issue's readiness matters. */
+export const PRE_WORK_STATUSES: readonly string[] = ['new', 'feedback', 'acknowledged', 'confirmed'];
 export const SEVERITIES = ['feature', 'trivial', 'text', 'tweak', 'minor', 'major', 'crash', 'block'] as const;
 export const PRIORITIES = ['none', 'low', 'normal', 'high', 'urgent', 'immediate'] as const;
 export const REPRODUCIBILITY = ['always', 'sometimes', 'random', 'have_not_tried', 'unable_to_duplicate', 'not_applicable'] as const;
@@ -43,6 +45,8 @@ export interface Issue {
   steps: string;
   expected: string;
   actual: string;
+  /** Markdown checklist of what must be true for the issue to be done. */
+  acceptance_criteria: string;
   environment: Record<string, unknown> | null;
   status: Status;
   resolution: string;
@@ -66,6 +70,10 @@ export interface Issue {
   /** When the issue entered its current status. */
   status_changed_at?: string;
   revision: number;
+  /** Ready = acceptance criteria present, no open blockers, not in feedback; required when the project gates next_issue on it. */
+  ready: { ready: boolean; required: boolean; reasons: { code: string; message: string }[] };
+  /** Set while the issue is in review. */
+  review: { id: number; requested_by: string; requested_at: string; note: string } | null;
   verification: Verification;
   allowed_transitions: Status[];
   created_at: string;
@@ -157,6 +165,17 @@ export interface IssueDetail extends Issue {
   history: DfEvent[];
   tests: IssueTest[];
   docs: IssueDoc[];
+  reviews: Review[];
+}
+export interface Review {
+  id: number;
+  requested_by: string;
+  requested_at: string;
+  request_note: string;
+  outcome: 'approved' | 'changes_requested' | 'withdrawn' | null;
+  reviewer: string | null;
+  note: string;
+  decided_at: string | null;
 }
 /** Where a full-text search matched: plain text with [start, end) highlight ranges. */
 export interface SearchMatch {
@@ -213,6 +232,15 @@ export interface Project {
   categories: string[];
   versions: Version[];
   members: { username: string; kind: 'human' | 'agent'; role: RoleName }[];
+  flow: Flow;
+}
+export type WipMode = 'warn' | 'enforce';
+export interface Flow {
+  wip_limits: Partial<Record<Status, number>>;
+  wip_mode: WipMode;
+  require_ready: boolean;
+  /** Each open column's count against its limit. */
+  columns: { status: Status; count: number; limit: number | null; full: boolean; over: boolean }[];
 }
 export interface VersionReport {
   project: string;
