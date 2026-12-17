@@ -320,6 +320,15 @@ export function limitPath(url: string): string {
 /** Paths the web UI never claims. */
 const SERVER_PATH = /^\/(api|mcp|healthz|docs|files)(\/|$|\?)/;
 
+/** The GitHub web origin the manifest form posts to (GitHub Enterprise Server: DRAGONFLY_GITHUB_WEB_URL). */
+function githubWebOrigin(): string {
+  try {
+    return new URL(process.env.DRAGONFLY_GITHUB_WEB_URL || 'https://github.com').origin;
+  } catch {
+    return 'https://github.com';
+  }
+}
+
 export function buildApp(opts: AppOptions): FastifyInstance {
   const svc = new Service(opts.db, opts.now);
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1024 * 1024, trustProxy: false });
@@ -388,7 +397,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     `connect-src 'self'${oidcConfig ? ' ' + new URL(oidcConfig.issuer).origin : ''}`,
     "frame-ancestors 'none'",
     "base-uri 'self'",
-    "form-action 'self'",
+    // Admin → Git → Connect GitHub posts the app manifest to GitHub (its manifest flow needs a real form post).
+    `form-action 'self' ${githubWebOrigin()}`,
     "object-src 'none'",
   ].join('; ');
   const docsCsp = docsRoot

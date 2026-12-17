@@ -1,5 +1,6 @@
 import { For, Show, createResource, createSignal, type JSX } from 'solid-js';
 import { GitHubSettings } from '../components/GitHubSettings';
+import { ProjectRepos } from '../components/git/ProjectRepos';
 import { A, useParams, useSearchParams } from '@solidjs/router';
 import { ChevronLeft, ChevronRight, Pencil, Plus, Rocket, Sparkles } from 'lucide-solid';
 import {
@@ -314,50 +315,53 @@ function Setup(props: { project: Project; onChange: (p: Partial<Project>) => voi
 
   return (
     <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
-      <Group title="Members" footer={manager() ? 'Handlers need the developer role. You can grant roles up to your own.' : undefined}>
-        <For each={props.project.members} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No members yet</p>}>
-          {(m) => (
-            <div class="flex items-center gap-3 px-4 py-2.5">
-              <Avatar name={m.username} agent={m.kind === 'agent'} />
-              <span class="min-w-0 flex-1">
-                <span class="block truncate text-[15px]">{m.username}</span>
-                <span class="block text-xs text-ink-3">{m.kind === 'agent' ? 'Agent' : 'Human'}</span>
-              </span>
-              <span class="text-sm text-ink-2">{label(m.role)}</span>
-            </div>
-          )}
-        </For>
-        <Show when={manager()}>
-          <form
-            class="flex flex-wrap items-center gap-2 px-4 py-3"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (!member()) return;
-              const ok = await run('member', async () => ({ members: (await api.put<{ members: Project['members'] }>(`/projects/${enc(key())}/members`, { username: member(), role: role() })).members }), `${member()} is now ${role()}`);
-              if (ok) setMember('');
-            }}
-          >
-            <div class="min-w-36 flex-1">
-              <Select
-                aria-label="User"
-                value={member()}
-                onChange={(e) => {
-                  setMember(e.currentTarget.value);
-                  const cur = props.project.members.find((x) => x.username === e.currentTarget.value);
-                  if (cur && cur.role !== 'admin') setRole(cur.role);
-                }}
-                options={[{ value: '', label: 'Choose a user…' }, ...(store.users() ?? []).map((u) => ({ value: u.username, label: `${u.username}${isAgent(u.username) ? ' (agent)' : ''}` }))]}
-              />
-            </div>
-            <div class="w-36">
-              <Select aria-label="Role" value={role()} onChange={(e) => setRole(e.currentTarget.value)} options={opts(ROLE_NAMES)} />
-            </div>
-            <Button type="submit" variant="primary" size="sm" busy={busy() === 'member'} disabled={!member()}>
-              Set role
-            </Button>
-          </form>
-        </Show>
-      </Group>
+      <div class="flex flex-col gap-6">
+        <Group title="Members" footer={manager() ? 'Handlers need the developer role. You can grant roles up to your own.' : undefined}>
+          <For each={props.project.members} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No members yet</p>}>
+            {(m) => (
+              <div class="flex items-center gap-3 px-4 py-2.5">
+                <Avatar name={m.username} agent={m.kind === 'agent'} />
+                <span class="min-w-0 flex-1">
+                  <span class="block truncate text-[15px]">{m.username}</span>
+                  <span class="block text-xs text-ink-3">{m.kind === 'agent' ? 'Agent' : 'Human'}</span>
+                </span>
+                <span class="text-sm text-ink-2">{label(m.role)}</span>
+              </div>
+            )}
+          </For>
+          <Show when={manager()}>
+            <form
+              class="flex flex-wrap items-center gap-2 px-4 py-3"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!member()) return;
+                const ok = await run('member', async () => ({ members: (await api.put<{ members: Project['members'] }>(`/projects/${enc(key())}/members`, { username: member(), role: role() })).members }), `${member()} is now ${role()}`);
+                if (ok) setMember('');
+              }}
+            >
+              <div class="min-w-36 flex-1">
+                <Select
+                  aria-label="User"
+                  value={member()}
+                  onChange={(e) => {
+                    setMember(e.currentTarget.value);
+                    const cur = props.project.members.find((x) => x.username === e.currentTarget.value);
+                    if (cur && cur.role !== 'admin') setRole(cur.role);
+                  }}
+                  options={[{ value: '', label: 'Choose a user…' }, ...(store.users() ?? []).map((u) => ({ value: u.username, label: `${u.username}${isAgent(u.username) ? ' (agent)' : ''}` }))]}
+                />
+              </div>
+              <div class="w-36">
+                <Select aria-label="Role" value={role()} onChange={(e) => setRole(e.currentTarget.value)} options={opts(ROLE_NAMES)} />
+              </div>
+              <Button type="submit" variant="primary" size="sm" busy={busy() === 'member'} disabled={!member()}>
+                Set role
+              </Button>
+            </form>
+          </Show>
+        </Group>
+        <ProjectRepos project={props.project} manager={manager()} />
+      </div>
 
       <div class="flex flex-col gap-6">
         <FlowSettings project={props.project} manager={manager()} onChange={props.onChange} />
@@ -724,6 +728,8 @@ const DONE_RULE_TEXT: Record<DoneRule, { label: string; hint: string }> = {
   commit_recorded: { label: 'Commit recorded', hint: 'A commit on the issue, or on a test run' },
   reviewed: { label: 'Reviewed by someone else', hint: 'An approved review by someone who did not do the work' },
   docs_linked: { label: 'Docs linked', hint: 'At least one documentation link' },
+  change_merged: { label: 'Change merged', hint: "The issue's change is merged" },
+  checks_passing: { label: 'Checks passing', hint: "Every CI check on the change's latest commit passes" },
 };
 
 /** Comma-separated text to a list. */

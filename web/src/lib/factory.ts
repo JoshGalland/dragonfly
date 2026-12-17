@@ -184,6 +184,8 @@ export const DONE_RULE_TEXT: Record<string, string> = {
   commit_recorded: 'commit recorded',
   reviewed: 'reviewed',
   docs_linked: 'docs linked',
+  change_merged: 'change merged',
+  checks_passing: 'checks passing',
 };
 
 /** "DoD ok" or the failing rules, for a title or the table. */

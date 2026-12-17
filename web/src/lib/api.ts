@@ -83,7 +83,7 @@ export interface Issue {
   created_at: string;
   updated_at: string;
 }
-export const DONE_RULES = ['tests_verified', 'commit_recorded', 'reviewed', 'docs_linked'] as const;
+export const DONE_RULES = ['tests_verified', 'commit_recorded', 'reviewed', 'docs_linked', 'change_merged', 'checks_passing'] as const;
 export type DoneRule = (typeof DONE_RULES)[number];
 export type DoneMode = 'off' | 'warn' | 'enforce';
 export interface DoneState {
@@ -209,6 +209,8 @@ export interface IssueDetail extends Issue {
   signoffs: Signoff[];
   /** Whether you can approve or decline its sign-off (and override its Definition of Done): a person who manages the project. */
   can_sign_off: boolean;
+  /** Branches, changes and commits for the issue; null when its project has no repo and nothing was recorded. */
+  code?: IssueCode | null;
 }
 export interface Review {
   id: number;
@@ -428,3 +430,335 @@ export const api = {
 };
 
 export const enc = encodeURIComponent;
+
+// ------------------------------------------------------------------ version control (/git)
+
+export type MergeMethod = 'squash' | 'merge' | 'rebase';
+export type ChangeState = 'draft' | 'open' | 'queued' | 'merged' | 'closed';
+export type Mergeable = 'unknown' | 'clean' | 'conflict' | 'behind' | 'blocked';
+export interface RepoSettings {
+  branch_pattern: string;
+  branch_on_claim: boolean;
+  merge_method: MergeMethod;
+  require_up_to_date: boolean;
+  require_review: boolean;
+  resolve_on_merge: boolean;
+  ci_checks_as_tests: boolean;
+  required_checks: string[];
+  manage_branch_rules: boolean;
+  agent_workflows: boolean;
+  archive_on_close: boolean;
+  merge_check_timeout_minutes: number;
+}
+/** What the host can do for a repo (GitHub's rules depend on the plan and the repo's visibility). */
+export interface RepoCapabilities {
+  hosts_git?: boolean;
+  branch_rules?: 'none' | 'protect_default' | 'per_actor';
+  required_checks?: boolean;
+  merge_queue?: 'none' | 'host' | 'dragonfly';
+  merge_methods?: MergeMethod[];
+  credentials?: string;
+  ci?: 'host' | 'none';
+  events?: string;
+  review?: string;
+  sha_formats?: string[];
+}
+export interface Repo {
+  id: number;
+  project: string;
+  name: string;
+  full_name: string;
+  provider: string;
+  connection: string | null;
+  default_branch: string;
+  visibility: 'public' | 'private' | 'internal';
+  sha_format: 'sha1' | 'sha256';
+  clone_url: string;
+  html_url: string | null;
+  settings: RepoSettings;
+  capabilities: RepoCapabilities;
+  health: { ok?: boolean; error?: string | null; checked_at?: string };
+  archived: boolean;
+  created_at: string;
+  last_synced_at: string | null;
+}
+export interface ReposList {
+  project: string;
+  /** Whether any git host is connected (an administrator connects one under /git/admin). */
+  connected: boolean;
+  repos: Repo[];
+}
+export interface AvailableRepo {
+  external_id: string;
+  full_name: string;
+  default_branch: string;
+  visibility: string;
+  html_url: string;
+  archived: boolean;
+  empty: boolean;
+  linked_to: string | null;
+}
+export interface BranchRules {
+  branch: string;
+  block_deletion: boolean;
+  block_force_push: boolean;
+  require_change: boolean;
+  required_checks: string[];
+}
+export interface BranchRulesResult {
+  repo: number;
+  supported: boolean;
+  current: BranchRules | null;
+  proposed: BranchRules;
+}
+export interface GateItem {
+  rule: string;
+  /** true passes, false fails, null is waiting. */
+  ok: boolean | null;
+  detail: string;
+}
+export interface Gate {
+  conclusion: 'success' | 'failure' | 'action_required' | 'pending';
+  title: string;
+  items: GateItem[];
+}
+export interface MergeJobBrief {
+  id: number;
+  state: string;
+  detail: string | null;
+  method: MergeMethod;
+  queued_at: string;
+  finished_at: string | null;
+  position: number | null;
+}
+export interface Change {
+  id: number;
+  repo: { id: number; name: string; full_name: string; project: string };
+  issue: { key: string; status: Status; summary: string } | null;
+  number: string;
+  url: string;
+  branch: string;
+  target: string;
+  title: string;
+  body?: string;
+  author: { username: string; kind: 'human' | 'agent' } | null;
+  author_external: string | null;
+  state: ChangeState;
+  head_sha: string;
+  base_sha: string;
+  mergeable: Mergeable;
+  additions: number;
+  deletions: number;
+  files_changed: number;
+  merged_sha: string | null;
+  merged_at: string | null;
+  merged_by: string | null;
+  closed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  revision: number;
+  merge_job: MergeJobBrief | null;
+  /** One line on what the change waits for. */
+  status_line: string;
+  gate?: Gate;
+  /** In lists: why it waits on you. */
+  needs_you?: string | null;
+}
+export interface ChangeCheck {
+  name: string;
+  source: string;
+  status: 'queued' | 'in_progress' | 'completed';
+  conclusion: string | null;
+  url: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+}
+export interface ChangeReview {
+  id: number;
+  outcome: 'approved' | 'changes_requested' | 'withdrawn' | null;
+  note: string;
+  request_note: string;
+  requested_at: string;
+  decided_at: string | null;
+  head_sha: string | null;
+  requested_by: string | null;
+  reviewer: string | null;
+  /** Given on an earlier head. */
+  outdated: boolean;
+}
+export interface MergeJob {
+  id: number;
+  state: string;
+  detail: string | null;
+  method: MergeMethod;
+  head_sha: string;
+  queued_by: string;
+  queued_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+export interface ChangeDetail {
+  change: Change;
+  heads: { number: number; head_sha: string; base_sha: string; seen_at: string }[];
+  reviews: ChangeReview[];
+  checks: ChangeCheck[];
+  merge_jobs: MergeJob[];
+  /** Number of comments. */
+  comments: number;
+  can: { merge: boolean; close: boolean; comment: boolean; edit: boolean };
+}
+export interface ChangedFile {
+  path: string;
+  previous_path: string | null;
+  status: 'added' | 'removed' | 'modified' | 'renamed' | 'copied' | 'changed' | 'unchanged';
+  additions: number;
+  deletions: number;
+  /** Unified diff hunks; null when the host left it out (binary or too large). */
+  patch: string | null;
+  sha: string | null;
+}
+export interface GitPerson {
+  name: string;
+  email: string;
+  login: string | null;
+  date: string;
+}
+export interface GitCommit {
+  sha: string;
+  message: string;
+  author: GitPerson;
+  committer: GitPerson;
+  parents: string[];
+  url: string;
+  issues?: { key: string; status: Status; summary: string }[];
+  trailers?: Record<string, string>;
+}
+export interface ChangeComment {
+  id: number;
+  parent_id: number | null;
+  path: string | null;
+  line: number | null;
+  start_line: number | null;
+  side: 'old' | 'new' | null;
+  body: string;
+  head_sha: string;
+  outdated: boolean;
+  author: string | null;
+  resolved: boolean;
+  resolved_by: string | null;
+  created_at: string;
+  edited_at: string | null;
+}
+export interface GitBranch {
+  name: string;
+  sha: string;
+  protected: boolean;
+  default: boolean;
+  issue: { key: string; status: Status; summary: string; claim_holder: string | null } | null;
+  change: { id: number; number: string; state: ChangeState } | null;
+  /** issue_done: the issue is resolved or closed and the branch has no open change; unclaimed: nobody holds the issue. */
+  flags: string[];
+}
+export interface TreeEntry {
+  name: string;
+  path: string;
+  type: 'file' | 'dir' | 'symlink' | 'submodule';
+  size: number | null;
+  sha: string;
+}
+export interface GitBlob {
+  path: string;
+  sha: string;
+  size: number;
+  text: string | null;
+  binary: boolean;
+  truncated: boolean;
+}
+export interface ConnectionHealth {
+  ok?: boolean;
+  checked_at?: string;
+  error?: string | null;
+  account?: string | null;
+  permissions?: Record<string, string>;
+  missing?: string[];
+}
+export interface GitConnection {
+  id: number;
+  name: string;
+  provider: string;
+  app_id: string | null;
+  slug: string | null;
+  account: string | null;
+  configured_by: 'environment' | 'setup' | 'none';
+  health: ConnectionHealth;
+  repos: number;
+  created_at: string;
+  archived: boolean;
+  deliveries_24h?: Record<string, number>;
+}
+export interface GitDelivery {
+  id: number;
+  delivery_id: string;
+  event: string;
+  action: string | null;
+  repo_external_id: string | null;
+  state: string;
+  error: string | null;
+  received_at: string;
+  processed_at: string | null;
+}
+export interface GitIdentity {
+  username: string;
+  connection: string;
+  login: string;
+}
+export interface IssueCode {
+  branches: { name: string; base_sha: string; head_sha: string; created_at: string; archived_at: string | null; repo_id: number; repo: string; full_name: string }[];
+  changes: Change[];
+  commits: { sha: string; branch: string | null; author_name: string | null; message_head: string; url: string | null; committed_at: string; repo: string }[];
+}
+
+/** Version-control calls. Paths follow the server's route table (src/http.ts, tag git). */
+export const git = {
+  repos: (project: string) => api.get<ReposList>(`/projects/${enc(project)}/repos`),
+  linkRepo: (project: string, body: { repo: string; name?: string; settings?: Partial<RepoSettings> }) =>
+    api.post<{ repo: Repo; warnings?: { code: string; message: string; hint: string }[] }>(`/projects/${enc(project)}/repos`, body),
+  updateRepo: (id: number, body: { settings?: Partial<RepoSettings>; archived?: boolean }) => api.patch<{ repo: Repo }>(`/repos/${id}`, body),
+  branchRules: (id: number, preview: boolean) => api.post<BranchRulesResult>(`/repos/${id}/branch-rules`, { preview }),
+  available: (cursor?: string) => api.get<{ connection: string; install_url: string | null; repos: AvailableRepo[]; next_cursor: string | null }>('/git/repos-available', { cursor }),
+  branches: (id: number) => api.get<{ repo: number; branches: GitBranch[]; next_cursor: string | null }>(`/repos/${id}/branches`),
+  commits: (id: number, q: { ref?: string; path?: string; cursor?: string }) =>
+    api.get<{ repo: number; ref: string; commits: GitCommit[]; next_cursor: string | null }>(`/repos/${id}/commits`, q),
+  commit: (id: number, sha: string) =>
+    api.get<{ repo: number; commit: GitCommit & { stats: { additions: number; deletions: number; total: number }; files: ChangedFile[]; files_next: string | null }; checks: ChangeCheck[] }>(
+      `/repos/${id}/commits/${enc(sha)}`,
+    ),
+  tree: (id: number, q: { ref?: string; path?: string }) =>
+    api.get<{ repo: number; ref: string; path: string; entries: TreeEntry[]; readme: { path: string; text: string } | null }>(`/repos/${id}/tree`, q),
+  blob: (id: number, q: { ref?: string; path: string }) => api.get<{ repo: number; ref: string; file: GitBlob }>(`/repos/${id}/blob`, q),
+  changes: (q: { project?: string; repo?: number; state?: string; waiting_on?: 'me'; q?: string }) => api.get<{ changes: Change[] }>('/changes', q),
+  change: (id: number, refresh = false) => api.get<ChangeDetail>(`/changes/${id}`, { refresh: refresh || undefined }),
+  changeFiles: (id: number, cursor?: string) =>
+    api.get<{ change: number; head: string; against: string | null; files: ChangedFile[]; next_cursor: string | null }>(`/changes/${id}/files`, { cursor }),
+  changeCommits: (id: number) => api.get<{ change: number; commits: GitCommit[] }>(`/changes/${id}/commits`),
+  comments: (id: number) => api.get<{ change: number; comments: ChangeComment[] }>(`/changes/${id}/comments`),
+  comment: (id: number, body: { body: string; path?: string; line?: number; side?: 'old' | 'new'; parent_id?: number }) =>
+    api.post<{ change: number; comments: ChangeComment[] }>(`/changes/${id}/comments`, body),
+  resolveComment: (id: number, cid: number, resolved: boolean) =>
+    api.post<{ change: number; comments: ChangeComment[] }>(`/changes/${id}/comments/${cid}/resolve`, { resolved }),
+  merge: (id: number, body: { method?: MergeMethod; override_reason?: string }) => api.post<ChangeDetail & { job_id: number }>(`/changes/${id}/merge`, body),
+  close: (id: number, note = '') => api.post<ChangeDetail>(`/changes/${id}/close`, { note }),
+  recheck: (id: number) => api.post<ChangeDetail>(`/changes/${id}/recheck`),
+  updateChange: (id: number, body: { title?: string; body?: string; draft?: boolean; issue?: string | null }) => api.patch<ChangeDetail>(`/changes/${id}`, body),
+  mergeQueue: (id: number) =>
+    api.get<{ repo: number; jobs: { id: number; change: number; number: string; title: string; state: string; detail: string | null; method: string; queued_by: string; queued_at: string; finished_at: string | null }[] }>(
+      `/repos/${id}/merge-queue`,
+    ),
+  connections: () => api.get<{ connections: GitConnection[]; public_url: string | null; can_setup: boolean }>('/git/connections'),
+  verify: (id: number) => api.post<{ connection: GitConnection }>(`/git/connections/${id}/verify`),
+  manifest: (body: { name?: string; connection?: string }) => api.post<{ action: string; manifest: unknown; state: string }>('/git/connections/github/manifest', body),
+  deliveries: (name: string) => api.get<{ connection: string; deliveries: GitDelivery[] }>(`/git/connections/${enc(name)}/deliveries`),
+  retry: (name: string, id: number) => api.post<{ connection: string; deliveries: GitDelivery[] }>(`/git/connections/${enc(name)}/deliveries/${id}/retry`),
+  identities: () => api.get<{ identities: GitIdentity[] }>('/git/identities'),
+  setIdentity: (body: { username: string; connection?: string; login: string | null }) => api.put<{ identities: GitIdentity[] }>('/git/identities', body),
+};

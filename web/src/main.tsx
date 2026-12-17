@@ -20,6 +20,9 @@ import { Chat } from './pages/Chat';
 import { SkillNew, SkillView, Skills } from './pages/Skills';
 import { NotFound } from './pages/NotFound';
 import { WaitingPage } from './pages/Waiting';
+import { Git } from './pages/Git';
+import { GitChange } from './pages/GitChange';
+import { GitAdmin } from './pages/GitAdmin';
 
 /** Backstop for anything a page throws while rendering: show the error, and try again on navigation or on request. */
 function PageError(props: { error: unknown; reset: () => void }) {
@@ -64,6 +67,9 @@ function App() {
       <Route path="/issues/:key" component={IssueView} />
       <Route path="/board" component={Board} />
       <Route path="/factory" component={Factory} />
+      <Route path="/git" component={Git} />
+      <Route path="/git/admin" component={GitAdmin} />
+      <Route path="/git/changes/:id" component={GitChange} />
       <Route path="/chat/:channel?" component={Chat} />
       <Route path="/report" component={Report} />
       <Route path="/projects" component={Projects} />

@@ -25,6 +25,7 @@ import { applyTagOp, normalizeTag } from '../lib/inlineEdit';
 import { Occurrences } from '../components/IssueRow';
 import { IssueTests, testEventText } from '../components/IssueTests';
 import { IssueDocs } from '../components/IssueDocs';
+import { IssueCode } from '../components/git/IssueCode';
 import { DiscussInChat, MentionedInChat } from '../components/IssueChat';
 import { safe } from '../lib/resource';
 
@@ -247,6 +248,9 @@ export function IssueView() {
                     <Body issue={it()} ctx={edit} canEdit={canEdit()} />
                     <IssueAttachments issue={it()} onChange={refetch} />
                     <IssueTests issue={it()} />
+                    <Show when={it().code}>
+                      <IssueCode issue={it()} />
+                    </Show>
                     <IssueDocs issue={it()} />
                     <Timeline issue={it()} onAdded={refetch} />
                     <MentionedInChat issueKey={it().key} />
@@ -1034,6 +1038,32 @@ function describeEvent(e: IssueDetail['history'][number]): string {
       return `resolved it although Definition of Done rules failed (${e.new})`;
     case 'project_updated':
       return `changed the project's ${label(e.field).toLowerCase()}`;
+    case 'branch_created':
+      return `made the branch ${e.data?.branch ?? ''}`.trim();
+    case 'branch_archived':
+      return `archived the branch ${e.data?.branch ?? ''}`.trim();
+    case 'change_opened':
+      return `opened change #${e.data?.number ?? ''}`;
+    case 'change_updated':
+      return `pushed to change #${e.data?.number ?? ''}`;
+    case 'change_closed':
+      return `closed change #${e.data?.number ?? ''} without merging`;
+    case 'change_merged':
+      return `merged change #${e.data?.number ?? ''}`;
+    case 'change_linked':
+      return `linked change #${e.data?.number ?? ''}`;
+    case 'change_commented':
+      return 'commented on the change';
+    case 'merge_queued':
+      return 'queued the change to merge';
+    case 'merge_failed':
+      return 'tried to merge the change, which failed';
+    case 'merge_gate_overridden':
+      return `merged past the gate (${e.data?.reason ?? 'no reason'})`;
+    case 'merged_outside':
+      return 'saw the change merged on GitHub, outside the queue';
+    case 'check_failed':
+      return `saw a failing check${e.data?.check ? ` (${e.data.check})` : ''}`;
     default:
       return testEventText(e) ?? label(e.type).toLowerCase();
   }
@@ -1573,6 +1603,8 @@ const RULE_LABELS: Record<DoneRule, string> = {
   commit_recorded: 'Commit recorded',
   reviewed: 'Reviewed by someone else',
   docs_linked: 'Docs linked',
+  change_merged: 'Change merged',
+  checks_passing: 'Checks passing',
 };
 
 /** The project's Definition of Done, checked by the server against this issue: one line per rule that applies. */
