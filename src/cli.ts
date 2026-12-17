@@ -61,6 +61,9 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
   dfly doc YT-12 --title "..." [--url https://..] [--path docs/x.md] [--kind user|api|runbook|changelog|design|other] [--note ..]
   dfly events [--after N] [--project YT]
   dfly summary [--project YT]
+  dfly factory YT [--days 30] [--tz Australia/Sydney]
+              the Factory view as JSON: queue, agent loops and phases, review gate, ready to push / in PR / merged /
+              shipped (GitHub), lessons and self-healing; each stage says live, offline or not_built
   dfly chat channels [--all]                 channels and DMs with unread and mention counts
   dfly chat read <channel> [--limit 50] [--after ID] [--thread ID]
   dfly chat post <channel> ["text"] [--parent ID] [--key IDEMPOTENCY_KEY] [--file F]...
@@ -90,6 +93,7 @@ const { values: o, positionals } = parseArgs({
     work: { type: 'boolean' }, review: { type: 'boolean' }, ready: { type: 'boolean' }, 'not-ready': { type: 'boolean' },
     wip: { type: 'string' }, 'done-mode': { type: 'string' }, rule: { type: 'string' }, 'signoff-tags': { type: 'string' }, 'signoff-categories': { type: 'string' },
     override: { type: 'string' }, close: { type: 'boolean' }, 'wip-mode': { type: 'string' }, 'require-ready': { type: 'string' }, 'no-sync': { type: 'boolean' }, force: { type: 'boolean' }, archived: { type: 'boolean' },
+    days: { type: 'string' }, tz: { type: 'string' },
     file: { type: 'string', multiple: true }, cursor: { type: 'string' }, desc: { type: 'boolean' }, channel: { type: 'string' }, newest: { type: 'boolean' }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
   },
 });
@@ -395,6 +399,7 @@ async function main() {
     },
     events: () => call('GET', `/api/v1/events${qs({ after: o.after, project: o.project, limit: o.limit })}`),
     summary: () => call('GET', `/api/v1/summary${qs({ project: o.project })}`),
+    factory: () => call('GET', `/api/v1/factory${qs({ project: need(a1 ?? o.project, 'project key'), days: o.days, tz: o.tz })}`),
     chat: () => {
       const sub: Record<string, () => Promise<CallResult>> = {
         channels: () => call('GET', `/api/v1/chat/channels${qs({ all: o.all })}`),

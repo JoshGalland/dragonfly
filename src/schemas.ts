@@ -46,6 +46,18 @@ export const CreateProject = z.object({
 const wipLimits = z
   .partialRecord(z.enum(WIP_STATUSES as unknown as [string, ...string[]]), z.number().int().min(1).max(1000).nullable())
   .describe(`Limit per board column, e.g. {"assigned": 5, "review": 3}; null removes a column's limit. Columns: ${WIP_STATUSES.join(', ')}`);
+/** A GitHub repository, "owner/name". Empty means none. */
+export const githubRepo = z
+  .string()
+  .trim()
+  .regex(/^$|^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/, 'a GitHub repository as "owner/name", e.g. "octo-org/app"')
+  .refine((v) => !/\/\.{1,2}$/.test(v), 'not a repository name');
+/** A git branch name (a safe subset: no spaces, "..", leading "-" or trailing "/"). Empty means none. */
+export const gitBranch = z
+  .string()
+  .trim()
+  .max(200)
+  .regex(/^$|^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*\/$)[A-Za-z0-9._\/-]+$/, 'a branch name such as "main" or "release/1.2"');
 /** Project working agreement: Markdown every agent on the project reads (get_project, and AGENTS.md via dfly sync). */
 export const AGREEMENT_MAX = 20_000;
 export const WorkingAgreement = z.object({
@@ -92,6 +104,8 @@ export const UpdateProject = z.object({
   working_agreement: WorkingAgreement.optional().describe('Set any of the three parts; omitted parts are kept (manager)'),
   done: DoneSettings.optional().describe('Definition of Done checked by the server: mode and rules (manager)'),
   signoff: SignoffSettings.optional().describe("Tags and categories whose issues need a person's sign-off (manager)"),
+  github_repo: githubRepo.nullable().optional().describe('The GitHub repository the project ships from, "owner/name" (read-only use: the Factory view); null or "" removes it'),
+  github_default_branch: gitBranch.nullable().optional().describe('The branch releases come from; omit or null to use the repository\'s default branch'),
 });
 
 export const SetMember = z.object({ username, role: z.enum(ROLE_NAMES) });
@@ -325,6 +339,12 @@ export const EventsQuery = z.object({
 
 export const SaveQuery = z.object({ query: SavedSearch.describe('Search filters, as GET /issues takes them') });
 export const SummaryQuery = z.object({ project: z.string().optional() });
+export const FactoryQuery = z.object({
+  project: z.string().trim().min(1).max(20).describe('Project key, e.g. YT'),
+  /** Days of history for the per-day chart and the self-healing counts. */
+  days: z.number().int().min(7).max(90).default(30).describe('Days of history for the per-day chart and the self-healing counts (7-90, default 30)'),
+  tz: z.string().max(64).optional().describe('IANA time zone for the per-day chart, e.g. Australia/Sydney (default UTC)'),
+});
 
 // ---------------------------------------------------------------- chat (CHAT.md)
 

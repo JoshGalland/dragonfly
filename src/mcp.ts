@@ -224,6 +224,13 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
     call('GET', `/api/v1/events${qs(a)}`),
   );
   tool('summary', 'Issue counts by status, severity, handler and project', { project: z.string().optional() }, true, (a) => call('GET', `/api/v1/summary${qs(a)}`));
+  tool(
+    'factory_state',
+    "A project's work as a flow (the Factory view): the queue (Ready or not, waiting on people, blocked), each active claim's loop and phase (context, act, verify, review), lapsed and stale claims, WIP limits, the review gate, resolved fixes grouped by GitHub into ready_to_push, in_pr (with CI and review state), merged and shipped, resolved per day, lessons (analysis and fix notes) and skills, and self-healing (regressions, occurrences). Every stage has status live, offline (e.g. GitHub not connected) or not_built, with a reason.",
+    S.FactoryQuery.shape,
+    true,
+    (a) => call('GET', `/api/v1/factory${qs(a)}`),
+  );
   tool('roadmap', 'Unreleased versions with the issues targeting them and progress', { project: z.string() }, true, (a) =>
     call('GET', `/api/v1/projects/${enc(a.project)}/roadmap`),
   );

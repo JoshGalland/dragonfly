@@ -40,8 +40,12 @@ export async function setup(opts: Partial<AppOptions> = {}) {
   return { app, db, clock, svc, admin, asAdmin, client, member, filesDir };
 }
 
-/** SQL that undoes the 0.12.0 migration (Definition of Done settings, sign-off settings and sign-offs). */
+/** SQL that undoes the 0.13.0 migration (the project's GitHub repository and default branch). */
+export const UNDO_0130 = 'ALTER TABLE projects DROP COLUMN github_repo; ALTER TABLE projects DROP COLUMN github_default_branch; ';
+
+/** SQL that undoes the 0.12.0 migration (and the later ones) (Definition of Done settings, sign-off settings and sign-offs). */
 export const UNDO_0120 =
+  UNDO_0130 +
   'DROP TABLE signoffs; ALTER TABLE projects DROP COLUMN done_mode; ALTER TABLE projects DROP COLUMN done_rules; ' +
   'ALTER TABLE projects DROP COLUMN signoff_tags; ALTER TABLE projects DROP COLUMN signoff_categories; ';
 

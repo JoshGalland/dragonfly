@@ -15,6 +15,8 @@ import type { ChatEvent } from './chathub.js';
 import { buildMcpServer, type Caller } from './mcp.js';
 import * as S from './schemas.js';
 import { VERSION } from './version.js';
+import { FactoryService } from './factory.js';
+import { GitHub, githubFromEnv } from './github.js';
 import { OidcVerifier, oidcConfigFromEnv, type OidcConfig } from './oidc.js';
 import { MAX_ATTACHMENTS_PER_TARGET, type AttachmentKind } from './attachments.js';
 import { FileStore, INLINE_IMAGES, TooLarge, cleanFilename, previewImage, processImage, sniff } from './filestore.js';
@@ -41,7 +43,7 @@ interface Route {
 
 const LIST_KEYS = new Set(['status', 'exclude_tags']);
 const BOOL_KEYS = new Set(['open', 'claimed', 'include_subprojects', 'blocked', 'ready', 'all', 'archived', 'include_body']);
-const NUM_KEYS = new Set(['limit', 'offset', 'after', 'before']);
+const NUM_KEYS = new Set(['limit', 'offset', 'after', 'before', 'days']);
 
 /** Turn query-string values into the types the shared schemas expect. */
 function coerceQuery(raw: Record<string, unknown>) {
@@ -76,6 +78,7 @@ export const ROUTES: Route[] = [
   { method: 'PATCH', url: '/projects/:key/versions/:name', tag: 'projects', summary: 'Update or release a version (manager)', body: S.UpdateVersion, run: (s, c) => ({ versions: s.updateVersion(c.actor, c.params.key!, c.params.name!, c.body) }) },
   { method: 'GET', url: '/projects/:key/roadmap', tag: 'reports', summary: 'Unreleased versions and the issues targeting them', run: (s, c) => s.roadmap(c.actor, c.params.key!) },
   { method: 'GET', url: '/projects/:key/changelog', tag: 'reports', summary: 'Released versions and the issues fixed in them', run: (s, c) => s.changelog(c.actor, c.params.key!) },
+  { method: 'GET', url: '/factory', tag: 'reports', summary: "The Factory view of a project: the queue, agent loops and their phase, the review gate, what is ready to push, in a pull request, merged and shipped (GitHub, read-only), lessons and self-healing. Each stage has status live, offline or not_built with a reason", query: S.FactoryQuery, run: (s, c) => s.factory.state(c.actor, c.query.project, c.query) },
   { method: 'GET', url: '/summary', tag: 'reports', summary: 'Counts by status, severity, handler and project', query: S.SummaryQuery, run: (s, c) => s.summary(c.actor, c.query.project) },
   // issues
   { method: 'GET', url: '/issues', tag: 'issues', summary: 'Search issues', query: S.SearchFilters, run: (s, c) => s.searchIssues(c.actor, c.query) },
@@ -203,6 +206,10 @@ export interface AppOptions {
   maxUploadBytes?: number;
   /** Sweep unattached uploads older than 24 hours every hour (default true when filesDir is set). */
   sweep?: boolean;
+  /** Read-only GitHub client for the Factory view. Defaults to one using DRAGONFLY_GITHUB_TOKEN (anonymous when unset); null turns GitHub off. */
+  github?: GitHub | null;
+  /** How long a Factory request waits for GitHub (ms). */
+  githubBudgetMs?: number;
 }
 
 export function maxUploadFromEnv(): number {
@@ -275,6 +282,9 @@ const SERVER_PATH = /^\/(api|mcp|healthz|docs|files)(\/|$|\?)/;
 export function buildApp(opts: AppOptions): FastifyInstance {
   const svc = new Service(opts.db, opts.now);
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1024 * 1024, trustProxy: false });
+  // The GitHub client logs only paths and reasons, never the token.
+  const github = opts.github === undefined ? githubFromEnv((msg, data) => app.log.warn(data ?? {}, msg)) : opts.github;
+  svc.factory = new FactoryService(opts.db, opts.now ?? (() => new Date()), svc, { github, githubBudgetMs: opts.githubBudgetMs });
   const ipMode = opts.clientIp ?? clientIpModeFromEnv();
   const bearer = (req: FastifyRequest) => /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1]?.trim();
   const oidcConfig = opts.oidc === undefined ? oidcConfigFromEnv() : opts.oidc;
@@ -455,7 +465,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         const idem = req.headers['idempotency-key'];
         const params = req.params as Record<string, string>;
         const body = parse(r.body, req.body, 'body');
-        const out = r.run(svc, {
+        const out = await r.run(svc, {
           actor,
           params,
           body,

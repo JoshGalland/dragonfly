@@ -14,6 +14,7 @@ import { ChatService } from './chat.js';
 import { ChatHub } from './chathub.js';
 import { AttachmentService } from './attachments.js';
 import { MARK_CLOSE, MARK_OPEN, ftsQuery, hasMark, parseSnippet } from './search.js';
+import { FactoryService } from './factory.js';
 import { SkillService } from './skills.js';
 
 /** An Idempotency-Key bound to the request it came with. */
@@ -112,6 +113,8 @@ export class Service {
   readonly attachments: AttachmentService;
   /** Skills agents load on demand, global or per project (src/skills.ts). */
   readonly skills: SkillService;
+  /** The Factory view: a project's work as a flow (src/factory.ts). buildApp gives it a GitHub client. */
+  factory: FactoryService;
 
   constructor(
     private db: DB,
@@ -121,6 +124,7 @@ export class Service {
     this.chat = new ChatService(db, now, this, hub);
     this.attachments = new AttachmentService(db, now, this);
     this.skills = new SkillService(db, now, this);
+    this.factory = new FactoryService(db, now, this);
   }
 
   private ts() {
@@ -387,6 +391,17 @@ export class Service {
     return p;
   }
 
+  /** A project row the actor can see (404 otherwise), for services outside this class (the Factory view). */
+  projectFor(actor: Actor, key: string): Row {
+    this.need(actor, 'read');
+    return this.projectByKey(actor, key);
+  }
+
+  /** The actor's role level on a project (0 when none). */
+  roleLevel(actor: Actor, projectId: number): number {
+    return this.roleOn(actor, projectId);
+  }
+
   listProjects(actor: Actor) {
     this.need(actor, 'read');
     const roles = this.roles(actor);
@@ -449,6 +464,14 @@ export class Service {
         this.event(actor, p.id, null, 'project_updated', 'require_ready', String(before.require_ready), String(input.require_ready));
       }
       this.updateQuality(actor, p, input);
+      // GitHub repository for the Factory view: "" or null removes it.
+      for (const f of ['github_repo', 'github_default_branch'] as const) {
+        if (input[f] === undefined) continue;
+        const v = input[f] ? input[f] : null;
+        if (v === (p[f] ?? null)) continue;
+        this.db.prepare(`UPDATE projects SET ${f} = ? WHERE id = ?`).run(v, p.id);
+        this.event(actor, p.id, null, 'project_updated', f, p[f] ?? null, v);
+      }
       const wa = input.working_agreement;
       if (!wa) return;
       // One event per changed part, carrying the old and new text, so earlier agreements are never lost.
@@ -562,6 +585,8 @@ export class Service {
       done: this.qualitySettings(p).done,
       /** Issues with these tags or categories need a person's sign-off before an agent resolves or closes them. */
       signoff: { ...this.qualitySettings(p).signoff, approvers: this.signoffApprovers(p.id).map((u) => u.username as string) },
+      /** The GitHub repository the Factory view reads (read-only), if set. */
+      github: { repo: (p.github_repo ?? null) as string | null, default_branch: (p.github_default_branch ?? null) as string | null },
     };
   }
 

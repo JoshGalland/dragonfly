@@ -528,6 +528,13 @@ const MIGRATIONS: string[] = [
   CREATE INDEX signoffs_issue ON signoffs (issue_id, id);
   CREATE UNIQUE INDEX signoffs_open ON signoffs (issue_id) WHERE decided_at IS NULL;
   `,
+  // 0.13.0 Factory view: the project's GitHub repository ("owner/name") and, optionally, its default branch (read from
+  // GitHub when unset), used read-only to tell what is ready to push, in a pull request, merged and shipped. The
+  // GitHub token is server-wide (DRAGONFLY_GITHUB_TOKEN) and never stored here.
+  `
+  ALTER TABLE projects ADD COLUMN github_repo TEXT;
+  ALTER TABLE projects ADD COLUMN github_default_branch TEXT;
+  `,
 ];
 
 export function openDb(path: string): DB {
