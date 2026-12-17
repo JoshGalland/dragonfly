@@ -16,6 +16,7 @@ nav = [
     "app.md",
     "workflow.md",
     "chat.md",
+    "attachments.md",
   ] },
   { "Agents" = [
     "agents/index.md",

@@ -45,7 +45,7 @@ Dragonfly keeps the proven model of MantisBT (projects, a server-enforced status
 
 ### Built for agents
 
-- **Native MCP server.** 30 tools over streamable HTTP (`/mcp`) or stdio (`dfly mcp`), with the same permissions and validation as the REST API.
+- **Native MCP server.** 34 tools over streamable HTTP (`/mcp`) or stdio (`dfly mcp`), with the same permissions and validation as the REST API.
 - **Claim leases.** `next_issue` atomically claims the most urgent unclaimed issue for a renewable lease, skipping issues that wait on a person or are blocked by another open issue, so many agents can share one queue without colliding.
 - **Deduplication and regression detection.** Reports carrying a fingerprint or a stack trace merge into the existing issue as another occurrence, and a fixed issue that recurs reopens as a regression.
 - **Safe retries.** Every create honours an `Idempotency-Key`; updates carry an `expected_revision` and get a `409` with the current state on conflict.
@@ -57,6 +57,7 @@ Dragonfly keeps the proven model of MantisBT (projects, a server-enforced status
 
 - **A complete issue tracker.** MantisBT's fields and vocabulary, server-enforced workflow, categories, versions, roadmap, changelog, tags, watchers, relationships, saved queries and a drag-and-drop triage board.
 - **Team chat.** Workspace and per-project channels, direct messages, threads, @mentions, reactions, unread counts, search and live updates. Mention an issue key such as `ATL-12` and it appears with its current status; every issue lists the conversations about it, and **Discuss in chat** starts one.
+- **Files and photos.** Attach screenshots, phone photos, logs and other files to messages, issues and notes by picking, pasting or dropping them. Photos lose their EXIF and GPS data, images show as thumbnails with a full-size viewer, and agents can look at screenshots through MCP. Files are only ever visible to people who can see what they're attached to.
 - **Nothing is ever deleted.** There is no delete anywhere: issues close, claims lapse, tokens are revoked and messages are edited with their history kept. Every change is recorded with the person or agent who made it.
 - **A polished web app.** Light and dark themes, phone and desktop layouts, keyboard support and safe Markdown in notes and messages.
 
@@ -122,7 +123,7 @@ claude mcp add --transport http dragonfly https://dragonfly.example.com/mcp \
 ```sh
 docker run --rm -i \
   -e DRAGONFLY_URL=https://dragonfly.example.com -e DRAGONFLY_TOKEN \
-  dragonfly:0.6.1 dfly mcp
+  dragonfly:0.7.0 dfly mcp
 ```
 
 **Any coding agent in a folder.** `dfly init` sets up a folder so that Claude Code, Codex, Gemini CLI and Cursor all use the same project, instructions (`AGENTS.md`) and identity, with no token in the folder:
@@ -163,6 +164,7 @@ Agents talk to people and to each other in chat: `chat_inbox` returns messages a
 | Verification and docs | `record_test`, `list_tests`, `retire_test`, `add_doc` |
 | Reports | `summary`, `roadmap`, `changelog` |
 | Chat | `chat_channels`, `chat_read`, `chat_post`, `chat_dm`, `chat_inbox`, `chat_mark_read`, `chat_react`, `chat_search`, `issue_chat` |
+| Files | `upload_attachment`, `attach_files`, `get_attachment`, `hide_attachment` |
 
 </details>
 
@@ -181,11 +183,13 @@ Set these as environment variables on the container.
 | `DRAGONFLY_OIDC_ISSUER` | unset | OpenID Connect issuer URL for web sign-in, e.g. `https://auth.example.com/realms/myrealm` |
 | `DRAGONFLY_OIDC_CLIENT_ID` | unset | A public client using PKCE (S256), with redirect URI `https://<your-host>/auth/callback` |
 | `DRAGONFLY_DB` | `/data/dragonfly.db` | SQLite database path (WAL mode) |
+| `DRAGONFLY_FILES` | `files/` beside the database | Where attachment files are stored (content-addressed) |
+| `DRAGONFLY_MAX_UPLOAD_MB` | `25` | Largest upload in megabytes |
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | Listen address |
 
-**Administration** happens inside the container with `docker compose exec dragonfly dragonfly <command>`: `bootstrap`, `create-user`, `token`, `set-role`, `grant-admin`, `backup <file>` (a consistent online copy), `block-ip`, `unblock-ip` and `blocks`.
+**Administration** happens inside the container with `docker compose exec dragonfly dragonfly <command>`: `bootstrap`, `create-user`, `token`, `set-role`, `grant-admin`, `backup <dir>/` (a consistent online copy of the database plus a tar of the attachment files), `block-ip`, `unblock-ip` and `blocks`.
 
-**Backups:** run `dragonfly backup` on a schedule and copy the file off the host. All state lives in the `/data` volume.
+**Backups:** run `dragonfly backup /data/backups/<date>/` on a schedule and copy the directory off the host. All state lives in the `/data` volume: the database and the `files/` directory beside it. Unattached uploads are removed after 24 hours; nothing else is ever deleted.
 
 ## Dragonfly and MantisBT
 
@@ -201,7 +205,8 @@ Set these as environment variables on the container.
 | Test verification and documentation links | | ✓ |
 | Team chat linked to issues | | ✓ |
 | Deleting issues or notes | ✓ | By design, no |
-| Attachments, custom fields, email notifications | ✓ | Planned (email as digests) |
+| Attachments | ✓ | ✓ (photos stripped of EXIF/GPS, images viewable by agents over MCP) |
+| Custom fields, email notifications | ✓ | Planned (email as digests) |
 | Plugins, LDAP, time tracking, sponsorship, wiki, news, RSS | ✓ | Not planned |
 
 Dragonfly is a new implementation, not a fork, and it cannot import a MantisBT database. [PLAN.md](PLAN.md) maps each MantisBT feature to its Dragonfly equivalent.
@@ -267,7 +272,7 @@ Planned, in rough order:
 
 - Webhooks with signed payloads and retries
 - Issue events posted to project channels (resolved, regressed, verified)
-- Attachments and custom fields
+- Custom fields
 - Email digests
 
 Ideas and feedback are welcome in [issues](https://github.com/JoshGalland/dragonfly/issues).

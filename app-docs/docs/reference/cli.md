@@ -29,12 +29,12 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly projects` / `dfly project YT` | List projects / one project |
 | `dfly search [--project YT] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--limit 20]` | Search issues |
 | `dfly show YT-12` | One issue in full |
-| `dfly report --project YT --summary "..." [--description] [--steps] [--expected] [--actual] [--severity] [--priority] [--fingerprint] [--tag t]... [--env '{"os":"16"}'] [--commit SHA] [--key IDEMPOTENCY_KEY]` | Report an issue |
+| `dfly report --project YT --summary "..." [--description] [--steps] [--expected] [--actual] [--severity] [--priority] [--fingerprint] [--tag t]... [--env '{"os":"16"}'] [--commit SHA] [--key IDEMPOTENCY_KEY] [--file F]...` | Report an issue, with files attached |
 | `dfly update YT-12 --json '{"priority":"high","expected_revision":3}'` | Update fields |
 | `dfly next [--project YT] [--tag t] [--exclude-tag t]... [--include-feedback] [--ttl 1800]` | Claim the most urgent unclaimed issue (skips `feedback` unless `--include-feedback`, and issues blocked by an open issue unless `--include-blocked`) |
 | `dfly claim YT-12 [--ttl 1800]` | Claim or renew |
 | `dfly release YT-12 [--note "handoff"]` | Release your claim |
-| `dfly note YT-12 "text" [--kind analysis\|fix\|handoff\|comment] [--private]` | Add a note |
+| `dfly note YT-12 "text" [--kind analysis\|fix\|handoff\|comment] [--private] [--file F]...` | Add a note, with files attached (the text is optional when there are files) |
 | `dfly transition YT-12 confirmed [--note ...]` | Change status |
 | `dfly resolve YT-12 [--resolution fixed] [--commit SHA] [--version 0.3.2] [--note ...]` | Resolve |
 | `dfly link YT-12 duplicate_of YT-3` | Link two issues |
@@ -45,6 +45,8 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly summary [--project YT]` | Counts |
 | `dfly chat channels [--all]` | Chat channels and DMs with unread counts |
 | `dfly chat read <channel> [--limit 50] [--after ID] [--thread ID]` | Read a channel or a thread |
-| `dfly chat post <channel> "text" [--parent ID] [--key KEY]` | Post to a channel (or reply in a thread) |
+| `dfly chat post <channel> ["text"] [--parent ID] [--key KEY] [--file F]...` | Post to a channel (or reply in a thread), with files attached |
 | `dfly chat inbox` | Your mentions and unread DMs ([Chat](../chat.md)) |
-| `dfly mcp [--profile NAME]` | Run a stdio [MCP server](../agents/mcp.md) as the chosen identity |
+| `dfly attach <file>... [--to-issue YT-12 \| --to-message ID]` | Upload files and attach them to an issue or your own message; without a target, prints their ids to use in `attachment_ids` within 24 hours |
+| `dfly download <attachment-id> [-o path]` | Save an attachment (by default under its own name, in the current folder) |
+| `dfly mcp [--profile NAME]` | Run a stdio [MCP server](../agents/mcp.md) as the chosen identity; its `upload_attachment` can also read a local `path` |

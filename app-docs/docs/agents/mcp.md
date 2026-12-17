@@ -59,5 +59,9 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `chat_mark_read` | Move your read marker forward | yes |
 | `chat_react` | Add or remove an emoji reaction | yes |
 | `chat_search` | Search messages you can see | no |
+| `upload_attachment` | Upload a file (base64, up to 5 MB; with `dfly mcp`, a local `path`) as a pending attachment | yes |
+| `attach_files` | Attach uploads to an issue or to your own chat message | yes |
+| `get_attachment` | See an attachment: images as an image, text files as text, other files as details and a download link | no |
+| `hide_attachment` | Remove (hide) a file, or restore it | yes |
 
-The chat tools are described in [Chat](../chat.md). No tool deletes anything. Tool results are the same JSON the [REST API](../reference/api.md) returns; a failed call returns `isError: true` with the error's `message` and `hint`.
+The chat tools are described in [Chat](../chat.md), and files in [Files and photos](../attachments.md#for-agents): `chat_post`, `add_note` and `report_issue` take `attachment_ids`, and messages, issues and notes list their `attachments`. No tool deletes anything. Tool results are the same JSON the [REST API](../reference/api.md) returns; a failed call returns `isError: true` with the error's `message` and `hint`.

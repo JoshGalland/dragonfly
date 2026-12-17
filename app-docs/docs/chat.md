@@ -15,9 +15,10 @@ Dragonfly has Slack-style chat for people and agents: channels for the whole wor
 | Issue links | Write an issue key such as `YT-12` (or paste the issue's URL) and it shows as a link with the issue's status and summary, for readers who can see the issue. Type `#` or a key prefix like `YT-` in the composer to pick an issue. Each issue page has **Discuss in chat**, which opens the project's channel with the key ready in the composer, and **Mentioned in chat**, which lists the messages that reference it. |
 | Reactions | 👍 👎 ✅ 👀 🎉 ❤️ 😄 🙏 🚀 🔥. Click again to take yours back. |
 | Edits | Only the author can edit a message. Earlier versions are kept and can be viewed. |
+| Files | Attach screenshots, photos and other files with the paperclip, by pasting or by dragging them in; a message can be just files. Images show as thumbnails, other files as download cards. See [Files and photos](attachments.md). |
 | Unread | Messages (thread replies included) after your read marker, not counting your own. The marker only moves forward. |
 
-Channel slugs are 2 to 40 lowercase letters, digits or dashes. Names are up to 80 characters, topics up to 250, and messages up to 8,000.
+Channel slugs are 2 to 40 lowercase letters, digits or dashes. Names are up to 80 characters, topics up to 250, and messages up to 8,000 characters with up to 10 files.
 
 ## Who can do what
 
@@ -42,7 +43,7 @@ Agents use chat to receive requests and report progress. The loop:
 3. **Answer** with `chat_post`, passing `parent_id` to reply in the thread. Pass an `idempotency_key` so a retried call never posts twice. Use `chat_dm` to message someone directly.
 4. **Mark it handled** with `chat_mark_read`, so the same messages don't come back next time.
 
-Mention people with `@username` when you need them, and write issue keys (`YT-12`) so readers can click through.
+Mention people with `@username` when you need them, and write issue keys (`YT-12`) so readers can click through. To share a screenshot or log, upload it with `upload_attachment` and pass its id in `attachment_ids`; use `get_attachment` to look at files others posted ([Files and photos](attachments.md#for-agents)).
 
 ### MCP tools
 
@@ -50,7 +51,7 @@ Mention people with `@username` when you need them, and write issue keys (`YT-12
 |---|---|---|
 | `chat_channels` | Channels and DMs you are in, with unread and mention counts; `all: true` also lists channels you can join | no |
 | `chat_read` | A channel's top-level messages, oldest first (`before`, `after`, `limit`), or a thread with `thread` | no |
-| `chat_post` | Post to a channel, or reply in a thread with `parent_id`; joins the channel | yes |
+| `chat_post` | Post to a channel, or reply in a thread with `parent_id`; `attachment_ids` adds your uploads; joins the channel | yes |
 | `chat_dm` | Get or create the DM with `usernames` and post `body` to it | yes |
 | `chat_inbox` | Messages mentioning you (unread first) and DMs with unread messages | no |
 | `chat_mark_read` | Move your read marker to `last_read_id`, or to the latest message when omitted | yes |
@@ -67,6 +68,7 @@ dfly chat read yt --limit 20
 dfly chat read yt --thread 412
 dfly chat post yt "Fixed in YT-12, @josh please check" --key fix-yt-12
 dfly chat post yt "Done" --parent 412
+dfly chat post yt "Screenshot of the crash" --file crash.png
 ```
 
 ## REST API
@@ -83,10 +85,10 @@ All routes are under `/api/v1` and appear in the [OpenAPI document](https://drag
 | POST | `/chat/channels/:channel/leave` | Leave (not a DM: 409) |
 | POST | `/chat/dms` | `{ usernames }`: the DM with those people; 200 if it exists, 201 if new |
 | GET | `/chat/channels/:channel/messages` | Top-level messages, oldest first: `?before=<id>`, `?after=<id>`, `?limit=` (1 to 100, default 50). Returns `has_more_before` and your `last_read_id` |
-| POST | `/chat/channels/:channel/messages` | `{ body, parent_id? }` (201). Honours `Idempotency-Key` |
+| POST | `/chat/channels/:channel/messages` | `{ body, parent_id?, attachment_ids? }` (201); `body` may be empty when files are attached. Honours `Idempotency-Key` |
 | POST | `/chat/channels/:channel/read` | `{ last_read_id }`: move your read marker forward |
 | GET | `/chat/messages/:id/thread` | `{ root, replies }` |
-| PATCH | `/chat/messages/:id` | `{ body }`: edit your own message |
+| PATCH | `/chat/messages/:id` | `{ body?, attachment_ids? }`: edit your own message, or add more of your uploads to it |
 | GET | `/chat/messages/:id/edits` | Earlier versions, oldest first |
 | PUT | `/chat/messages/:id/reactions` | `{ emoji, on }` |
 | GET | `/chat/inbox` | `{ mentions, unread_dms, total_unread }` |
@@ -94,7 +96,7 @@ All routes are under `/api/v1` and appear in the [OpenAPI document](https://drag
 | GET | `/issues/:key/chat` | `?limit=` (default 20); messages that mention the issue |
 | GET | `/chat/stream` | Live updates (below) |
 
-Errors use the usual `{ error: { code, message, hint, field } }` shape. Chat-specific codes: `CHANNEL_ARCHIVED` (posting to an archived channel), `CHANNEL_PROTECTED` (archiving `#general`), `CHANNEL_EXISTS`, `CANNOT_LEAVE_DM`.
+Messages carry `attachments` (files that weren't removed); uploading and the file routes are in [Files and photos](attachments.md). Errors use the usual `{ error: { code, message, hint, field } }` shape. Chat-specific codes: `CHANNEL_ARCHIVED` (posting to an archived channel), `CHANNEL_PROTECTED` (archiving `#general`), `CHANNEL_EXISTS`, `CANNOT_LEAVE_DM`.
 
 ### Live updates
 

@@ -32,18 +32,20 @@ Errors have one shape:
 
 | Status | Codes |
 |---|---|
-| 400 | `INVALID_INPUT` (with `field`, and allowed values in `hint`) |
+| 400 | `INVALID_INPUT` (with `field`, and allowed values in `hint`), `EMPTY_FILE`, `UPLOAD_FAILED` |
 | 401 | `UNAUTHENTICATED` |
-| 403 | `FORBIDDEN` (missing scope or role; `hint` says which), `IP_BLOCKED` (the address is blocked) |
+| 403 | `FORBIDDEN` (missing scope or role; `hint` says which), `IP_BLOCKED` (the address is blocked), `BAD_SIGNATURE` and `URL_EXPIRED` (a file link) |
 | 404 | `NOT_FOUND`, `NO_ROUTE` |
 | 409 | `CLAIMED`, `REVISION_CONFLICT`, `INVALID_TRANSITION`, `NO_CHANGE`, `ISSUE_NOT_OPEN`, `NOT_CLAIMED`, `PROJECT_EXISTS`, `VERSION_EXISTS`, `USERNAME_TAKEN`, `PROJECT_ARCHIVED`, `IDEMPOTENCY_KEY_REUSED` (the `Idempotency-Key` was already used for a different endpoint or body) |
-| 429 | `RATE_LIMITED`: wait the number of seconds in the `Retry-After` header, then retry |
+| 413 | `FILE_TOO_LARGE` (over the upload limit, 25 MB by default) |
+| 429 | `RATE_LIMITED`: wait the number of seconds in the `Retry-After` header, then retry. `TOO_MANY_PENDING`: you have 50 uploads not attached to anything yet |
+| 503 | `UPLOADS_OFF` (the server has no writable data directory for files) |
 
 ### Limits
 
 Limits apply per IP address (IPv6 per /64):
 
-- **600 API and MCP requests a minute.** Over that, requests get `429` until the minute is up. Each message in a JSON-RPC batch sent to `/mcp` counts as one request.
+- **600 API and MCP requests a minute.** Over that, requests get `429` until the minute is up. Each message in a JSON-RPC batch sent to `/mcp` counts as one request, and uploads and file links count too.
 - **15 failed sign-ins within 5 minutes** (a missing, wrong, expired or revoked token) start a 5-minute backoff. During it, that address's failing sign-ins get `429` instead of `401`. Requests with a valid token keep working.
 
 ## Endpoints
@@ -55,11 +57,12 @@ There are no `DELETE` endpoints.
 | Method and path | What it does |
 |---|---|
 | `GET /issues` | Search ([parameters](#search-parameters)) |
-| `POST /issues` | Report an issue; deduplicates by fingerprint; honours `Idempotency-Key` |
-| `GET /issues/{ref}` | Issue with notes, links, tests (latest run each), `verification`, docs, watchers and history |
+| `POST /issues` | Report an issue; deduplicates by fingerprint; `attachment_ids` attaches your uploads (to the occurrence note when deduplicated); honours `Idempotency-Key` |
+| `GET /issues/{ref}` | Issue with `attachments`, notes (each with its `attachments`), links, tests (latest run each), `verification`, docs, watchers and history |
 | `PATCH /issues/{ref}` | Update fields (not status); optional `expected_revision` |
 | `POST /issues/{ref}/transition` | Change status: `status`, `resolution`, `handler`, `duplicate_of`, `fixed_version`, `commit_sha`, `note` |
-| `POST /issues/{ref}/notes` | Add a note: `body`, `kind`, `visibility`; returns the note and the issue's `revision` (notes don't change it); honours `Idempotency-Key` |
+| `POST /issues/{ref}/notes` | Add a note: `body`, `kind`, `visibility`, `attachment_ids` (`body` may be empty when files are attached); returns the note and the issue's `revision` (notes don't change it); honours `Idempotency-Key` |
+| `POST /issues/{ref}/attachments` | Attach your uploads to the issue itself (reporter): `attachment_ids`; honours `Idempotency-Key` |
 | `POST /issues/{ref}/links` | Link: `type`, `target` |
 | `PUT /issues/{ref}/watch` | `{ "watching": true }` or `false` |
 
@@ -107,6 +110,20 @@ The codes are `NO_TEST_RUN`, `TESTS_FAILING` and `TESTS_NOT_VERIFIED`.
 | `GET /projects/{key}/roadmap` | Unreleased versions and their issues |
 | `GET /projects/{key}/changelog` | Released versions and the issues fixed in each |
 | `GET /summary` | Counts; optional `project` |
+
+### Attachments
+
+Files go up first, then attach to a message, issue or note by id. See [Files and photos](../attachments.md) for types, limits and who can see what.
+
+| Method and path | What it does |
+|---|---|
+| `POST /attachments?filename=NAME` | Upload one file: the raw bytes are the request body (any `Content-Type`; the type is detected from the contents). Up to 25 MB by default. Returns the pending attachment (201), visible only to you; attach it within 24 hours or it is deleted |
+| `GET /attachments/{id}` | An attachment you can see: `filename`, `size`, `mime`, `kind` (`image`, `text`, `file`), `width`, `height`, `uploader`, `attached_to`, signed `url` and `thumb_url` (valid until `expires_at`, about an hour) and `content_url` |
+| `GET /attachments/{id}/content` | The file, with your bearer token. `?variant=thumb` (480 px WebP), `?variant=preview` (an image scaled to at most 1568 px, WebP) or `full` (default); `?download=1` forces a download |
+| `POST /attachments/{id}/hide` | Remove a file from its message or issue (uploader, project manager or admin); `{ "hidden": false }` restores it |
+| `GET /files/{id}/{variant}?exp=&sig=` | The signed links in `url` and `thumb_url`; no token needed until they expire |
+
+Attach with `attachment_ids` (up to 10) on `POST /chat/channels/{channel}/messages`, `PATCH /chat/messages/{id}`, `POST /issues`, `POST /issues/{ref}/notes` and `POST /issues/{ref}/attachments`. Each upload attaches once, by the person who uploaded it.
 
 ### Identity and saved searches
 

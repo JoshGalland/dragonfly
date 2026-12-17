@@ -17,7 +17,8 @@ docker exec dragonfly dragonfly <command>
 | `token <username> --name NAME [--scopes read,write] [--days N]` | Create a token; printed once. It expires after N days, at most and by default 365 |
 | `grant-admin <username>` | Make a user an administrator |
 | `set-role <username> <PROJECT> <role>` | Set a project role: viewer, reporter, updater, developer, manager |
-| `backup <file>` | Consistent copy of the database |
+| `backup <dir>/` | The database (`dragonfly.db`) and every attachment file (`files.tar`) into a directory |
+| `backup <file> [--files <file.tar>]` | Consistent copy of the database, and the attachment files when `--files` is given |
 | `block-ip <ip-or-range> [--days N] [--reason TEXT]` | Refuse the whole site to an address or range (e.g. `203.0.113.0/24`) for N days, or until lifted; takes effect within 10 seconds |
 | `unblock-ip <ip-or-range>` | Lift a block (it stays on record) |
 | `blocks` | List the blocks in force |
@@ -72,11 +73,23 @@ A person's first Keycloak sign-in creates their Dragonfly user with no project r
 
 ## Backups
 
+Everything Dragonfly keeps is in the data volume: the database and, under `files/`, the attachment files. Back up both:
+
 ```sh
-docker exec dragonfly dragonfly backup /data/backup-$(date +%F).db
+docker exec dragonfly dragonfly backup /data/backup-$(date +%F)/
 ```
 
-This writes a consistent copy next to the live database in the data volume. Copy backups off the host as well.
+This writes `dragonfly.db` (a consistent copy of the live database) and `files.tar` (every stored file) into that directory in the data volume. The database is copied first, so the archive holds every file it refers to. Copy backups off the host as well. `dragonfly backup <file>` still copies just the database, and warns when files exist that it didn't copy.
+
+To restore, stop the container, put the copy in place as `dragonfly.db` and unpack the archive into the data directory (`tar -xf files.tar -C /data`).
+
+## File storage
+
+Attachments are stored in `files/` beside the database (set `DRAGONFLY_FILES` to use another directory), named by the SHA-256 of their contents, so a file uploaded many times is stored once. Photos are stored after their metadata (EXIF, GPS) is removed; the original upload is not kept. Files are never served from the database; the server streams them from disk.
+
+Attached files are never deleted: removing one in the app hides it, and administrators can still fetch and restore it. Uploads never attached to anything are deleted 24 hours after upload, by a check that runs when the server starts and every hour; this is the only deletion in Dragonfly. Users can have at most 50 such uploads waiting at once.
+
+The container needs the data volume writable by its user (the image's `/data` is). With a read-only root filesystem, nothing else needs to be writable apart from `/tmp`.
 
 ## Deploying
 
@@ -98,4 +111,6 @@ docker compose up -d --build
 | `DRAGONFLY_LOCKOUT_MINUTES` | `5` | That window, and how long the backoff lasts |
 | `DRAGONFLY_OIDC_ISSUER`, `DRAGONFLY_OIDC_CLIENT_ID` | unset | OpenID Connect sign-in for the web app (see above) |
 | `DRAGONFLY_DB` | `/data/dragonfly.db` in the image | The SQLite database file |
+| `DRAGONFLY_FILES` | `files/` beside the database | Where attachment files are stored |
+| `DRAGONFLY_MAX_UPLOAD_MB` | `25` | Largest file that can be uploaded, in megabytes. Your reverse proxy must allow request bodies this big |
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | Where the server listens |
