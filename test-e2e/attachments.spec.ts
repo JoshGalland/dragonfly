@@ -144,7 +144,7 @@ test('issue: attach a screenshot to the issue and a file to a note', async ({ br
   await expect(section.getByRole('heading')).toContainText('Attachments 1');
 
   // A note with a file.
-  const notes = page.getByRole('region', { name: /^Notes/ });
+  const notes = page.getByRole('region', { name: /^Timeline/ });
   const noteChooser = page.waitForEvent('filechooser');
   await notes.getByRole('button', { name: 'Attach files' }).click();
   await (await noteChooser).setFiles({ name: `trace-${run}.txt`, mimeType: 'text/plain', buffer: Buffer.from('at Router.send(Router.kt:120)\n') });

@@ -9,29 +9,17 @@ import { ago, dateTime } from '../lib/format';
 import { now, toast } from '../lib/store';
 import { Avatar, Button } from './ui';
 
-/** The project's channel (slug = lowercased key when it exists), else #general. */
-async function channelFor(project: string): Promise<string> {
-  const pick = (list: { slug: string; kind: string; project: string | null }[]) => {
-    const mine = list.filter((c) => c.kind === 'channel' && c.project === project);
-    return (mine.find((c) => c.slug === project.toLowerCase()) ?? mine[0])?.slug;
-  };
-  const joined = pick(chat.state.channels);
-  if (joined) return joined;
-  try {
-    return pick(await chatApi.channels({ all: true })) ?? 'general';
-  } catch {
-    return 'general';
-  }
-}
-
-export function DiscussInChat(props: { issueKey: string; project: string }) {
+/** Opens the issue's one discussion thread in its project's channel, starting it on first use. */
+export function DiscussInChat(props: { issueKey: string; project: string; onStarted?: () => void }) {
   const nav = useNavigate();
   const [busy, setBusy] = createSignal(false);
   const go = async () => {
     setBusy(true);
     try {
-      const slug = await channelFor(props.project);
-      nav(`/chat/${slug}?compose=${encodeURIComponent(props.issueKey + ' ')}`);
+      const t = await chatApi.issueThread(props.issueKey);
+      if (!t.thread) throw new Error('This issue has no thread you can open');
+      if (t.created) props.onStarted?.();
+      nav(`/chat/${encodeURIComponent(t.thread.channel.slug)}?thread=${t.thread.root.id}`);
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), 'error');
     } finally {
@@ -44,7 +32,6 @@ export function DiscussInChat(props: { issueKey: string; project: string }) {
     </Button>
   );
 }
-
 
 export function MentionedInChat(props: { issueKey: string }) {
   const [hidden, setHidden] = createSignal(false);

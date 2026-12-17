@@ -3,7 +3,8 @@
 import { For, Show, createEffect, createResource, createSignal, on, onCleanup, type JSX } from 'solid-js';
 import { A } from '@solidjs/router';
 import { AtSign, Search } from 'lucide-solid';
-import { aroundMatch, channelTitle, chatApi, excerpt, mentionsMe, messageLink, type Message } from '../../lib/chat';
+import { channelTitle, chatApi, excerpt, mentionsMe, messageLink, type Message } from '../../lib/chat';
+import { Highlighted } from '../Highlight';
 import { chat } from '../../lib/chatStore';
 import { ago, dateTime } from '../../lib/format';
 import { now, store } from '../../lib/store';
@@ -17,8 +18,7 @@ const where = (m: Message) => {
 };
 
 function Hit(props: { m: Message & { unread?: boolean }; q?: string; current?: boolean }) {
-  const text = () => excerpt(props.m.body, props.m.attachments);
-  const parts = () => aroundMatch(text(), props.q ?? '');
+  const text = () => (props.m.match ? props.m.match.snippet : excerpt(props.m.body, props.m.attachments));
   return (
     <li>
       <A
@@ -37,11 +37,9 @@ function Hit(props: { m: Message & { unread?: boolean }; q?: string; current?: b
             </span>
           </span>
           <span class="mt-0.5 line-clamp-2 text-[14px] leading-snug break-words text-ink-2">
-            {parts()[0]}
-            <Show when={parts()[1]}>
-              <mark class="rounded-sm bg-accent-soft px-px text-accent-text">{parts()[1]}</mark>
+            <Show when={props.m.match} fallback={text()}>
+              {(mt) => <Highlighted text={mt().snippet} ranges={mt().highlights} />}
             </Show>
-            {parts()[2]}
           </span>
           <span class="mt-0.5 flex items-center gap-1.5 text-xs text-ink-3">
             <Show when={props.m.unread}>

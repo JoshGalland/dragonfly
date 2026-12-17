@@ -219,6 +219,8 @@ test('search jumps to a message, and to a reply in its thread', async ({ browser
   // 3, 30..39: 11 hits
   await expect(side.getByRole('link', { name: /History message 3$/ })).toBeVisible();
   await expect(side.getByRole('link', { name: /History message 3\d/ })).toHaveCount(10);
+  // Full-text search: each hit shows the matching text with the matched words marked.
+  await expect(side.getByRole('link', { name: /History message 3$/ }).locator('mark')).toHaveText(['History', 'message', '3']);
   await side.getByRole('link', { name: /History message 3$/ }).click();
   // An old message: the channel pages back to it, scrolls it into view and highlights it.
   const target = message(page, /History message 3(?!\d)/);
@@ -275,24 +277,34 @@ test('issue chips: a key and a pasted issue URL show status; # and YT- pickers i
   await ctx.close();
 });
 
-test('Discuss in chat prefills #yt, and the issue lists the message under Mentioned in chat', async ({ browser }) => {
+test('Discuss in chat opens the issue\'s one thread in #yt, and replies show on the issue timeline', async ({ browser }) => {
   for (const viewport of [DESKTOP, PHONE]) {
     const { ctx, page, problems } = await as(browser, 'tester', { viewport });
     await page.goto('/issues/YT-5');
     await page.getByRole('button', { name: 'Discuss in chat' }).click();
-    await expect(page).toHaveURL(/\/chat\/yt$/);
-    await expect(composer(page)).toHaveValue('YT-5 ');
-    await expect(composer(page)).toBeFocused();
+    await expect(page).toHaveURL(/\/chat\/yt\?thread=\d+$/);
+    const threadId = new URL(page.url()).searchParams.get('thread');
+    const pane = threadPane(page);
+    await expect(pane.locator('article').first()).toContainText('Discussion of YT-5');
     const body = `is a one-word fix (${viewport.width}) ${run}`;
-    await composer(page).pressSequentially(body);
-    await composer(page).press('Enter');
-    await expect(message(page, body)).toBeVisible();
+    const reply = pane.getByRole('combobox', { name: 'Reply…' });
+    await reply.fill(body);
+    await reply.press('Enter');
+    await expect(pane.locator('article').filter({ hasText: body })).toBeVisible();
+
+    // The same issue always opens the same thread.
     await page.goto('/issues/YT-5');
-    const section = page.locator('details').filter({ hasText: 'Mentioned in chat' });
-    await expect(section.getByRole('link', { name: new RegExp(body.replace(/[()]/g, '\\$&')) })).toBeVisible();
-    await section.getByRole('link', { name: new RegExp(body.replace(/[()]/g, '\\$&')) }).click();
-    await expect(page).toHaveURL(/\/chat\/yt/);
-    await expect(message(page, body)).toBeInViewport();
+    await page.getByRole('button', { name: 'Discuss in chat' }).click();
+    await expect(page).toHaveURL(new RegExp(`/chat/yt\\?thread=${threadId}$`));
+
+    // The issue page: the reply is in the timeline, and the thread root is listed under Mentioned in chat.
+    await page.goto('/issues/YT-5');
+    const timeline = page.locator('section[aria-labelledby="timeline-h"]');
+    const entry = timeline.locator('li[data-timeline="message"]').filter({ hasText: body });
+    await expect(entry).toBeVisible();
+    await expect(page.locator('details').filter({ hasText: 'Mentioned in chat' }).getByRole('link', { name: /Discussion of YT-5/ })).toBeVisible();
+    await entry.getByRole('link', { name: /Reply in #yt/ }).click();
+    await expect(page).toHaveURL(/\/chat\/yt\?thread=\d+/);
     expect(problems).toEqual([]);
     await ctx.close();
   }

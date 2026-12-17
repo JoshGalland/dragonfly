@@ -210,7 +210,10 @@ export const chat = createRoot(() => {
       patchChannel(m.channel, (x) => ({
         last_message_at: m.created_at,
         last_message_id: Math.max(x.last_message_id ?? 0, m.id),
-        ...(mine
+        // System messages (issue status changes) never count as unread, and don't move my read marker.
+        ...(m.kind === 'system'
+          ? {}
+          : mine
           ? { last_read_id: Math.max(x.last_read_id, m.id), unread: 0, mentions: 0 }
           : x.member && m.id > x.last_read_id
             ? { unread: x.unread + 1, mentions: x.mentions + (mentionsMe(m, me()) ? 1 : 0) }

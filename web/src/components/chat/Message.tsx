@@ -205,10 +205,12 @@ export function MessageItem(props: {
         'group relative flex gap-3 px-4 transition-colors lg:px-5',
         props.head ? 'pt-2 pb-0.5' : 'py-0.5',
         props.selected ? 'bg-fill/70' : props.highlight ? 'bg-accent-soft/50' : 'hover:bg-fill/45',
+        m().kind === 'system' && 'text-ink-2',
         m().pending === 'sending' && 'opacity-60',
       )}
       aria-label={`${m().author.display_name || m().author.username}, ${dateTime(m().created_at)}`}
       data-msg={m().pending ? undefined : m().id}
+      data-kind={m().kind ?? 'message'}
       onClick={tap}
     >
       <div class="w-9 shrink-0">
@@ -237,6 +239,9 @@ export function MessageItem(props: {
             <time datetime={m().created_at} title={dateTime(m().created_at)} class="text-xs text-ink-3 tabular-nums">
               {timeOfDay(m().created_at)}
             </time>
+            <Show when={m().kind === 'system'}>
+              <span class="rounded-full bg-fill px-1.5 py-px text-[11px] font-medium text-ink-3">Status change</span>
+            </Show>
           </div>
         </Show>
         <Show
@@ -320,7 +325,7 @@ export function MessageItem(props: {
               <MessageSquareReply class="size-4.5" aria-hidden="true" />
             </button>
           </Show>
-          <Show when={mine() && writable()}>
+          <Show when={mine() && writable() && m().kind !== 'system'}>
             <button type="button" class={iconBtn} aria-label="Edit message" title="Edit" onClick={() => setEditing(true)}>
               <Pencil class="size-4" aria-hidden="true" />
             </button>

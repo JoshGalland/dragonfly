@@ -95,6 +95,17 @@ test('issues list: search, filters, sort and tags', async ({ browser }) => {
   await page.getByLabel('Search issues').fill('airplane');
   await expect(page).toHaveURL(/q=airplane/);
   await expect(rows).toHaveCount(1);
+  // Full-text search: the matched words are marked in the summary and in a snippet of the field that matched.
+  await expect(rows.first().locator('mark')).toHaveText(/airplane/i);
+  const snippet = page.locator('main [data-snippet]');
+  await expect(snippet).toHaveCount(1);
+  await expect(snippet).toContainText('Description');
+  await expect(snippet.locator('mark')).toHaveText(/airplane/i);
+  // Words in any order and a prefix of the last one; search syntax in the box is just text.
+  await page.getByLabel('Search issues').fill('mode airpl');
+  await expect(rows).toHaveCount(1);
+  await page.getByLabel('Search issues').fill('"airplane OR');
+  await expect(page.getByText('No issues match these filters')).toBeVisible();
   await page.getByLabel('Search issues').fill('');
   await expect(rows).toHaveCount(6);
 
@@ -177,9 +188,8 @@ test('issue detail: note, transition, edit with revision, conflict, tag, link, w
   await watchBtn.click();
   await expect(watchBtn).not.toHaveText(before!);
 
-  // History
-  await page.getByText('History').click();
-  await expect(page.getByText(/changed status from New to Confirmed/)).toBeVisible();
+  // The timeline has the status change inline.
+  await expect(page.locator('#timeline-h + ol, section[aria-labelledby="timeline-h"] ol').first().getByText(/changed status from New to Confirmed/)).toBeVisible();
 
   // Release the agent's claim on YT-2 (admin counts as manager)
   await page.goto('/issues/YT-2');
@@ -248,7 +258,7 @@ test('notes: Markdown renders, preview works, hostile HTML is inert, long code s
       // The page never scrolls sideways; the code block scrolls inside itself instead.
       await expect.poll(() => v.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
       await expect.poll(() => pre.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-      await v.page.locator('#notes-h').scrollIntoViewIfNeeded();
+      await v.page.locator('#timeline-h').scrollIntoViewIfNeeded();
       await v.page.screenshot({ path: `${SHOTS}/notes-md-${name}-${scheme}-full.png`, fullPage: true, animations: 'disabled' });
       expect(v.problems).toEqual([]);
       await v.ctx.close();
@@ -542,5 +552,147 @@ test('reloading after an edit conflict shows the other change and drops the stal
   const after = await api(page, 'GET', `/issues/${key}`);
   expect(after).toMatchObject({ summary: 'Conflict reload: their summary', description: 'Their description', priority: 'high' });
   expect(problems.filter((p) => !p.includes('status of 409'))).toEqual([]);
+  await ctx.close();
+});
+
+// These two add issues, so they run last (the issue list test counts the seeded ones).
+test('board: filters, the resolved and closed toggle and card age live in the URL, on desktop and phone', async ({ browser }) => {
+  const { ctx, page, problems } = await signedInPage(browser);
+  // Fixtures: one issue waiting on a person, one blocked by another.
+  const waiting = (await api(page, 'POST', '/issues', { project: 'YT', summary: 'Board: waiting for a log from the reporter' })).issue.key;
+  await api(page, 'POST', `/issues/${waiting}/transition`, { status: 'feedback' });
+  const blocked = (await api(page, 'POST', '/issues', { project: 'YT', summary: 'Board: blocked on the BLE rewrite' })).issue.key;
+  await api(page, 'POST', `/issues/${blocked}/links`, { type: 'blocked_by', target: 'YT-3' });
+
+  const col = (name: string) => page.getByRole('region', { name: `${name} column` });
+  const cards = page.locator('section[aria-label$=" column"] article');
+  const count = async (q: string) => (await api(page, 'GET', `/issues?project=YT&limit=200&${q}`)).total as number;
+  await page.goto('/board?project=YT');
+  await expect(col('New')).toBeVisible();
+  // Resolved and closed are hidden by default.
+  await expect(col('Resolved')).toHaveCount(0);
+  await expect(col('Closed')).toHaveCount(0);
+  await expect(cards).toHaveCount(await count('open=true'));
+  // Each card shows how long it has been in its column.
+  await expect(cards.first().locator('[data-age]')).toHaveText(/\d+[mhdw]$/);
+  await expect(cards.first().locator('[data-age]')).toHaveAttribute('title', / since /);
+
+  const done = page.getByRole('button', { name: 'Show resolved and closed' });
+  await expect(done).toHaveAttribute('aria-pressed', 'false');
+  await done.click();
+  await expect(page).toHaveURL(/done=1/);
+  await expect(col('Resolved').locator('article').filter({ hasText: 'Group call echo' })).toBeVisible();
+  await expect(col('Closed').locator('article').filter({ hasText: 'notification sound plays twice' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Waiting on a person' }).click();
+  await expect(page).toHaveURL(/waiting=1/);
+  await expect(cards).toHaveCount(await count('status=feedback'));
+  await expect(col('Feedback').locator('article').filter({ hasText: 'waiting for a log' })).toBeVisible();
+  await page.getByRole('button', { name: 'Waiting on a person' }).click();
+
+  await page.getByRole('button', { name: 'Blocked', exact: true }).click();
+  await expect(page).toHaveURL(/blocked=1/);
+  await expect(cards).toHaveCount(await count('blocked=true'));
+  await expect(cards.filter({ hasText: 'blocked on the BLE rewrite' })).toBeVisible();
+  await page.getByRole('button', { name: 'Blocked', exact: true }).click();
+
+  await page.getByLabel('People or agents').selectOption('agent');
+  await expect(page).toHaveURL(/kind=agent/);
+  await expect(cards).toHaveCount(await count('handler_kind=agent'));
+  await expect(cards.filter({ hasText: 'call drops after 30 seconds' })).toBeVisible();
+  await page.getByLabel('Handler').selectOption('sam');
+  await expect(cards).toHaveCount(0);
+  await page.getByLabel('Handler').selectOption('');
+  await page.getByLabel('People or agents').selectOption('human');
+  await expect(cards).toHaveCount(await count('handler_kind=human'));
+  await page.getByPlaceholder('#tag').fill('ios');
+  await page.getByPlaceholder('#tag').press('Enter');
+  await expect(page).toHaveURL(/tag=ios/);
+  await expect(cards).toHaveCount(await count('handler_kind=human&tag=ios'));
+
+  // The filters survive a reload and can be shared.
+  const shared = page.url();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Show resolved and closed' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByLabel('People or agents')).toHaveValue('human');
+  await expect(page.getByRole('button', { name: 'Remove tag filter ios' })).toBeVisible();
+  await expect(cards).toHaveCount(await count('handler_kind=human&tag=ios'));
+  await page.screenshot({ path: `${SHOTS}/board-filters-1440-light.png`, animations: 'disabled' });
+  await page.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(page).toHaveURL(/\/board\?done=1$/);
+  await ctx.close();
+
+  // Phone: the same URL works, the column tabs include Resolved and Closed, and the move menu still works.
+  const phone = await signedInPage(browser, { viewport: PHONE });
+  expect(new URL(shared).searchParams.get('done')).toBe('1');
+  await phone.page.goto('/board?project=YT&done=1');
+  await expect(phone.page.getByRole('tab', { name: /Closed/ })).toBeVisible();
+  await phone.page.getByRole('tab', { name: /Resolved/ }).click();
+  await expect(phone.page.locator('article').filter({ hasText: 'Group call echo', visible: true })).toBeVisible();
+  await phone.page.getByRole('button', { name: 'Show resolved and closed' }).click();
+  await expect(phone.page.getByRole('tab', { name: /Closed/ })).toHaveCount(0);
+  await phone.page.getByRole('tab', { name: /Feedback/ }).click();
+  const card = phone.page.locator('article').filter({ hasText: 'waiting for a log', visible: true });
+  await card.getByLabel(`Move ${waiting} to`).selectOption('confirmed');
+  await expect(phone.page.getByText(`${waiting} moved to Confirmed`)).toBeVisible();
+  await phone.page.screenshot({ path: `${SHOTS}/board-filters-390-light.png`, animations: 'disabled' });
+  expect([...problems, ...phone.problems]).toEqual([]);
+  await phone.ctx.close();
+});
+
+test('issue timeline: notes, changes, test runs, docs and the thread in order; status changes post into the thread', async ({ browser }) => {
+  const { ctx, page, problems } = await signedInPage(browser);
+  const key = (await api(page, 'POST', '/issues', { project: 'YT', summary: 'Timeline: pairing loops on Android 16' })).issue.key as string;
+  await api(page, 'POST', `/issues/${key}/notes`, { body: 'Timeline analysis note', kind: 'analysis' });
+  const thread = (await api(page, 'POST', `/issues/${key}/thread`, {})).thread;
+  const sam = await page.request.fetch(`/api/v1/chat/channels/yt/messages`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${process.env.E2E_SAM_TOKEN}`, 'content-type': 'application/json' },
+    data: JSON.stringify({ body: 'Timeline thread reply from sam', parent_id: thread.root.id }),
+  });
+  expect(sam.ok()).toBe(true);
+  await api(page, 'POST', `/issues/${key}/tests`, { name: 'bonding survives restart', result: 'pass', commit_sha: 'c0ffee12' });
+  await api(page, 'POST', `/issues/${key}/docs`, { title: 'Pairing guide', url: 'https://example.com/pairing' });
+  await api(page, 'POST', `/issues/${key}/transition`, { status: 'resolved', resolution: 'fixed' });
+
+  await page.goto(`/issues/${key}`);
+  const tl = page.locator('section[aria-labelledby="timeline-h"] ol[aria-label="Timeline"] > li');
+  const order = [
+    /reported this issue/,
+    /Timeline analysis note/,
+    /Discussion of/,
+    /Timeline thread reply from sam/,
+    /passing run of “bonding survives restart”/,
+    /linked documentation\s+Pairing guide/,
+    /changed status from New to Resolved/,
+    /in chat: .* resolved as fixed\./,
+  ];
+  await expect(tl.filter({ hasText: `in chat: ${key} resolved as fixed.` })).toBeVisible();
+  const texts = await tl.allInnerTexts();
+  let at = -1;
+  for (const re of order) {
+    const i = texts.findIndex((t, n) => n > at && re.test(t.replace(/\s+/g, ' ')));
+    expect(i, `timeline entry ${re}`).toBeGreaterThan(at);
+    at = i;
+  }
+  // Notes keep their markup in the timeline; links lead to chat.
+  await expect(tl.filter({ hasText: 'Timeline thread reply from sam' }).getByRole('link', { name: /Reply in #yt/ })).toHaveAttribute('href', /\/chat\/yt/);
+  await page.locator('#timeline-h').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SHOTS}/issue-timeline-1440-light.png`, animations: 'disabled', fullPage: true });
+
+  // The status change is a system message in the thread: labelled, and not unread for others.
+  const unread = async () =>
+    (await (await page.request.fetch('/api/v1/chat/channels/yt', { headers: { authorization: `Bearer ${process.env.E2E_SAM_TOKEN}` } })).json()).unread as number;
+  const before = await unread();
+  await api(page, 'POST', `/issues/${key}/transition`, { status: 'closed', resolution: 'fixed' });
+  expect(await unread()).toBe(before);
+  await page.goto(`/chat/yt?thread=${thread.root.id}`);
+  const sys = page.locator('aside[aria-label="Thread"] article[data-kind="system"]');
+  await expect(sys).toHaveCount(2);
+  await expect(sys.last()).toContainText(`${key} closed as fixed.`);
+  await expect(sys.last().getByText('Status change')).toBeVisible();
+  await expect(sys.last().getByRole('button', { name: 'Edit message' })).toHaveCount(0);
+  await page.screenshot({ path: `${SHOTS}/chat-issue-thread-1440-light.png`, animations: 'disabled' });
+  expect(problems).toEqual([]);
   await ctx.close();
 });

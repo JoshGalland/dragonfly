@@ -54,3 +54,13 @@ export function initials(name: string | null | undefined): string {
 export function plural(n: number, one: string, many = one + 's') {
   return `${n} ${n === 1 ? one : many}`;
 }
+
+/** Compact age since an ISO time: "5m", "3h", "2d", "6w". */
+export function shortAge(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return '';
+  const mins = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000));
+  if (mins < 60) return `${Math.max(1, mins)}m`;
+  if (mins < 48 * 60) return `${Math.floor(mins / 60)}h`;
+  const days = Math.floor(mins / 1440);
+  return days < 28 ? `${days}d` : `${Math.floor(days / 7)}w`;
+}

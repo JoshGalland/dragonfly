@@ -218,7 +218,7 @@ export function Issues() {
 }
 
 /** Tag filter: shows the active tag with a clear button, or a small input to type one. */
-function TagChip(props: { value: string; onChange: (v: string) => void }) {
+export function TagChip(props: { value: string; onChange: (v: string) => void }) {
   const [draft, setDraft] = createSignal('');
   return (
     <Show

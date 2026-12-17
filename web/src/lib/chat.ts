@@ -50,6 +50,10 @@ export interface IssueRef {
 export interface Message {
   id: number;
   channel: string;
+  /** 'system': an issue status change posted into the issue's thread. */
+  kind?: 'message' | 'system';
+  /** Search hits only: the matching text with [start, end) highlight ranges. */
+  match?: { snippet: string; highlights: [number, number][] };
   author: ChatUser;
   body: string;
   parent_id: number | null;
@@ -85,6 +89,11 @@ export interface MessageEdit {
   edited_by: string;
   edited_at: string;
 }
+export interface IssueThread {
+  issue: string;
+  created?: boolean;
+  thread: { channel: Channel; root: Message; replies: Message[]; reply_count: number; has_more_replies: boolean } | null;
+}
 export interface Inbox {
   /** Each mention carries `unread`: whether it's after my read marker in its channel. */
   mentions: (Message & { unread?: boolean })[];
@@ -117,6 +126,8 @@ export const chatApi = {
   inbox: (limit?: number) => api.get<Inbox>('/chat/inbox', { limit }),
   /** Chat messages that mention an issue, newest first. */
   issueMentions: (key: string) => api.get<{ messages: Message[] }>(`/issues/${enc(key)}/chat`).then((r) => r.messages),
+  /** Get or start an issue's one chat thread (in its project's channel). */
+  issueThread: (key: string) => api.post<IssueThread>(`/issues/${enc(key)}/thread`),
   search: (q: string, channel?: string, limit?: number) => api.get<{ messages: Message[] }>('/chat/search', { q, channel, limit }).then((r) => r.messages),
 };
 
@@ -146,8 +157,10 @@ const GROUP_MS = 5 * 60 * 1000;
 export const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString();
 
 /** Whether `cur` starts a new visual group (avatar and name) after `prev`: another author, another day, or > 5 minutes apart. */
-export function startsGroup(prev: Pick<Message, 'author' | 'created_at'> | undefined, cur: Pick<Message, 'author' | 'created_at'>): boolean {
+export function startsGroup(prev: Pick<Message, 'author' | 'created_at' | 'kind'> | undefined, cur: Pick<Message, 'author' | 'created_at' | 'kind'>): boolean {
   if (!prev) return true;
+  // A status change always shows its own header (author, time and the "Status change" label).
+  if ((cur.kind ?? 'message') !== (prev.kind ?? 'message') || cur.kind === 'system') return true;
   if (prev.author.username !== cur.author.username) return true;
   if (!sameDay(prev.created_at, cur.created_at)) return true;
   return Date.parse(cur.created_at) - Date.parse(prev.created_at) > GROUP_MS;

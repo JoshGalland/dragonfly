@@ -1,14 +1,16 @@
-import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, on } from 'solid-js';
+import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, on, onCleanup, type JSX } from 'solid-js';
 import { A, useLocation, useParams } from '@solidjs/router';
 import {
-  Bell, BellOff, Bot, ChevronLeft, GitBranch, History, Link2, Lock, MessageSquare, Paperclip, Pencil, Plus, Repeat, TriangleAlert,
+  Bell, BellOff, Bot, ChevronLeft, GitBranch, History, Link2, Lock, MessagesSquare, Paperclip, Pencil, Plus, Repeat, TriangleAlert,
 } from 'lucide-solid';
 import { createUploads, filesFrom, type Attachment } from '../lib/attachments';
 import { AttachButtons, AttachmentList, UploadTray, createDropTarget } from '../components/Attachments';
 import {
   api, enc, ApiError, LINK_TYPES, NOTE_KINDS, PRIORITIES, REPRODUCIBILITY, RESOLUTIONS, ROLE_LEVEL, SEVERITIES,
-  type IssueDetail, type Note, type Project, type Status,
+  type IssueDetail, type Note, type Project, type Status, type Timeline as TimelineT, type TimelineItem,
 } from '../lib/api';
+import { messageLink, type Message as ChatMessage } from '../lib/chat';
+import { chat } from '../lib/chatStore';
 import { ago, dateTime, label, timeLeft } from '../lib/format';
 import { can, canWrite, isAgent, now, store, toast } from '../lib/store';
 import {
@@ -177,9 +179,8 @@ export function IssueView() {
                     <IssueAttachments issue={it()} onChange={refetch} />
                     <IssueTests issue={it()} />
                     <IssueDocs issue={it()} />
-                    <Notes issue={it()} onAdded={refetch} />
+                    <Timeline issue={it()} onAdded={refetch} />
                     <MentionedInChat issueKey={it().key} />
-                    <HistoryList issue={it()} />
                   </div>
                   <aside class="flex min-w-0 flex-col gap-6" aria-label="Details">
                     <Details issue={it()} />
@@ -463,7 +464,165 @@ function IssueAttachments(props: { issue: IssueDetail; onChange: () => void }) {
   );
 }
 
-function Notes(props: { issue: IssueDetail; onAdded: () => void }) {
+/**
+ * The issue's timeline: notes, field changes, test runs, docs and its chat thread's messages in time order (newest
+ * 100 first, earlier ones on request), with the note composer below.
+ */
+function Timeline(props: { issue: IssueDetail; onAdded: () => void }) {
+  const [older, setOlder] = createSignal<TimelineItem[]>([]);
+  const [olderCursor, setOlderCursor] = createSignal<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = createSignal(false);
+  const [bump, setBump] = createSignal(0);
+  const [firstRes, { refetch: reload }] = createResource(
+    () => ({ key: props.issue.key, updated: props.issue.updated_at, bump: bump() }),
+    (k) => api.get<TimelineT>(`/issues/${enc(k.key)}/timeline`, { order: 'desc', limit: 100 }),
+  );
+  const first = safe(firstRes);
+  createEffect(
+    on(first, (r) => {
+      setOlder([]);
+      setOlderCursor(r?.next_cursor ?? null);
+    }),
+  );
+  const items = createMemo(() => [...(first.latest?.items ?? []), ...older()].reverse());
+  const loadOlder = async () => {
+    const c = olderCursor();
+    if (!c) return;
+    setLoadingOlder(true);
+    try {
+      const r = await api.get<TimelineT>(`/issues/${enc(props.issue.key)}/timeline`, { order: 'desc', limit: 100, cursor: c });
+      setOlder((o) => [...o, ...r.items]);
+      setOlderCursor(r.next_cursor);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), 'error');
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+  // Live: a message in this issue's thread (or naming the issue) refreshes the timeline.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const off = chat.onMessage((m) => {
+    const roots = new Set(items().filter((x) => x.message && !x.message.parent_id).map((x) => x.message!.id));
+    if ((m.parent_id && roots.has(m.parent_id)) || m.issue_refs.includes(props.issue.key)) {
+      clearTimeout(timer);
+      timer = setTimeout(() => setBump((n) => n + 1), 300);
+    }
+  });
+  onCleanup(() => {
+    off();
+    clearTimeout(timer);
+  });
+  return (
+    <section aria-labelledby="timeline-h" class="flex flex-col gap-3">
+      <h2 id="timeline-h" class="flex items-center gap-2 px-1 text-[17px] font-semibold">
+        <History class="size-4.5 text-ink-3" aria-hidden="true" />
+        Timeline <span class="text-ink-3 tabular-nums">{first.latest?.total ?? ''}</span>
+      </h2>
+      <Show when={first.error}>
+        <ErrorBox error={first.error} action={<Button size="sm" onClick={() => void reload()}>Try again</Button>} />
+      </Show>
+      <Show when={olderCursor()}>
+        <div class="flex justify-center">
+          <Button size="sm" busy={loadingOlder()} onClick={() => void loadOlder()}>
+            Show earlier activity
+          </Button>
+        </div>
+      </Show>
+      <Show
+        when={items().length}
+        fallback={<p class="px-1 text-[15px] text-ink-3">{first.loading ? 'Loading…' : 'Nothing yet. Notes, changes, test runs and chat about this issue show up here.'}</p>}
+      >
+        <ol class="flex flex-col gap-3" aria-label="Timeline">
+          <For each={items()}>{(x) => <TimelineEntry item={x} project={props.issue.project} onChange={props.onAdded} />}</For>
+        </ol>
+      </Show>
+      <NoteComposer issue={props.issue} onAdded={props.onAdded} />
+    </section>
+  );
+}
+
+/** One timeline entry: a note or a chat message as a card, anything else as a compact line. */
+function TimelineEntry(props: { item: TimelineItem; project: string; onChange: () => void }) {
+  const x = () => props.item;
+  const line = (who: string, text: JSX.Element) => (
+    <li class="flex gap-3 px-1 text-sm" data-timeline={x().type}>
+      <span class="flex w-9 shrink-0 justify-center pt-1.5" aria-hidden="true">
+        <span class="size-1.5 rounded-full bg-line-strong" />
+      </span>
+      <p class="min-w-0 flex-1 text-ink-2">
+        <span class="font-medium text-ink">{who}</span> {text}
+      </p>
+      <span class="shrink-0 text-xs text-ink-3" title={dateTime(x().at)}>
+        {ago(x().at, now())}
+      </span>
+    </li>
+  );
+  return (
+    <Switch>
+      <Match when={x().note}>{(n) => <NoteItem note={n()} project={props.project} onChange={props.onChange} />}</Match>
+      <Match when={x().event}>{(e) => line(e().actor, describeEvent(e()))}</Match>
+      <Match when={x().test_run}>
+        {(r) =>
+          line(
+            r().run_by,
+            <>
+              recorded a {r().result === 'pass' ? 'passing' : r().result === 'fail' ? 'failing' : 'skipped'} run of “{r().test}”
+              <Show when={r().commit_sha}>
+                {' '}at <span class="font-mono text-xs">{r().commit_sha!.slice(0, 10)}</span>
+              </Show>
+            </>,
+          )
+        }
+      </Match>
+      <Match when={x().doc}>
+        {(d) =>
+          line(
+            d().added_by,
+            <>
+              linked documentation{' '}
+              <Show when={d().url} fallback={<span class="font-medium text-ink">“{d().title}”</span>}>
+                <a href={d().url!} target="_blank" rel="noopener noreferrer" class="font-medium text-accent-text hover:underline">
+                  {d().title}
+                </a>
+              </Show>
+            </>,
+          )
+        }
+      </Match>
+      <Match when={x().message?.kind === 'system' && x().message}>
+        {(m) => line(m().author.username, <>in chat: {m().body}</>)}
+      </Match>
+      <Match when={x().message}>{(m) => <ChatEntry m={m()} />}</Match>
+    </Switch>
+  );
+}
+
+function ChatEntry(props: { m: ChatMessage }) {
+  const m = () => props.m;
+  return (
+    <li class="flex gap-3" data-timeline="message">
+      <Avatar name={m().author.username} agent={m().author.kind === 'agent'} size="md" />
+      <div class="min-w-0 flex-1 rounded-2xl bg-accent-soft/40 px-4 py-3 ring-1 ring-line">
+        <div class="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          <span class="font-semibold text-ink">{m().author.display_name || m().author.username}</span>
+          <A href={messageLink(m())} class="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline">
+            <MessagesSquare class="size-3" aria-hidden="true" />
+            {m().parent_id ? `Reply in #${m().channel}` : `Thread in #${m().channel}`}
+          </A>
+          <span class="ml-auto text-xs text-ink-3" title={dateTime(m().created_at)}>
+            {ago(m().created_at, now())}
+          </span>
+        </div>
+        <Show when={m().body.trim()}>
+          <Markdown text={m().body} />
+        </Show>
+        <AttachmentList items={m().attachments} />
+      </div>
+    </li>
+  );
+}
+
+function NoteComposer(props: { issue: IssueDetail; onAdded: () => void }) {
   const [body, setBody] = createSignal('');
   const [kind, setKind] = createSignal<string>('comment');
   const [priv, setPriv] = createSignal(false);
@@ -505,16 +664,7 @@ function Notes(props: { issue: IssueDetail; onAdded: () => void }) {
     }
   };
   return (
-    <section aria-labelledby="notes-h" class="flex flex-col gap-3">
-      <h2 id="notes-h" class="flex items-center gap-2 px-1 text-[17px] font-semibold">
-        <MessageSquare class="size-4.5 text-ink-3" aria-hidden="true" />
-        Notes <span class="text-ink-3 tabular-nums">{props.issue.notes.length}</span>
-      </h2>
-      <Show when={props.issue.notes.length} fallback={<p class="px-1 text-[15px] text-ink-3">No notes yet. Agents post analysis, fixes and handoffs here.</p>}>
-        <ol class="flex flex-col gap-3">
-          <For each={props.issue.notes}>{(n) => <NoteItem note={n} project={props.issue.project} onChange={props.onAdded} />}</For>
-        </ol>
-      </Show>
+    <>
       <Show when={canNote()}>
         <form onSubmit={submit} class={cx('mt-1 rounded-2xl bg-surface p-3 shadow-card ring-1 ring-line', drop.over() && 'ring-2 ring-accent')} {...drop.handlers}>
           <div class="mb-2 flex items-center gap-2">
@@ -587,7 +737,7 @@ function Notes(props: { issue: IssueDetail; onAdded: () => void }) {
           </div>
         </form>
       </Show>
-    </section>
+    </>
   );
 }
 
@@ -626,34 +776,6 @@ function describeEvent(e: IssueDetail['history'][number]): string {
   }
 }
 
-function HistoryList(props: { issue: IssueDetail }) {
-  return (
-    <details class="group rounded-2xl bg-surface shadow-card ring-1 ring-line">
-      <summary class="flex cursor-pointer list-none items-center gap-2 rounded-2xl px-4 py-3 text-[15px] font-medium select-none [&::-webkit-details-marker]:hidden">
-        <History class="size-4.5 text-ink-3" aria-hidden="true" />
-        History
-        <span class="text-ink-3 tabular-nums">{props.issue.history.length}</span>
-        <span class="ml-auto text-sm font-normal text-accent-text group-open:hidden">Show</span>
-        <span class="ml-auto hidden text-sm font-normal text-accent-text group-open:inline">Hide</span>
-      </summary>
-      <ol class="border-t border-line px-4 py-2">
-        <For each={[...props.issue.history].reverse()}>
-          {(e) => (
-            <li class="flex gap-3 py-2 text-sm">
-              <span class="mt-1.5 size-1.5 shrink-0 rounded-full bg-line-strong" aria-hidden="true" />
-              <p class="min-w-0 flex-1 text-ink-2">
-                <span class="font-medium text-ink">{e.actor}</span> {describeEvent(e)}
-              </p>
-              <span class="shrink-0 text-xs text-ink-3" title={dateTime(e.at)}>
-                {ago(e.at, now())}
-              </span>
-            </li>
-          )}
-        </For>
-      </ol>
-    </details>
-  );
-}
 
 function Tags(props: { issue: IssueDetail; onChange: (d: IssueDetail) => void }) {
   const [draft, setDraft] = createSignal('');

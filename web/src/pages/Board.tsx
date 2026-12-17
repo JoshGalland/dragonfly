@@ -1,18 +1,37 @@
-import { For, Show, createMemo, createResource, createSignal } from 'solid-js';
+import { For, Show, createMemo, createResource, createSignal, type JSX } from 'solid-js';
 import { A, useSearchParams } from '@solidjs/router';
-import { GripVertical, Inbox } from 'lucide-solid';
+import { Ban, CircleCheck, Clock, GripVertical, Hourglass, Inbox } from 'lucide-solid';
 import { api, ApiError, BOARD_STATUSES, enc, type Issue, type SearchResult, type Status } from '../lib/api';
-import { label } from '../lib/format';
+import { dateTime, label, shortAge } from '../lib/format';
+import { TagChip } from './Issues';
 import { canWrite, isAgent, now, store, toast } from '../lib/store';
 import { Avatar, ClaimBadge, EmptyState, ErrorBox, PageHeader, PriorityBadge, SelectChip, SeverityBadge, Spinner, cx, statusDot } from '../components/ui';
 import { Occurrences } from '../components/IssueRow';
 import { safe } from '../lib/resource';
 
+type BoardParams = {
+  project?: string; col?: string; tag?: string; handler?: string; kind?: string; blocked?: string; waiting?: string; done?: string;
+};
+const OPEN_COLUMNS = BOARD_STATUSES.filter((s) => s !== 'resolved' && s !== 'closed');
+
+/**
+ * Triage board. Filters live in the URL (?project, tag, handler, kind=human|agent, blocked=1, waiting=1, done=1), so a
+ * filtered board survives a reload and can be shared. Resolved and closed are hidden unless done=1.
+ */
 export function Board() {
-  const [params, setParams] = useSearchParams<{ project?: string; col?: string }>();
+  const [params, setParams] = useSearchParams<BoardParams>();
+  const showDone = () => params.done === '1';
+  const columns = () => (showDone() ? BOARD_STATUSES : OPEN_COLUMNS);
   const [issuesRes, { refetch, mutate }] = createResource(
-    () => ({ project: params.project || undefined }),
-    (q) => api.get<SearchResult>('/issues', { ...q, status: [...BOARD_STATUSES], limit: 200, sort: 'priority' }),
+    () => ({
+      project: params.project || undefined,
+      tag: params.tag || undefined,
+      handler: params.handler || undefined,
+      handler_kind: params.kind === 'human' || params.kind === 'agent' ? params.kind : undefined,
+      blocked: params.blocked === '1' ? true : undefined,
+      status: params.waiting === '1' ? ['feedback'] : [...columns()],
+    }),
+    (q) => api.get<SearchResult>('/issues', { ...q, limit: 200, sort: 'priority' }),
   );
   const issues = safe(issuesRes);
   const byStatus = createMemo(() => {
@@ -23,7 +42,7 @@ export function Board() {
   const [dragging, setDragging] = createSignal<Issue | null>(null);
   const [over, setOver] = createSignal<Status | null>(null);
   const [moving, setMoving] = createSignal<string | null>(null);
-  const phoneCol = () => ((BOARD_STATUSES as readonly string[]).includes(params.col ?? "") ? (params.col as Status) : 'new');
+  const phoneCol = () => ((columns() as readonly string[]).includes(params.col ?? '') ? (params.col as Status) : 'new');
 
   const move = async (issue: Issue, to: Status) => {
     if (issue.status === to) return;
@@ -34,7 +53,7 @@ export function Board() {
     setMoving(issue.key);
     // Optimistic: show the card in its new column straight away.
     const before = issues.latest;
-    if (before) mutate({ ...before, issues: before.issues.map((i) => (i.key === issue.key ? { ...i, status: to } : i)) });
+    if (before) mutate({ ...before, issues: before.issues.map((i) => (i.key === issue.key ? { ...i, status: to, status_changed_at: new Date().toISOString() } : i)) });
     try {
       await api.post(`/issues/${enc(issue.key)}/transition`, { status: to, expected_revision: issue.revision });
       toast(`${issue.key} moved to ${label(to)}`);
@@ -49,19 +68,64 @@ export function Board() {
   };
 
   const projectOpts = () => [{ value: '', label: 'All projects' }, ...(store.projects() ?? []).map((p) => ({ value: p.key, label: `${p.key} · ${p.name}` }))];
+  const filtersActive = () => !!(params.project || params.tag || params.handler || params.kind || params.blocked || params.waiting);
+  const clearFilters = () => setParams({ project: undefined, tag: undefined, handler: undefined, kind: undefined, blocked: undefined, waiting: undefined });
+  const toggle = (key: 'blocked' | 'waiting' | 'done') => setParams({ [key]: params[key] === '1' ? undefined : '1' });
+  const subtitle = () => {
+    const r = issues.latest;
+    if (!r) return ' ';
+    const what = showDone() ? 'issues' : 'open issues';
+    return `${r.total} ${r.total === 1 ? what.replace(/s$/, '') : what}${params.project ? ` in ${params.project}` : ''}${filtersActive() ? ' match these filters' : ''}`;
+  };
 
   return (
     <div class="animate-page">
-      <PageHeader title="Board" subtitle={issues.latest ? `${issues.latest.total} open or resolved${params.project ? ` in ${params.project}` : ''}` : ' '}>
-        <div class="mt-3 flex items-center gap-2">
+      <PageHeader title="Board" subtitle={subtitle()}>
+        <div class="-mx-4 mt-3 flex items-center gap-2 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0" role="group" aria-label="Board filters">
           <SelectChip label="Project" value={params.project ?? ''} options={projectOpts()} onChange={(v) => setParams({ project: v || undefined })} />
+          <SelectChip
+            label="Handler"
+            value={params.handler ?? ''}
+            options={[
+              { value: '', label: 'Anyone' },
+              { value: 'me', label: 'Assigned to me' },
+              { value: 'none', label: 'Unassigned' },
+              ...(store.users() ?? []).map((u) => ({ value: u.username, label: u.username })),
+            ]}
+            onChange={(v) => setParams({ handler: v || undefined })}
+          />
+          <SelectChip
+            label="People or agents"
+            value={params.kind ?? ''}
+            options={[
+              { value: '', label: 'People and agents' },
+              { value: 'human', label: 'Handled by people' },
+              { value: 'agent', label: 'Handled by agents' },
+            ]}
+            onChange={(v) => setParams({ kind: v || undefined })}
+          />
+          <TagChip value={params.tag ?? ''} onChange={(v) => setParams({ tag: v || undefined })} />
+          <ToggleChip pressed={params.blocked === '1'} onClick={() => toggle('blocked')} icon={<Ban class="size-3.5" aria-hidden="true" />}>
+            Blocked
+          </ToggleChip>
+          <ToggleChip pressed={params.waiting === '1'} onClick={() => toggle('waiting')} icon={<Hourglass class="size-3.5" aria-hidden="true" />}>
+            Waiting on a person
+          </ToggleChip>
+          <ToggleChip pressed={showDone()} onClick={() => toggle('done')} icon={<CircleCheck class="size-3.5" aria-hidden="true" />}>
+            Show resolved and closed
+          </ToggleChip>
+          <Show when={filtersActive()}>
+            <button type="button" onClick={clearFilters} class="h-8 shrink-0 rounded-full px-3 text-[13px] font-medium text-accent-text hover:bg-accent-soft">
+              Clear
+            </button>
+          </Show>
           <Show when={issues.loading}>
-            <Spinner class="size-4 text-ink-3" />
+            <Spinner class="size-4 shrink-0 text-ink-3" />
           </Show>
         </div>
         {/* Phone: pick a column instead of dragging */}
         <div class="-mx-4 mt-3 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] lg:hidden" role="tablist" aria-label="Status column">
-          <For each={BOARD_STATUSES}>
+          <For each={columns()}>
             {(s) => (
               <button
                 type="button"
@@ -99,7 +163,7 @@ export function Board() {
 
         {/* Desktop: all columns, drag cards between them */}
         <div class="mt-5 hidden gap-3 overflow-x-auto pb-4 lg:grid lg:auto-cols-[minmax(176px,1fr)] lg:grid-flow-col">
-          <For each={BOARD_STATUSES}>
+          <For each={columns()}>
             {(s) => {
               const allowed = () => !!dragging() && dragging()!.status !== s && dragging()!.allowed_transitions.includes(s);
               return (
@@ -196,6 +260,19 @@ function Card(props: {
         </Show>
       </div>
       <div class="mt-2 flex flex-wrap items-center gap-1">
+        <Show when={i().status_changed_at}>
+          {(at) => (
+            <span
+              class="inline-flex h-6 items-center gap-1 rounded-full bg-fill px-2 text-xs font-medium text-ink-2 tabular-nums"
+              title={`${label(i().status)} since ${dateTime(at())}`}
+              data-age
+            >
+              <Clock class="size-3" aria-hidden="true" />
+              <span class="sr-only">In {label(i().status)} for </span>
+              {shortAge(at(), now())}
+            </span>
+          )}
+        </Show>
         <SeverityBadge severity={i().severity} quiet />
         <PriorityBadge priority={i().priority} withLabel={false} />
         <Occurrences n={i().occurrences} />
@@ -223,5 +300,23 @@ function Card(props: {
         </Show>
       </div>
     </article>
+  );
+}
+
+function ToggleChip(props: { pressed: boolean; onClick: () => void; icon?: JSX.Element; children: JSX.Element }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={props.pressed}
+      onClick={() => props.onClick()}
+      class={cx(
+        'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium whitespace-nowrap transition-colors',
+        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
+        props.pressed ? 'bg-accent-soft text-accent-text' : 'bg-surface text-ink-2 ring-1 ring-line hover:bg-fill',
+      )}
+    >
+      {props.icon}
+      {props.children}
+    </button>
   );
 }

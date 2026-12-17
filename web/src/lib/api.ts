@@ -4,7 +4,7 @@ import type { Attachment } from './attachments';
 
 export const STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'resolved', 'closed'] as const;
 export const OPEN_STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned'] as const;
-export const BOARD_STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'resolved'] as const;
+export const BOARD_STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'resolved', 'closed'] as const;
 export const SEVERITIES = ['feature', 'trivial', 'text', 'tweak', 'minor', 'major', 'crash', 'block'] as const;
 export const PRIORITIES = ['none', 'low', 'normal', 'high', 'urgent', 'immediate'] as const;
 export const REPRODUCIBILITY = ['always', 'sometimes', 'random', 'have_not_tried', 'unable_to_duplicate', 'not_applicable'] as const;
@@ -61,6 +61,10 @@ export interface Issue {
   commit_sha: string | null;
   branch: string | null;
   claim: { holder: string; expires_at: string } | null;
+  /** Whether the handler is a person or an agent (null when unassigned). */
+  handler_kind?: 'human' | 'agent' | null;
+  /** When the issue entered its current status. */
+  status_changed_at?: string;
   revision: number;
   verification: Verification;
   allowed_transitions: Status[];
@@ -154,8 +158,32 @@ export interface IssueDetail extends Issue {
   tests: IssueTest[];
   docs: IssueDoc[];
 }
+/** Where a full-text search matched: plain text with [start, end) highlight ranges. */
+export interface SearchMatch {
+  field: 'summary' | 'description' | 'steps' | 'expected' | 'actual' | 'note';
+  snippet: string;
+  highlights: [number, number][];
+  /** Highlight ranges in the summary. */
+  summary: [number, number][];
+  note_id?: number;
+}
+export interface TimelineItem {
+  type: 'note' | 'event' | 'test_run' | 'doc' | 'message';
+  at: string;
+  note?: Note;
+  event?: DfEvent;
+  test_run?: { id: number; test: string; kind: string; result: TestResult; commit_sha: string | null; run_by: string; run_at: string };
+  doc?: IssueDoc;
+  message?: import('./chat').Message;
+}
+export interface Timeline {
+  issue: string;
+  items: TimelineItem[];
+  total: number;
+  next_cursor: string | null;
+}
 export interface SearchResult {
-  issues: Issue[];
+  issues: (Issue & { match?: SearchMatch })[];
   total: number;
   next_offset: number | null;
 }
