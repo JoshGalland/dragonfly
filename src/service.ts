@@ -461,7 +461,7 @@ export class Service {
     const u = this.userByName(name === 'me' ? actor.username : name);
     const asActor: Actor = { id: u.id, username: u.username, kind: u.kind, isAdmin: !!u.is_admin, scopes: ['read'], via: 'token' };
     if (this.roleOn(asActor, p.id) < ROLES.developer)
-      throw invalid('handler', `${u.username} can't be assigned issues in ${p.key}`, 'Handlers need the developer role on the project.');
+      throw invalid('handler', `${u.username} lacks the developer role needed to handle issues in ${p.key}`, 'Handlers need the developer role on the project.');
     return u.id as number;
   }
 

@@ -1,4 +1,4 @@
-// Issue vocabularies, taken from MantisBT's config_defaults_inc.php enums (snake_case values).
+// Issue vocabularies (snake_case values), modelled on MantisBT's field values.
 
 export const STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'resolved', 'closed'] as const;
 export const SEVERITIES = ['feature', 'trivial', 'text', 'tweak', 'minor', 'major', 'crash', 'block'] as const;

@@ -1,29 +1,29 @@
 # Dragonfly: plan
 
-An agent-first defect tracker for many projects, rebuilt in Node/TypeScript from the core of MantisBT (`~/github/mantisbt`). Agents are the main users: they file, deduplicate, claim, fix and close issues through an API and an MCP server. Humans triage and watch through a web UI.
+An agent-first defect tracker for many projects, written from scratch in Node/TypeScript and modelled on MantisBT's feature set. Agents are the main users: they file, deduplicate, claim, fix and close issues through an API and an MCP server. Humans triage and watch through a web UI.
 
 - First user: a mobile messaging app's agents (project `YT` in the examples and tests; subprojects per platform as needed).
 - Runs as one Docker container (Node and SQLite), typically behind a reverse proxy with TLS.
 - The API searches, creates and updates; **it never deletes**. No DELETE routes, no delete tools; claims lapse or are released, tokens are revoked, issues are closed.
 
-## What we keep from MantisBT
+## What Dragonfly models on MantisBT
 
-| MantisBT feature | Source | Dragonfly |
-|---|---|---|
-| Projects and subprojects | `project_api.php`, `project_hierarchy_api.php` | Projects with an optional parent; key prefix per project (`WEB-42`) |
-| Categories and versions | `category_api.php`, `version_api.php` | Per project; versions carry `released` and `target` flags for roadmap and changelog |
-| Issue fields | `bug_api.php`, `config_defaults_inc.php` enums | Status, severity, priority, reproducibility, resolution, handler, target/fixed version, category, summary, description, steps, expected/actual, environment |
-| Status workflow | `workflow_api.php`, `$g_status_enum_workflow` | `new → feedback / acknowledged / confirmed → assigned → resolved → closed`, reopen from resolved/closed; enforced on the server, the allowed next states are returned with every issue |
-| Notes, private notes | `bugnote_api.php` | Notes with `visibility: public | private` and a `kind` (comment, analysis, fix, handoff) |
-| Relationships | `relationship_api.php` (`BUG_DUPLICATE`, `BUG_RELATED`, `BUG_DEPENDANT`, `BUG_BLOCKS`) | `duplicate_of`, `related_to`, `parent_of`, `blocks`; reverse side derived |
-| History | `history_api.php` | Append-only event log per field change, also the global feed |
-| Monitoring | `bug_monitor_*` | Watchers per issue |
-| Tags | `tag_api.php` | Free tags per issue |
-| Access levels | `$g_access_levels_enum_string` | Per-project role: viewer, reporter, updater, developer, manager; global admin |
-| API tokens | `api_token_api.php` | Hashed bearer tokens with scopes and expiry |
-| Filters and saved queries | `filter_api.php` | Query parameters plus saved named queries |
-| Roadmap and changelog | `roadmap_page.php`, `changelog_page.php` | Generated per project version from resolved issues |
-| Summary page | `summary_api.php` | Counts by status, severity, project and handler |
+| MantisBT feature | Dragonfly |
+|---|---|
+| Projects and subprojects | Projects with an optional parent; key prefix per project (`WEB-42`) |
+| Categories and versions | Per project; versions carry `released` and `target` flags for roadmap and changelog |
+| Issue fields | Status, severity, priority, reproducibility, resolution, handler, target/fixed version, category, summary, description, steps, expected/actual, environment |
+| Status workflow | `new → feedback / acknowledged / confirmed → assigned → resolved → closed`, reopen from resolved/closed; enforced on the server, the allowed next states are returned with every issue |
+| Notes, private notes | Notes with `visibility: public |
+| Relationships | `duplicate_of`, `related_to`, `parent_of`, `blocks`; reverse side derived |
+| History | Append-only event log per field change, also the global feed |
+| Monitoring | Watchers per issue |
+| Tags | Free tags per issue |
+| Access levels | Per-project role: viewer, reporter, updater, developer, manager; global admin |
+| API tokens | Hashed bearer tokens with scopes and expiry |
+| Filters and saved queries | Query parameters plus saved named queries |
+| Roadmap and changelog | Generated per project version from resolved issues |
+| Summary page | Counts by status, severity, project and handler |
 
 Not carried over: sponsorship, news, wiki, billing/time tracking, RSS, graphviz graphs, LDAP, plugin system, Excel/Word export, revisions UI, profiles. Custom fields and attachments are milestone 3.
 

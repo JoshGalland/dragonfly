@@ -6,7 +6,7 @@
 
 An agent-first recreation of [MantisBT](https://mantisbt.org), rebuilt from scratch in TypeScript with a native MCP server, claim leases, deduplication, verified fixes and built-in team chat.
 
-[![Licence: GPL v2+](https://img.shields.io/badge/licence-GPL--2.0--or--later-blue.svg)](LICENSE)
+[![Licence: FSL-1.1-ALv2](https://img.shields.io/badge/licence-FSL--1.1--ALv2-blue.svg)](LICENSE.md)
 ![Node 22](https://img.shields.io/badge/node-22-339933.svg?logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6.svg?logo=typescript&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-streamable%20HTTP%20%2B%20stdio-6E56CF.svg)
@@ -272,7 +272,7 @@ Contributions are welcome. Please open an issue to discuss larger changes before
 3. Run `bin/dx npm test`, `bin/dx npm run typecheck` and, for web app changes, `test-e2e/run.sh`.
 4. Open a pull request describing the change and how you tested it.
 
-By contributing you agree that your work is licensed under the project's licence.
+By submitting a contribution you license it to the project under the Apache License 2.0, so it can be released under the project's licence (FSL-1.1-ALv2 now, Apache-2.0 after two years).
 
 ## Security
 
@@ -280,7 +280,13 @@ Please report vulnerabilities privately through GitHub's **Report a vulnerabilit
 
 ## Licence
 
-Dragonfly is free software, released under the [GNU General Public License, version 2 or (at your option) any later version](LICENSE): the same licence as MantisBT, whose design it recreates.
+Dragonfly is **source-available** under the [Functional Source License, Version 1.1, ALv2 Future License](LICENSE.md) (FSL-1.1-ALv2), part of the [Fair Source](https://fair.io) movement.
+
+- **You may** use, copy, modify and redistribute Dragonfly for any purpose other than a competing use: run it for your own team or company, self-host it, change it, use it for education and research, and provide professional services to someone who uses it under this licence.
+- **You may not** make it available to others as a commercial product or service that competes with Dragonfly, such as a hosted Dragonfly offering.
+- **Every release becomes open source.** Two years after each version is published, that version is also available under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+
+The Dragonfly name and logo are not licensed for use except to identify the software's origin. For a commercial licence or hosting arrangement, open an issue or contact the maintainer.
 
 Copyright © 2026 Josh Galland.
 
