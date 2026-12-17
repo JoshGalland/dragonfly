@@ -2,7 +2,7 @@ import { For, Match, Show, Switch, createEffect, createMemo, createResource, cre
 import { A, useLocation, useParams } from '@solidjs/router';
 import {
   Bell, BellOff, Bot, ChevronLeft, CircleDashed, GitBranch, History, Link2, ListChecks, Lock, MessagesSquare, Paperclip, Pencil, Plus, Repeat,
-  ScanEye, TriangleAlert,
+  ScanEye, TriangleAlert, X,
 } from 'lucide-solid';
 import { createUploads, filesFrom, type Attachment } from '../lib/attachments';
 import { AttachButtons, AttachmentList, UploadTray, createDropTarget } from '../components/Attachments';
@@ -16,9 +16,11 @@ import { ago, dateTime, label, timeLeft } from '../lib/format';
 import { can, canWrite, isAgent, now, store, toast } from '../lib/store';
 import {
   Avatar, Button, ErrorBox, Field, Group, Input, PageHeader, PriorityBadge, Row, Segmented, Select, SeverityBadge, Sheet, Skeleton,
-  StatusPill, Tag, TextArea, cx, opts, statusDot,
+  StatusPill, TextArea, cx, opts, statusDot,
 } from '../components/ui';
 import { Markdown } from '../components/Markdown';
+import { InlineLine, InlineMarkdown, InlineSelectRow, isRevisionConflict, type EditCtx } from '../components/InlineEdit';
+import { applyTagOp, normalizeTag } from '../lib/inlineEdit';
 import { Occurrences } from '../components/IssueRow';
 import { IssueTests, testEventText } from '../components/IssueTests';
 import { IssueDocs } from '../components/IssueDocs';
@@ -39,7 +41,7 @@ export function IssueView() {
   );
   const project = safe(projectRes);
 
-  const [sheet, setSheet] = createSignal<null | 'status' | 'edit' | 'link' | 'request-review' | 'review'>(null);
+  const [sheet, setSheet] = createSignal<null | 'status' | 'link' | 'request-review' | 'review'>(null);
   const [nextStatus, setNextStatus] = createSignal<Status | null>(null);
 
   const i = () => issue.latest;
@@ -67,6 +69,17 @@ export function IssueView() {
   /** Warnings on a successful change: say what to do next. */
   const showWarnings = (d: IssueDetail) => {
     for (const w of d.warnings ?? []) toast(w.code.startsWith('WIP') ? `${w.message}.` : `${w.message}. Record the test that proves the fix.`, 'info');
+  };
+
+  /** Fields edit in place for people whose role on the project allows updates (and whose token can write). */
+  const canEdit = () => !!i() && can(i()!.project, 'updater');
+  const edit: EditCtx = {
+    issue: () => i()!,
+    onSaved: (d) => {
+      mutate(d);
+      showWarnings(d);
+    },
+    onFresh: (d) => mutate(d),
   };
 
   const release = async () => {
@@ -102,7 +115,9 @@ export function IssueView() {
                 back={<BackLink />}
                 title={<span class="font-mono text-[22px] text-ink-3 sm:text-2xl">{it().key}</span>}
               >
-                <h2 class="mt-1 text-[22px] leading-snug font-bold tracking-tight text-balance sm:text-[26px]">{it().summary}</h2>
+                <InlineLine ctx={edit} field="summary" name="summary" canEdit={canEdit()} minLength={3} maxLength={255} viewClass="mt-1">
+                  <h2 class="min-w-0 text-[22px] leading-snug font-bold tracking-tight text-balance sm:text-[26px]">{it().summary}</h2>
+                </InlineLine>
                 <div class="mt-3 flex flex-wrap items-center gap-2">
                   <StatusPill status={it().status} />
                   <Show when={it().resolution !== 'open'}>
@@ -140,9 +155,6 @@ export function IssueView() {
                     <DiscussInChat issueKey={it().key} project={it().project} />
                   </Show>
                   <Show when={can(it().project, 'updater')}>
-                    <Button size="sm" icon={<Pencil class="size-3.5" aria-hidden="true" />} onClick={() => setSheet('edit')}>
-                      Edit
-                    </Button>
                     <Button size="sm" icon={<Link2 class="size-3.5" aria-hidden="true" />} onClick={() => setSheet('link')}>
                       Link
                     </Button>
@@ -218,7 +230,7 @@ export function IssueView() {
 
                 <div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
                   <div class="flex min-w-0 flex-col gap-6">
-                    <Body issue={it()} />
+                    <Body issue={it()} ctx={edit} canEdit={canEdit()} />
                     <IssueAttachments issue={it()} onChange={refetch} />
                     <IssueTests issue={it()} />
                     <IssueDocs issue={it()} />
@@ -227,7 +239,20 @@ export function IssueView() {
                   </div>
                   <aside class="flex min-w-0 flex-col gap-6" aria-label="Details">
                     <Readiness issue={it()} />
-                    <Details issue={it()} />
+                    <Details
+                      issue={it()}
+                      project={project()}
+                      ctx={edit}
+                      canEdit={canEdit()}
+                      onStatus={
+                        canWrite() && it().allowed_transitions.length
+                          ? () => {
+                              setNextStatus(null);
+                              setSheet('status');
+                            }
+                          : undefined
+                      }
+                    />
                     <Show when={it().environment && Object.keys(it().environment!).length}>
                       <Group title="Environment">
                         <For each={Object.entries(it().environment!)}>
@@ -235,7 +260,7 @@ export function IssueView() {
                         </For>
                       </Group>
                     </Show>
-                    <Tags issue={it()} onChange={mutate} />
+                    <Tags issue={it()} ctx={edit} canEdit={canEdit()} />
                     <Links issue={it()} onAdd={() => setSheet('link')} />
                     <Group title="Watchers">
                       <Show when={it().watchers.length} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">Nobody yet</p>}>
@@ -284,18 +309,6 @@ export function IssueView() {
                 }}
                 onReload={refetch}
               />
-              <EditSheet
-                open={sheet() === 'edit'}
-                issue={it()}
-                project={project()}
-                onClose={() => setSheet(null)}
-                onDone={(d) => {
-                  mutate(d);
-                  setSheet(null);
-                  toast('Changes saved');
-                }}
-                onReload={refetch}
-              />
               <LinkSheet
                 open={sheet() === 'link'}
                 issue={it()}
@@ -331,29 +344,68 @@ function BackLink() {
   );
 }
 
-function Body(props: { issue: IssueDetail }) {
-  const sections = () =>
-    [
-      ['Description', props.issue.description],
-      ['Acceptance criteria', props.issue.acceptance_criteria],
-      ['Steps to reproduce', props.issue.steps],
-      ['Expected', props.issue.expected],
-      ['Actual', props.issue.actual],
-    ].filter(([, v]) => v && v.trim()) as [string, string][];
+const BODY_FIELDS = [
+  { field: 'description', title: 'Description' },
+  {
+    field: 'acceptance_criteria',
+    title: 'Acceptance criteria',
+    hint: 'A checklist of what must be true for this to be done, e.g. “- [ ] Calls survive 30 s idle”. Needed for the issue to be Ready.',
+  },
+  { field: 'steps', title: 'Steps to reproduce' },
+  { field: 'expected', title: 'Expected' },
+  { field: 'actual', title: 'Actual' },
+] as const;
+
+/** The issue's Markdown fields. Empty ones are hidden, and offered as "Add …" buttons to people who can edit. */
+function Body(props: { issue: IssueDetail; ctx: EditCtx; canEdit: boolean }) {
+  const [editing, setEditing] = createSignal<string[]>([]);
+  const value = (f: string) => ((props.issue as unknown as Record<string, string | null>)[f] ?? '').trim();
+  const isEditing = (f: string) => editing().includes(f);
+  const setFieldEditing = (f: string) => (on: boolean) => setEditing((e) => (on ? (e.includes(f) ? e : [...e, f]) : e.filter((x) => x !== f)));
+  const shown = (f: string) => !!value(f) || isEditing(f);
+  const missing = () => BODY_FIELDS.filter((f) => !shown(f.field));
   return (
     <Show
-      when={sections().length}
+      when={BODY_FIELDS.some((f) => shown(f.field)) || props.canEdit}
       fallback={<p class="rounded-2xl bg-surface px-4 py-4 text-[15px] text-ink-3 ring-1 ring-line">No description yet.</p>}
     >
       <div class="rounded-2xl bg-surface px-4 py-1 shadow-card ring-1 ring-line sm:px-5">
-        <For each={sections()}>
-          {([title, text]) => (
-            <section class="border-b border-line py-4 last:border-0">
-              <h3 class="mb-1.5 text-[13px] font-semibold tracking-wide text-ink-3 uppercase">{title}</h3>
-              <Markdown text={text} />
-            </section>
+        <For each={BODY_FIELDS}>
+          {(f) => (
+            <Show when={shown(f.field)}>
+              <InlineMarkdown
+                ctx={props.ctx}
+                field={f.field}
+                title={f.title}
+                hint={'hint' in f ? f.hint : undefined}
+                canEdit={props.canEdit}
+                editing={isEditing(f.field)}
+                setEditing={setFieldEditing(f.field)}
+              />
+            </Show>
           )}
         </For>
+        <Show when={props.canEdit && missing().length}>
+          <div class="flex flex-wrap items-center gap-1.5 border-t border-line py-3 first:border-0">
+            <Show when={!BODY_FIELDS.some((f) => shown(f.field))}>
+              <span class="mr-1 text-[15px] text-ink-3">No description yet.</span>
+            </Show>
+            <For each={missing()}>
+              {(f) => (
+                <button
+                  type="button"
+                  id={`add-${f.field}`}
+                  aria-label={`Add ${f.title.toLowerCase()}`}
+                  onClick={() => setFieldEditing(f.field)(true)}
+                  class="inline-flex h-8 items-center gap-1 rounded-full bg-fill px-3 text-[13px] font-medium text-ink-2 hover:bg-fill-strong hover:text-ink"
+                >
+                  <Plus class="size-3.5" aria-hidden="true" />
+                  {f.title}
+                </button>
+              )}
+            </For>
+          </div>
+        </Show>
       </div>
     </Show>
   );
@@ -394,43 +446,93 @@ function Readiness(props: { issue: IssueDetail }) {
   );
 }
 
-function Details(props: { issue: IssueDetail }) {
+function Details(props: { issue: IssueDetail; project: Project | undefined; ctx: EditCtx; canEdit: boolean; onStatus?: () => void }) {
   const i = () => props.issue;
   const mono = (v: string) => <span class="font-mono text-[13px] break-all">{v}</span>;
+  const none = (text = 'None') => <span class="text-ink-3">{text}</span>;
+  /** Commit and branch: one line each, shown to editors even when empty so they can be set. */
+  const line = (field: 'commit_sha' | 'branch', name: string, view: () => JSX.Element) => (
+    <Show when={props.canEdit || i()[field]}>
+      <div class="px-4 py-2.5">
+        <InlineLine
+          ctx={props.ctx}
+          field={field}
+          name={name.toLowerCase()}
+          canEdit={props.canEdit}
+          mono
+          compact
+          maxLength={field === 'branch' ? 200 : 64}
+          viewClass="min-h-6 items-center!"
+        >
+          <span class="shrink-0 text-[15px] text-ink-2">{name}</span>
+          <span class="ml-auto min-w-0 text-right text-[15px] break-words text-ink">{i()[field] ? view() : none()}</span>
+        </InlineLine>
+      </div>
+    </Show>
+  );
   return (
     <Group title="Details">
       <Row label="Status">
-        <StatusPill status={i().status} />
+        <Show when={props.onStatus} fallback={<StatusPill status={i().status} />}>
+          <button
+            type="button"
+            onClick={() => props.onStatus!()}
+            aria-label={`Edit status (${label(i().status)})`}
+            title="Change status"
+            class="-my-1 -mr-1.5 inline-flex h-9 items-center gap-1.5 rounded-lg pr-2 pl-1 hover:bg-fill"
+          >
+            <StatusPill status={i().status} />
+            <Pencil class="size-3.5 text-accent-text" aria-hidden="true" />
+          </button>
+        </Show>
       </Row>
       <Row label="Resolution">{label(i().resolution)}</Row>
-      <Row label="Severity">{label(i().severity)}</Row>
-      <Row label="Priority">{label(i().priority)}</Row>
-      <Row label="Reproducible">{label(i().reproducibility)}</Row>
-      <Row label="Category">{i().category ?? <span class="text-ink-3">None</span>}</Row>
-      <Row label="Target version">{i().target_version ?? <span class="text-ink-3">None</span>}</Row>
+      <InlineSelectRow ctx={props.ctx} canEdit={props.canEdit} field="severity" label="Severity" options={opts(SEVERITIES)}>
+        {label(i().severity)}
+      </InlineSelectRow>
+      <InlineSelectRow ctx={props.ctx} canEdit={props.canEdit} field="priority" label="Priority" options={opts(PRIORITIES)}>
+        {label(i().priority)}
+      </InlineSelectRow>
+      <InlineSelectRow ctx={props.ctx} canEdit={props.canEdit} field="reproducibility" label="Reproducible" options={opts(REPRODUCIBILITY)}>
+        {label(i().reproducibility)}
+      </InlineSelectRow>
+      <InlineSelectRow ctx={props.ctx} canEdit={props.canEdit} field="category" label="Category" options={opts(props.project?.categories ?? [], 'None')}>
+        {i().category ?? none()}
+      </InlineSelectRow>
+      <InlineSelectRow
+        ctx={props.ctx}
+        canEdit={props.canEdit}
+        field="target_version"
+        label="Target version"
+        options={opts((props.project?.versions ?? []).filter((x) => !x.released).map((x) => x.name), 'None')}
+      >
+        {i().target_version ?? none()}
+      </InlineSelectRow>
       <Show when={i().fixed_version}>
         <Row label="Fixed in">{i().fixed_version}</Row>
       </Show>
-      <Row label="Handler">
-        <Show when={i().handler} fallback={<span class="text-ink-3">Unassigned</span>}>
+      <InlineSelectRow
+        ctx={props.ctx}
+        canEdit={props.canEdit}
+        field="handler"
+        label="Handler"
+        options={[{ value: '', label: 'Unassigned' }, ...developers(props.project).map((u) => ({ value: u.username, label: u.username }))]}
+      >
+        <Show when={i().handler} fallback={none('Unassigned')}>
           <span class="inline-flex items-center gap-2">
             <Avatar name={i().handler} agent={isAgent(i().handler)} class="size-6! text-[10px]!" />
             {i().handler}
           </span>
         </Show>
-      </Row>
+      </InlineSelectRow>
       <Row label="Reporter">{i().reporter}</Row>
-      <Show when={i().commit_sha}>
-        <Row label="Commit">{mono(i().commit_sha!.slice(0, 12))}</Row>
-      </Show>
-      <Show when={i().branch}>
-        <Row label="Branch">
-          <span class="inline-flex items-center gap-1">
-            <GitBranch class="size-3.5 text-ink-3" aria-hidden="true" />
-            {mono(i().branch!)}
-          </span>
-        </Row>
-      </Show>
+      {line('commit_sha', 'Commit', () => mono(i().commit_sha!.slice(0, 12)))}
+      {line('branch', 'Branch', () => (
+        <span class="inline-flex items-center gap-1">
+          <GitBranch class="size-3.5 text-ink-3" aria-hidden="true" />
+          {mono(i().branch!)}
+        </span>
+      ))}
       <Show when={i().fingerprint}>
         <Row label="Fingerprint">
           <span title={i().fingerprint!}>{mono(i().fingerprint!.length > 22 ? i().fingerprint!.slice(0, 20) + '…' : i().fingerprint!)}</span>
@@ -899,43 +1001,89 @@ function describeEvent(e: IssueDetail['history'][number]): string {
 }
 
 
-function Tags(props: { issue: IssueDetail; onChange: (d: IssueDetail) => void }) {
+/** Tags as chips: people who can edit add one or remove one; each change applies to the server's current set. */
+function Tags(props: { issue: IssueDetail; ctx: EditCtx; canEdit: boolean }) {
   const [draft, setDraft] = createSignal('');
   const [busy, setBusy] = createSignal(false);
-  const add = async (e: SubmitEvent) => {
-    e.preventDefault();
-    const t = draft().trim().replace(/^#/, '').toLowerCase();
-    if (!t || props.issue.tags.includes(t)) return setDraft('');
+  const [said, setSaid] = createSignal('');
+  let input: HTMLInputElement | undefined;
+  /** Add or remove one tag. A revision conflict re-reads the issue and applies the same change to its tags. */
+  const change = async (op: { add?: string; remove?: string }) => {
     setBusy(true);
     try {
-      props.onChange(await api.patch<IssueDetail>(`/issues/${enc(props.issue.key)}`, { tags: [...props.issue.tags, t], expected_revision: props.issue.revision }));
-      setDraft('');
+      let issue = props.issue;
+      for (let tries = 0; ; tries++) {
+        const next = applyTagOp(issue.tags, op);
+        if (!next) return true;
+        try {
+          props.ctx.onSaved(await api.patch<IssueDetail>(`/issues/${enc(issue.key)}`, { tags: next, expected_revision: issue.revision }));
+          return true;
+        } catch (err) {
+          if (!isRevisionConflict(err) || tries >= 3) throw err;
+          issue = await api.get<IssueDetail>(`/issues/${enc(issue.key)}`);
+          props.ctx.onFresh(issue);
+        }
+      }
     } catch (err) {
-      toast(conflictText(err), 'error');
+      toast(err instanceof Error ? err.message : String(err), 'error');
+      return false;
     } finally {
       setBusy(false);
     }
   };
+  const add = async (e: SubmitEvent) => {
+    e.preventDefault();
+    const t = normalizeTag(draft());
+    if (!t) return setDraft('');
+    if (await change({ add: t })) {
+      setDraft('');
+      setSaid(`Tag ${t} added`);
+    }
+  };
+  const remove = async (t: string) => {
+    if (await change({ remove: t })) {
+      setSaid(`Tag ${t} removed`);
+      input?.focus();
+    }
+  };
   return (
     <Group title="Tags">
-      <div class="flex flex-wrap items-center gap-1.5 px-4 py-3">
+      <div class="flex flex-wrap items-center gap-1.5 px-4 py-3" aria-label="Tags" role="list">
         <For each={props.issue.tags} fallback={<span class="text-[15px] text-ink-3">No tags</span>}>
           {(t) => (
-            <A href={`/?tag=${enc(t)}&status=all`} class="rounded-full">
-              <Tag name={t} />
-            </A>
+            <span role="listitem" class="inline-flex items-center rounded-full bg-fill">
+              <A href={`/?tag=${enc(t)}&status=all`} class="inline-flex h-7 items-center rounded-full px-2.5 text-xs text-ink-2 hover:bg-fill-strong">
+                #{t}
+              </A>
+              <Show when={props.canEdit}>
+                <button
+                  type="button"
+                  aria-label={`Remove tag ${t}`}
+                  title={`Remove tag ${t}`}
+                  disabled={busy()}
+                  onClick={() => void remove(t)}
+                  class="-ml-1 inline-flex size-7 items-center justify-center rounded-full text-ink-3 hover:bg-fill-strong hover:text-ink disabled:opacity-50"
+                >
+                  <X class="size-3.5" aria-hidden="true" />
+                </button>
+              </Show>
+            </span>
           )}
         </For>
       </div>
-      <Show when={can(props.issue.project, 'updater')}>
-        <form onSubmit={add} class="flex items-center gap-2 px-4 py-2">
+      <span class="sr-only" role="status">
+        {said()}
+      </span>
+      <Show when={props.canEdit}>
+        <form onSubmit={(e) => void add(e)} class="flex items-center gap-2 px-4 py-2">
           <label class="flex-1">
             <span class="sr-only">Add a tag</span>
             <input
+              ref={input}
               value={draft()}
               onInput={(e) => setDraft(e.currentTarget.value)}
               placeholder="Add a tag"
-              class="h-8 w-full bg-transparent text-[15px] text-ink outline-none placeholder:text-ink-3"
+              class="h-8 w-full bg-transparent text-[16px] text-ink outline-none placeholder:text-ink-3 sm:text-[15px]"
             />
           </label>
           <Button type="submit" size="sm" variant="plain" busy={busy()} disabled={!draft().trim()} icon={<Plus class="size-4" aria-hidden="true" />}>
@@ -980,11 +1128,6 @@ function Links(props: { issue: IssueDetail; onAdd: () => void }) {
 }
 
 // ------------------------------------------------------------------ sheets
-
-function conflictText(e: unknown) {
-  if (e instanceof ApiError && e.code === 'REVISION_CONFLICT') return 'Someone changed this issue while you were editing. Reload it to see their changes, then try again.';
-  return e instanceof Error ? e.message : String(e);
-}
 
 function Conflict(props: { error: unknown; onReload: () => void }) {
   return (
@@ -1319,151 +1462,6 @@ function ReviewSheet(props: {
       </form>
     </Sheet>
   );
-}
-
-function EditSheet(props: {
-  open: boolean;
-  issue: IssueDetail;
-  project: Project | undefined;
-  onClose: () => void;
-  onDone: (d: IssueDetail) => void;
-  onReload: () => void;
-}) {
-  // The form starts from the issue as it was when the sheet opened; the revision travels with it.
-  const snapshot = createMemo(() => (props.open ? { ...props.issue } : null));
-  const [form, setForm] = createSignal<Record<string, string>>({});
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal<unknown>(null);
-  const v = (k: string) => form()[k] ?? initialValue(snapshot(), k);
-  const set = (k: string) => (e: { currentTarget: { value: string } }) => setForm((f) => ({ ...f, [k]: e.currentTarget.value }));
-
-  const close = () => {
-    setForm({});
-    setError(null);
-    props.onClose();
-  };
-  const submit = async (e: SubmitEvent) => {
-    e.preventDefault();
-    const s = snapshot();
-    if (!s) return;
-    const body: Record<string, unknown> = { expected_revision: s.revision };
-    for (const [k, val] of Object.entries(form())) {
-      if (val === initialValue(s, k)) continue;
-      if (k === 'tags') body.tags = val.split(',').map((t) => t.trim()).filter(Boolean);
-      else if (['category', 'target_version', 'handler', 'commit_sha', 'branch'].includes(k)) body[k] = val.trim() || null;
-      else body[k] = val;
-    }
-    if (Object.keys(body).length === 1) return close();
-    setBusy(true);
-    setError(null);
-    try {
-      const d = await api.patch<IssueDetail>(`/issues/${enc(s.key)}`, body);
-      setForm({});
-      props.onDone(d);
-    } catch (err) {
-      setError(err);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Sheet
-      open={props.open}
-      onClose={close}
-      wide
-      title={`Edit ${props.issue.key}`}
-      footer={
-        <>
-          <Button onClick={close}>Cancel</Button>
-          <Button type="submit" form="edit-form" variant="primary" busy={busy()} disabled={!Object.keys(form()).length}>
-            Save
-          </Button>
-        </>
-      }
-    >
-      <form id="edit-form" onSubmit={submit} class="flex flex-col gap-4">
-        <Field label="Summary" id="e-summary">
-          <Input id="e-summary" value={v('summary')} onInput={set('summary')} required minLength={3} maxLength={255} />
-        </Field>
-        <div class="grid grid-cols-2 gap-4 sm:grid-cols-3">
-          <Field label="Severity" id="e-sev">
-            <Select id="e-sev" value={v('severity')} onChange={set('severity')} options={opts(SEVERITIES)} />
-          </Field>
-          <Field label="Priority" id="e-pri">
-            <Select id="e-pri" value={v('priority')} onChange={set('priority')} options={opts(PRIORITIES)} />
-          </Field>
-          <Field label="Reproducible" id="e-rep" class="col-span-2 sm:col-span-1">
-            <Select id="e-rep" value={v('reproducibility')} onChange={set('reproducibility')} options={opts(REPRODUCIBILITY)} />
-          </Field>
-          <Field label="Category" id="e-cat">
-            <Select id="e-cat" value={v('category')} onChange={set('category')} options={opts(props.project?.categories ?? [], 'None')} />
-          </Field>
-          <Field label="Target version" id="e-ver">
-            <Select
-              id="e-ver"
-              value={v('target_version')}
-              onChange={set('target_version')}
-              options={opts((props.project?.versions ?? []).filter((x) => !x.released).map((x) => x.name), 'None')}
-            />
-          </Field>
-          <Field label="Handler" id="e-handler" class="col-span-2 sm:col-span-1">
-            <Select
-              id="e-handler"
-              value={v('handler')}
-              onChange={set('handler')}
-              options={[{ value: '', label: 'Unassigned' }, ...developers(props.project).map((u) => ({ value: u.username, label: u.username }))]}
-            />
-          </Field>
-        </div>
-        <Field label="Description" id="e-desc" hint="Markdown supported">
-          <TextArea id="e-desc" value={v('description')} onInput={set('description')} />
-        </Field>
-        <Field label="Acceptance criteria" id="e-acc" hint="A checklist of what must be true for this to be done, e.g. “- [ ] Calls survive 30 s idle”. Needed for the issue to be Ready.">
-          <TextArea id="e-acc" value={v('acceptance_criteria')} onInput={set('acceptance_criteria')} />
-        </Field>
-        <Field label="Steps to reproduce" id="e-steps">
-          <TextArea id="e-steps" value={v('steps')} onInput={set('steps')} />
-        </Field>
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Expected" id="e-exp">
-            <TextArea id="e-exp" value={v('expected')} onInput={set('expected')} />
-          </Field>
-          <Field label="Actual" id="e-act">
-            <TextArea id="e-act" value={v('actual')} onInput={set('actual')} />
-          </Field>
-        </div>
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Commit" id="e-commit">
-            <Input id="e-commit" value={v('commit_sha')} onInput={set('commit_sha')} class="font-mono" spellcheck={false} />
-          </Field>
-          <Field label="Branch" id="e-branch">
-            <Input id="e-branch" value={v('branch')} onInput={set('branch')} class="font-mono" spellcheck={false} />
-          </Field>
-        </div>
-        <Field label="Tags" id="e-tags" hint="Comma-separated; replaces the current set">
-          <Input id="e-tags" value={v('tags')} onInput={set('tags')} placeholder="ble, android" />
-        </Field>
-        <Show when={error()}>
-          <Conflict
-            error={error()}
-            onReload={() => {
-              setForm({});
-              setError(null);
-              props.onReload();
-            }}
-          />
-        </Show>
-      </form>
-    </Sheet>
-  );
-}
-
-function initialValue(s: IssueDetail | null, k: string): string {
-  if (!s) return '';
-  if (k === 'tags') return s.tags.join(', ');
-  const val = (s as unknown as Record<string, unknown>)[k];
-  return val == null ? '' : String(val);
 }
 
 function LinkSheet(props: { open: boolean; issue: IssueDetail; onClose: () => void; onDone: () => void }) {
