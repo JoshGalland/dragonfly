@@ -40,8 +40,14 @@ export async function setup(opts: Partial<AppOptions> = {}) {
   return { app, db, clock, svc, admin, asAdmin, client, member, filesDir };
 }
 
-/** SQL that undoes the 0.8.0 migrations (status_changed_at, full-text indexes, issue threads), for tests that roll a database back. */
+/** SQL that undoes the 0.9.0 migration (flow: WIP limits, Ready gate, reviews). */
+export const UNDO_090 =
+  'DROP TABLE reviews; ALTER TABLE issues DROP COLUMN acceptance_criteria; ALTER TABLE projects DROP COLUMN require_ready; ' +
+  'ALTER TABLE projects DROP COLUMN wip_mode; ALTER TABLE projects DROP COLUMN wip_limits; ';
+
+/** SQL that undoes the 0.8.0 migrations (and the later ones) (status_changed_at, full-text indexes, issue threads), for tests that roll a database back. */
 export const UNDO_080 =
+  UNDO_090 +
   'DROP TABLE issue_threads; ALTER TABLE chat_messages DROP COLUMN kind; ' +
   'DROP TRIGGER issue_fts_ai; DROP TRIGGER issue_fts_au; DROP TRIGGER issue_fts_ad; DROP TRIGGER note_fts_ai; DROP TRIGGER note_fts_au; DROP TRIGGER note_fts_ad; ' +
   'DROP TRIGGER chat_fts_ai; DROP TRIGGER chat_fts_au; DROP TRIGGER chat_fts_ad; DROP TABLE issue_fts; DROP TABLE note_fts; DROP TABLE chat_fts; ' +

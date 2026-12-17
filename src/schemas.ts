@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
-  DOC_KINDS, LINK_TYPES, NOTE_KINDS, TEST_KINDS, TEST_RESULTS, PRIORITIES, REPRODUCIBILITY, RESOLUTIONS, ROLE_NAMES, SCOPES, SEVERITIES, STATUSES, USER_KINDS,
+  DOC_KINDS, LINK_TYPES, NOTE_KINDS, TEST_KINDS, TEST_RESULTS, PRIORITIES, REPRODUCIBILITY, RESOLUTIONS, REVIEW_VERDICTS, ROLE_NAMES, SCOPES, SEVERITIES, STATUSES,
+  USER_KINDS, WIP_MODES, WIP_STATUSES,
 } from './enums.js';
 
 const text = (max: number) => z.string().max(max);
@@ -41,10 +42,21 @@ export const CreateProject = z.object({
   parent: z.string().optional().describe('Parent project key'),
 });
 
+/** Work-in-progress limits by board column: a whole number per open status, or null to remove that column's limit. */
+const wipLimits = z
+  .partialRecord(z.enum(WIP_STATUSES as unknown as [string, ...string[]]), z.number().int().min(1).max(1000).nullable())
+  .describe(`Limit per board column, e.g. {"assigned": 5, "review": 3}; null removes a column's limit. Columns: ${WIP_STATUSES.join(', ')}`);
+
 export const UpdateProject = z.object({
   name: name.optional(),
   description: text(5000).optional(),
   archived: z.boolean().optional(),
+  wip_limits: wipLimits.optional().describe('Merged into the current limits. ' + wipLimits.description),
+  wip_mode: z
+    .enum(WIP_MODES)
+    .optional()
+    .describe('warn (default): moving past a limit succeeds with a warning. enforce: agents are refused (claims, next_issue, transitions into a full column); people still get only a warning, so they can move a card in an emergency'),
+  require_ready: z.boolean().optional().describe('When true, next_issue hands out only Ready issues: acceptance criteria present, no open blockers, not in feedback'),
 });
 
 export const SetMember = z.object({ username, role: z.enum(ROLE_NAMES) });
@@ -65,6 +77,7 @@ export const ReportIssue = z.object({
   steps: text(20000).default('').describe('Steps to reproduce'),
   expected: text(10000).default(''),
   actual: text(10000).default(''),
+  acceptance_criteria: text(20000).default('').describe('What must be true for the issue to be done, as a Markdown checklist ("- [ ] ..."). Needed for the issue to be Ready'),
   environment: z.record(z.string(), z.unknown()).optional().describe('e.g. {"platform":"android","os":"16","app_version":"0.3.1","device":"Nothing Phone (2a)"}'),
   severity: z.enum(SEVERITIES).default('minor'),
   priority: z.enum(PRIORITIES).default('normal'),
@@ -87,6 +100,7 @@ export const UpdateIssue = z.object({
   steps: text(20000).optional(),
   expected: text(10000).optional(),
   actual: text(10000).optional(),
+  acceptance_criteria: text(20000).optional().describe('Markdown checklist of what must be true for the issue to be done; needed for it to be Ready'),
   environment: z.record(z.string(), z.unknown()).nullable().optional(),
   severity: z.enum(SEVERITIES).optional(),
   priority: z.enum(PRIORITIES).optional(),
@@ -100,7 +114,7 @@ export const UpdateIssue = z.object({
 }).strict();
 
 export const Transition = z.object({
-  status: z.enum(STATUSES),
+  status: z.enum(STATUSES).describe('Moving to review requests a review; moving out of review is a review decision (resolved approves, assigned requests changes or, for the author, withdraws)'),
   resolution: z.enum(RESOLUTIONS).optional().describe('For resolved/closed; defaults to "fixed"'),
   handler: username.optional().describe('For assigned; defaults to the current handler, then you'),
   duplicate_of: z.string().optional().describe('Issue key; required when resolution is "duplicate"'),
@@ -164,6 +178,22 @@ export const Claim = z.object({
   assign: z.boolean().default(true).describe('Also make you the handler and move the issue to "assigned"'),
 });
 
+export const RequestReview = z.object({
+  note: text(50000).default('').describe('What to look at: what changed, where, and how it was tested'),
+  expected_revision: z.number().int().optional(),
+});
+
+export const SubmitReview = z
+  .object({
+    verdict: z.enum(REVIEW_VERDICTS).describe('approve (the issue is resolved) or request_changes (it goes back to assigned, to its handler)'),
+    note: text(50000).default('').describe('What you checked, or what must change; required for request_changes'),
+    resolution: z.enum(RESOLUTIONS).optional().describe('For approve; defaults to "fixed"'),
+    fixed_version: name.optional().describe('For approve'),
+    commit_sha: sha.optional().describe('For approve: the commit that was reviewed'),
+    expected_revision: z.number().int().optional(),
+  })
+  .refine((r) => r.verdict !== 'request_changes' || r.note.trim().length > 0, { message: 'say what must change', path: ['note'] });
+
 export const Release = z.object({ note: text(50000).optional().describe('Handoff note for whoever picks it up next') });
 
 export const Link = z.object({ type: z.enum(LINK_TYPES), target: z.string().describe('Issue key, e.g. YT-12') });
@@ -172,7 +202,7 @@ export const SearchQuery = z.object({
   project: z.string().optional(),
   include_subprojects: bool.default(true),
   status: z.array(z.enum(STATUSES)).optional(),
-  open: bool.optional().describe('true = new..assigned, false = resolved/closed'),
+  open: bool.optional().describe('true = new..review, false = resolved/closed'),
   handler: z.string().optional().describe('username, "me" or "none"'),
   handler_kind: z.enum(USER_KINDS).optional().describe('Only issues handled by a person (human) or by an agent'),
   reporter: z.string().optional().describe('username or "me"'),
@@ -191,6 +221,7 @@ export const SearchQuery = z.object({
     ),
   claimed: bool.optional(),
   blocked: bool.optional().describe('true = only issues blocked by an open issue (a blocked_by link to one not resolved or closed), false = only issues with no such blocker'),
+  ready: bool.optional().describe('true = only Ready issues (acceptance criteria present, no open blockers, not in feedback); false = only issues that are not Ready. Each issue says why in ready.reasons'),
   fingerprint: z.string().optional(),
   updated_since: z.string().datetime({ offset: true }).optional(),
   sort: z
@@ -208,7 +239,11 @@ export const NextIssue = SearchQuery.pick({
   project: true, include_subprojects: true, min_severity: true, min_priority: true, tag: true, exclude_tags: true, category: true, text: true,
 }).extend({
   include_feedback: bool.default(false).describe('Also hand out issues in "feedback" (waiting on someone outside the agent loop); skipped by default'),
-  include_blocked: bool.default(false).describe('Also hand out issues blocked by an open issue (blocked_by link); skipped by default'),
+  include_blocked: bool.default(false).describe('Also hand out issues blocked by an open issue (blocked_by link); skipped by default. Ignored in projects that require Ready issues'),
+  job: z
+    .enum(['any', 'work', 'review'])
+    .default('any')
+    .describe('any (default): work or a review job, most urgent first, but review jobs first where a review column is full (at or over its WIP limit); work: only issues to work on; review: only issues waiting for review that you did not work on'),
   ttl_seconds: z.number().int().min(60).max(86400).default(1800),
 });
 

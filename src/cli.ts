@@ -19,6 +19,8 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
               the same, but agents connect straight to the server's /mcp and read the token from that variable
               (for machines without Node; the folder still holds no token)
   dfly whoami | projects | project KEY
+  dfly flow KEY [--wip assigned=5,review=3,new=none] [--wip-mode warn|enforce] [--require-ready on|off]
+              shows (and, as a manager, changes) a project's WIP limits per column and its Ready gate
   dfly search [--project YT] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--limit 20]
               --text is full-text: all words match, "quoted phrases" in order, word* a prefix; best match first
   dfly search "words to find" [--project YT] ...   the same, with the text as an argument
@@ -26,7 +28,12 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
   dfly report --project YT --summary "..." [--description ..] [--steps ..] [--actual ..] [--severity major]
               [--priority high] [--fingerprint F] [--tag t]... [--env '{"os":"16"}'] [--commit SHA] [--key IDEMPOTENCY_KEY] [--file F]...
   dfly update YT-12 --json '{"priority":"high","expected_revision":3}'
-  dfly next [--project YT] [--tag lane-web] [--exclude-tag t]... [--include-feedback] [--include-blocked] [--ttl 1800]
+  dfly next [--project YT] [--tag lane-web] [--exclude-tag t]... [--include-feedback] [--include-blocked] [--work | --review] [--ttl 1800]
+              job in the result is "work" or "review"; --work or --review asks for one kind only
+  dfly search ... [--ready | --not-ready]    only Ready issues (acceptance criteria, no open blockers, not feedback), or the rest
+  dfly request-review YT-12 [--note "what changed and how it was tested"]
+  dfly approve YT-12 [--note ..] [--resolution fixed] [--commit SHA] [--version 0.3.2]
+  dfly request-changes YT-12 --note "what must change"
   dfly claim YT-12 [--ttl 1800] | dfly release YT-12 [--note "handoff"]
   dfly note YT-12 "text" [--kind analysis|fix|handoff|comment] [--private] [--file F]...
   dfly transition YT-12 confirmed [--note ..]
@@ -67,6 +74,8 @@ const { values: o, positionals } = parseArgs({
     all: { type: 'boolean' }, thread: { type: 'string' }, parent: { type: 'string' },
     profile: { type: 'string' }, 'token-file': { type: 'string' }, default: { type: 'boolean' }, agents: { type: 'string' },
     dir: { type: 'string' }, 'dry-run': { type: 'boolean' }, remote: { type: 'boolean' }, 'token-env': { type: 'string' },
+    work: { type: 'boolean' }, review: { type: 'boolean' }, ready: { type: 'boolean' }, 'not-ready': { type: 'boolean' },
+    wip: { type: 'string' }, 'wip-mode': { type: 'string' }, 'require-ready': { type: 'string' },
     file: { type: 'string', multiple: true }, cursor: { type: 'string' }, desc: { type: 'boolean' }, channel: { type: 'string' }, newest: { type: 'boolean' }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
   },
 });
@@ -192,7 +201,7 @@ async function main() {
     projects: () => call('GET', '/api/v1/projects'),
     project: () => call('GET', `/api/v1/projects/${enc(need(a1, 'project key'))}`),
     search: () =>
-      call('GET', `/api/v1/issues${qs({ project: o.project, status: o.status, open: o.open, text: o.text ?? a1, handler: o.handler, tag: o.tag?.[0], exclude_tags: o['exclude-tag']?.join(','), limit: o.limit, offset: o.offset })}`),
+      call('GET', `/api/v1/issues${qs({ project: o.project, status: o.status, open: o.open, text: o.text ?? a1, handler: o.handler, tag: o.tag?.[0], exclude_tags: o['exclude-tag']?.join(','), ready: o.ready ? true : o['not-ready'] ? false : undefined, limit: o.limit, offset: o.offset })}`),
     show: () => call('GET', `/api/v1/issues/${enc(need(a1, 'issue key'))}`),
     report: () =>
       withFiles((ids) =>
@@ -208,7 +217,40 @@ async function main() {
         ),
       ),
     update: () => call('PATCH', `/api/v1/issues/${enc(need(a1, 'issue key'))}`, JSON.parse(need(o.json, '--json'))),
-    next: () => call('POST', '/api/v1/issues/next', clean({ project: o.project, tag: o.tag?.[0], exclude_tags: o['exclude-tag'], include_feedback: o['include-feedback'], include_blocked: o['include-blocked'], ttl_seconds: ttl })),
+    next: () => {
+      if (o.work && o.review) throw new Error('give --work or --review, not both');
+      return call('POST', '/api/v1/issues/next', clean({
+        project: o.project, tag: o.tag?.[0], exclude_tags: o['exclude-tag'], include_feedback: o['include-feedback'], include_blocked: o['include-blocked'],
+        job: o.work ? 'work' : o.review ? 'review' : undefined, ttl_seconds: ttl,
+      }));
+    },
+    flow: async () => {
+      const key = need(a1, 'project key');
+      const body: Record<string, unknown> = {};
+      if (o.wip) {
+        const limits: Record<string, number | null> = {};
+        for (const part of o.wip.split(',').filter(Boolean)) {
+          const [st, v] = part.split('=');
+          if (!st || v === undefined) throw new Error(`--wip takes status=limit pairs, e.g. assigned=5,review=3 (none removes a limit); got "${part}"`);
+          limits[st.trim()] = /^(none|off|null|)$/i.test(v.trim()) ? null : Number(v);
+        }
+        body.wip_limits = limits;
+      }
+      if (o['wip-mode']) body.wip_mode = o['wip-mode'];
+      if (o['require-ready']) {
+        const v = o['require-ready'].toLowerCase();
+        if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('--require-ready takes on or off');
+        body.require_ready = v === 'on' || v === 'true';
+      }
+      const res = Object.keys(body).length ? await call('PATCH', `/api/v1/projects/${enc(key)}`, body) : await call('GET', `/api/v1/projects/${enc(key)}`);
+      return res.status >= 400 ? res : { status: res.status, json: { project: res.json.key, ...res.json.flow } };
+    },
+    'request-review': () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/review`, clean({ note: o.note })),
+    approve: () =>
+      call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/review/submit`,
+        clean({ verdict: 'approve', note: o.note, resolution: o.resolution, commit_sha: o.commit, fixed_version: o.version })),
+    'request-changes': () =>
+      call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/review/submit`, { verdict: 'request_changes', note: need(o.note, '--note (what must change)') }),
     claim: () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/claim`, clean({ ttl_seconds: ttl })),
     release: () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/release`, clean({ note: o.note })),
     note: () =>

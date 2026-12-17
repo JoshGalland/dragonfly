@@ -408,6 +408,31 @@ const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL
   );
   `,
+  // 0.9.0 flow. Per project: work-in-progress limits per board column (JSON {status: limit}), whether they only warn
+  // or are enforced for agents, and whether next_issue hands out only Ready issues. Per issue: acceptance criteria
+  // (a Markdown checklist). Reviews: one row per review request, decided by approving, requesting changes or the
+  // author withdrawing it; at most one undecided per issue. The 'review' status itself is just a new status value.
+  // Values are checked by the service, not CHECK constraints, so these columns can be dropped again if ever needed.
+  `
+  ALTER TABLE projects ADD COLUMN wip_limits TEXT NOT NULL DEFAULT '{}';
+  ALTER TABLE projects ADD COLUMN wip_mode TEXT NOT NULL DEFAULT 'warn';
+  ALTER TABLE projects ADD COLUMN require_ready INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE issues ADD COLUMN acceptance_criteria TEXT NOT NULL DEFAULT '';
+  CREATE TABLE reviews (
+    id INTEGER PRIMARY KEY,
+    issue_id INTEGER NOT NULL REFERENCES issues(id),
+    requested_by INTEGER NOT NULL REFERENCES users(id),
+    author_handler_id INTEGER REFERENCES users(id),
+    request_note TEXT NOT NULL DEFAULT '',
+    requested_at TEXT NOT NULL,
+    reviewer_id INTEGER REFERENCES users(id),
+    outcome TEXT,
+    note TEXT NOT NULL DEFAULT '',
+    decided_at TEXT
+  );
+  CREATE INDEX reviews_issue ON reviews (issue_id, id);
+  CREATE UNIQUE INDEX reviews_open ON reviews (issue_id) WHERE decided_at IS NULL;
+  `,
 ];
 
 export function openDb(path: string): DB {

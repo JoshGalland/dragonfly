@@ -1,6 +1,8 @@
 // Issue vocabularies (snake_case values), modelled on MantisBT's field values.
 
-export const STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'resolved', 'closed'] as const;
+// 'review' (0.9.0) sits between assigned and resolved: the work is done and waits for someone else to approve it.
+// Statuses are stored as text, so adding one needs no data migration; the order here is the board's column order.
+export const STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'review', 'resolved', 'closed'] as const;
 export const SEVERITIES = ['feature', 'trivial', 'text', 'tweak', 'minor', 'major', 'crash', 'block'] as const;
 export const PRIORITIES = ['none', 'low', 'normal', 'high', 'urgent', 'immediate'] as const;
 export const REPRODUCIBILITY = ['always', 'sometimes', 'random', 'have_not_tried', 'unable_to_duplicate', 'not_applicable'] as const;
@@ -35,19 +37,31 @@ export function roleName(level: number): RoleName | 'admin' {
   return best;
 }
 
-export const OPEN_STATUSES: Status[] = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned'];
+export const OPEN_STATUSES: Status[] = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'review'];
 export const DONE_STATUSES: Status[] = ['resolved', 'closed'];
 
-/** Allowed status transitions. Reopening (resolved/closed → open) sets resolution to "reopened". */
+/**
+ * Allowed status transitions. Reopening (resolved/closed → open) sets resolution to "reopened".
+ * Into review only from assigned (request_review); out of review only to resolved (an approval, which the author of
+ * the work can't give) or back to assigned (changes requested, or the author withdrawing the request).
+ */
 export const WORKFLOW: Record<Status, Status[]> = {
   new: ['feedback', 'acknowledged', 'confirmed', 'assigned', 'resolved', 'closed'],
   feedback: ['new', 'acknowledged', 'confirmed', 'assigned', 'resolved', 'closed'],
   acknowledged: ['feedback', 'confirmed', 'assigned', 'resolved', 'closed'],
   confirmed: ['feedback', 'assigned', 'resolved', 'closed'],
-  assigned: ['feedback', 'confirmed', 'resolved', 'closed'],
+  assigned: ['feedback', 'confirmed', 'review', 'resolved', 'closed'],
+  review: ['assigned', 'resolved'],
   resolved: ['feedback', 'confirmed', 'assigned', 'closed'],
   closed: ['feedback', 'confirmed'],
 };
+
+/** Columns that can carry a work-in-progress limit: every open status. */
+export const WIP_STATUSES = OPEN_STATUSES;
+export const WIP_MODES = ['warn', 'enforce'] as const;
+export type WipMode = (typeof WIP_MODES)[number];
+export const REVIEW_VERDICTS = ['approve', 'request_changes'] as const;
+export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
 
 /** Each link type and the name the other issue sees. Stored links use only the canonical (left) form. */
 export const LINK_INVERSE: Record<LinkType, LinkType> = {

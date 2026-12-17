@@ -40,7 +40,7 @@ interface Route {
 }
 
 const LIST_KEYS = new Set(['status', 'exclude_tags']);
-const BOOL_KEYS = new Set(['open', 'claimed', 'include_subprojects', 'blocked', 'all', 'archived']);
+const BOOL_KEYS = new Set(['open', 'claimed', 'include_subprojects', 'blocked', 'ready', 'all', 'archived']);
 const NUM_KEYS = new Set(['limit', 'offset', 'after', 'before']);
 
 /** Turn query-string values into the types the shared schemas expect. */
@@ -68,8 +68,8 @@ export const ROUTES: Route[] = [
   // projects
   { method: 'GET', url: '/projects', tag: 'projects', summary: 'List projects you can see', run: (s, c) => ({ projects: s.listProjects(c.actor) }) },
   { method: 'POST', url: '/projects', tag: 'projects', summary: 'Create a project (admin)', body: S.CreateProject, status: 201, run: (s, c) => s.createProject(c.actor, c.body) },
-  { method: 'GET', url: '/projects/:key', tag: 'projects', summary: 'Project details: categories, versions, members, vocabulary', run: (s, c) => s.getProject(c.actor, c.params.key!) },
-  { method: 'PATCH', url: '/projects/:key', tag: 'projects', summary: 'Update a project (manager)', body: S.UpdateProject, run: (s, c) => s.updateProject(c.actor, c.params.key!, c.body) },
+  { method: 'GET', url: '/projects/:key', tag: 'projects', summary: 'Project details: categories, versions, members, vocabulary, and flow (WIP limits per column, Ready gate)', run: (s, c) => s.getProject(c.actor, c.params.key!) },
+  { method: 'PATCH', url: '/projects/:key', tag: 'projects', summary: 'Update a project and its flow settings: WIP limits, wip_mode, require_ready (manager)', body: S.UpdateProject, run: (s, c) => s.updateProject(c.actor, c.params.key!, c.body) },
   { method: 'PUT', url: '/projects/:key/members', tag: 'projects', summary: 'Add a member or change their role (manager)', body: S.SetMember, run: (s, c) => ({ members: s.setMember(c.actor, c.params.key!, c.body) }) },
   { method: 'POST', url: '/projects/:key/categories', tag: 'projects', summary: 'Add a category (manager)', body: S.AddCategory, status: 201, run: (s, c) => ({ categories: s.addCategory(c.actor, c.params.key!, c.body) }) },
   { method: 'POST', url: '/projects/:key/versions', tag: 'projects', summary: 'Add a version (manager)', body: S.AddVersion, status: 201, run: (s, c) => ({ versions: s.addVersion(c.actor, c.params.key!, c.body) }) },
@@ -80,7 +80,7 @@ export const ROUTES: Route[] = [
   // issues
   { method: 'GET', url: '/issues', tag: 'issues', summary: 'Search issues', query: S.SearchQuery, run: (s, c) => s.searchIssues(c.actor, c.query) },
   { method: 'POST', url: '/issues', tag: 'issues', summary: 'Report an issue; deduplicates by fingerprint. Honours Idempotency-Key.', body: S.ReportIssue, status: 201, run: (s, c) => s.reportIssue(c.actor, c.body, c.idem) },
-  { method: 'POST', url: '/issues/next', tag: 'agents', summary: 'Claim the most urgent open, unclaimed issue matching a filter', body: S.NextIssue, run: (s, c) => s.nextIssue(c.actor, c.body) },
+  { method: 'POST', url: '/issues/next', tag: 'agents', summary: 'Claim the most urgent open, unclaimed job matching a filter: work, or a review of work you did not do', body: S.NextIssue, run: (s, c) => s.nextIssue(c.actor, c.body) },
   { method: 'GET', url: '/issues/:ref', tag: 'issues', summary: 'Get an issue with notes, links, tests, docs, watchers and history', run: (s, c) => s.getIssue(c.actor, c.params.ref!) },
   { method: 'PATCH', url: '/issues/:ref', tag: 'issues', summary: 'Update issue fields (not status: use /transition)', body: S.UpdateIssue, run: (s, c) => s.updateIssue(c.actor, c.params.ref!, c.body) },
   { method: 'POST', url: '/issues/:ref/transition', tag: 'issues', summary: 'Change status through the workflow', body: S.Transition, run: (s, c) => s.transitionIssue(c.actor, c.params.ref!, c.body) },
@@ -94,6 +94,8 @@ export const ROUTES: Route[] = [
   { method: 'POST', url: '/issues/:ref/tests', tag: 'verification', summary: 'Record a test run that verifies the fix; the first run of a name creates the test. Honours Idempotency-Key.', body: S.RecordTest, status: 201, run: (s, c) => s.recordTest(c.actor, c.params.ref!, c.body, c.idem) },
   { method: 'POST', url: '/issues/:ref/tests/retire', tag: 'verification', summary: 'Retire a test so it no longer counts toward verification (or restore it)', body: S.RetireTest, run: (s, c) => s.retireTest(c.actor, c.params.ref!, c.body) },
   { method: 'POST', url: '/issues/:ref/docs', tag: 'verification', summary: 'Link documentation written or updated for the issue. Honours Idempotency-Key.', body: S.AddDoc, status: 201, run: (s, c) => s.addDoc(c.actor, c.params.ref!, c.body, c.idem) },
+  { method: 'POST', url: '/issues/:ref/review', tag: 'agents', summary: 'Ask for a review of the work on an assigned issue (developer): it moves to review and your claim is released', body: S.RequestReview, run: (s, c) => s.requestReview(c.actor, c.params.ref!, c.body) },
+  { method: 'POST', url: '/issues/:ref/review/submit', tag: 'agents', summary: "Approve (resolves the issue) or request changes (back to assigned) on an issue in review; the work's author can't", body: S.SubmitReview, run: (s, c) => s.submitReview(c.actor, c.params.ref!, c.body) },
   { method: 'POST', url: '/issues/:ref/claim', tag: 'agents', summary: 'Claim (or renew) an issue for a lease period', body: S.Claim, run: (s, c) => s.claim(c.actor, c.params.ref!, c.body) },
   { method: 'POST', url: '/issues/:ref/release', tag: 'agents', summary: 'Release your claim, optionally with a handoff note', body: S.Release, run: (s, c) => s.release(c.actor, c.params.ref!, c.body) },
   { method: 'POST', url: '/issues/:ref/links', tag: 'issues', summary: 'Link to another issue', body: S.Link, status: 201, run: (s, c) => s.link(c.actor, c.params.ref!, c.body) },

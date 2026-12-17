@@ -60,9 +60,10 @@ export function mcpHints(json: any): any {
 
 const INSTRUCTIONS =`Dragonfly is the defect tracker. Workflow for agents:
 1. search_issues (text is full-text: words, "quoted phrases", prefix*) or report_issue with a fingerprint/error, which deduplicates for you, before filing anything new.
-2. To work on something: next_issue (claims the most urgent unclaimed issue; skips status "feedback", which means waiting on a person, and issues blocked_by an open issue; filter with tag and exclude_tags) or claim_issue. Claims are leases: re-claim to renew before expires_at.
-3. Record findings with add_note (kind: analysis | fix | handoff). Update fields with update_issue, passing expected_revision (notes, claim renewals and releases don't change the revision; field and status changes do).
-4. Record the test that proves the fix with record_test (name, result, commit_sha) before or when resolving; add_doc for any docs you wrote or updated. Then finish with transition_issue status=resolved (resolution, commit_sha, fixed_version), or release_claim with a handoff note if you stop.
+2. To work on something: next_issue (claims the most urgent unclaimed job; skips status "feedback", which means waiting on a person, and issues blocked_by an open issue; filter with tag and exclude_tags) or claim_issue. Claims are leases: re-claim to renew before expires_at. next_issue says which job it gave you: "work" (do the issue) or "review" (check someone else's work, then submit_review). Where a review column is full, reviews come first; job: "work" or "review" asks for one kind only.
+3. Read the issue's acceptance_criteria: they say when it is done. Some projects hand out only Ready issues (acceptance criteria present, no open blockers, not in feedback); ready.reasons says why an issue isn't. Record findings with add_note (kind: analysis | fix | handoff). Update fields with update_issue, passing expected_revision (notes, claim renewals and releases don't change the revision; field and status changes do).
+4. Record the test that proves the fix with record_test (name, result, commit_sha) before or when resolving; add_doc for any docs you wrote or updated. Then finish with request_review (a note saying what changed and how it was tested; your claim is released and someone else approves it), or transition_issue status=resolved (resolution, commit_sha, fixed_version) where the project doesn't review, or release_claim with a handoff note if you stop. You can never approve a review of your own work. If a review requests changes, the issue comes back to you as assigned with the reviewer's note in reviews.
+WIP limits: a board column can have a limit. Going past it warns; in projects that enforce limits, agents are refused (code WIP_LIMIT), so finish or review work in progress instead.
 5. Chat: chat_inbox is how to find messages addressed to you (@mentions and unread DMs); handle them, reply with chat_post (parent_id to answer in the thread) or chat_dm, then chat_mark_read. Posting joins the channel. To discuss one issue, use its single thread: issue_thread (gets or starts it), then chat_post with parent_id = thread.root.id. issue_timeline shows everything on an issue (notes, changes, test runs, docs, thread messages) in order.
 6. Files: messages, issues and notes list their attachments (id, filename, kind). get_attachment shows an image (screenshots included) or a text file's contents. To share a file: upload_attachment, then pass its id in attachment_ids on chat_post, add_note or report_issue, or attach_files to an issue or your own message.
 Nothing can be deleted. Every error includes a hint saying how to fix the call.`;
@@ -95,13 +96,20 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
 
   tool('whoami', 'Your user, token scopes and role in each project', {}, true, () => call('GET', '/api/v1/me'));
   tool('list_projects', 'Projects you can see, with open issue counts and your role', {}, true, () => call('GET', '/api/v1/projects'));
-  tool('get_project', 'A project with its categories, versions, members and allowed field values', { project: z.string() }, true, (a) =>
+  tool('get_project', 'A project with its categories, versions, members, allowed field values and flow: WIP limit and count per board column, wip_mode (warn or enforce) and require_ready', { project: z.string() }, true, (a) =>
     call('GET', `/api/v1/projects/${enc(a.project)}`),
+  );
+  tool(
+    'update_project',
+    "Change a project's details or flow settings (manager): WIP limits per column, wip_mode (warn, or enforce: agents are refused moves into a full column) and require_ready (next_issue hands out only Ready issues).",
+    { project: z.string(), ...S.UpdateProject.shape },
+    false,
+    ({ project, ...body }) => call('PATCH', `/api/v1/projects/${enc(project)}`, body),
   );
   tool('search_issues', 'Search issues. Defaults: most urgent first (best match first when text is given), 50 per page; follow next_offset to page. text is full-text search over fields and the notes you can read; each hit then has match (field, snippet, highlights).', S.SearchQuery.shape, true, (a) =>
     call('GET', `/api/v1/issues${qs(a)}`),
   );
-  tool('get_issue', 'Full issue: fields, notes, links, tests (latest run each) and verification, docs, watchers, claim, history and allowed_transitions', { issue: issueRef }, true, (a) =>
+  tool('get_issue', 'Full issue: fields (acceptance_criteria included), readiness, notes, links, tests (latest run each) and verification, docs, reviews, watchers, claim, history and allowed_transitions', { issue: issueRef }, true, (a) =>
     call('GET', `/api/v1/issues/${enc(a.issue)}`),
   );
   tool(
@@ -114,7 +122,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   tool('update_issue', 'Change issue fields (not status). Pass expected_revision to avoid overwriting someone else.', { issue: issueRef, ...S.UpdateIssue.shape }, false, ({ issue, ...body }) =>
     call('PATCH', `/api/v1/issues/${enc(issue)}`, body),
   );
-  tool('transition_issue', 'Move an issue through the workflow (see allowed_transitions on the issue).', { issue: issueRef, ...S.Transition.shape }, false, ({ issue, ...body }) =>
+  tool('transition_issue', 'Move an issue through the workflow (see allowed_transitions on the issue). Moving to review requests a review; moving out of review approves (resolved) or requests changes (assigned), with the same rules as submit_review.', { issue: issueRef, ...S.Transition.shape }, false, ({ issue, ...body }) =>
     call('POST', `/api/v1/issues/${enc(issue)}/transition`, body),
   );
   tool('add_note', 'Add a note: comment, analysis, fix or handoff.', { issue: issueRef, ...S.AddNote.shape, idempotency_key: idemKey }, false, ({ issue, idempotency_key, ...body }) =>
@@ -126,8 +134,22 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   tool('release_claim', 'Release your claim, leaving a handoff note for the next agent.', { issue: issueRef, ...S.Release.shape }, false, ({ issue, ...body }) =>
     call('POST', `/api/v1/issues/${enc(issue)}/release`, body),
   );
-  tool('next_issue', 'Claim and return the most urgent open, unclaimed issue matching the filter; issue is null when none is left. Skips "feedback" issues (waiting on a person) unless include_feedback, and issues blocked_by an open issue unless include_blocked; exclude_tags skips issues with any of those tags.', S.NextIssue.shape, false, (a) =>
+  tool('next_issue', 'Claim and return the most urgent open, unclaimed job matching the filter; issue is null when none is left. job in the result is "work" (do the issue) or "review" (review work someone else did, then submit_review). Work skips "feedback" issues (waiting on a person) unless include_feedback, issues blocked_by an open issue unless include_blocked, and issues that are not Ready in projects that require it; exclude_tags skips issues with any of those tags. Review jobs come first where a review column is full.', S.NextIssue.shape, false, (a) =>
     call('POST', '/api/v1/issues/next', a),
+  );
+  tool(
+    'request_review',
+    'Ask for a review of your finished work on an assigned issue: it moves to review, your claim is released, and someone else (never you) approves it or requests changes. Record your tests first; the note says what changed and how it was tested.',
+    { issue: issueRef, ...S.RequestReview.shape },
+    false,
+    ({ issue, ...body }) => call('POST', `/api/v1/issues/${enc(issue)}/review`, body),
+  );
+  tool(
+    'submit_review',
+    "Decide a review of someone else's work on an issue in review: verdict approve resolves it (resolution defaults to fixed; give commit_sha and fixed_version as when resolving), request_changes sends it back to its handler as assigned and needs a note saying what must change. The work's author can't review it, with any token.",
+    { issue: issueRef, ...S.SubmitReview.shape },
+    false,
+    ({ issue, ...body }) => call('POST', `/api/v1/issues/${enc(issue)}/review/submit`, body),
   );
   tool('link_issues', 'Link two issues (duplicate_of, related_to, parent_of, child_of, blocks, blocked_by).', { issue: issueRef, ...S.Link.shape }, false, ({ issue, ...body }) =>
     call('POST', `/api/v1/issues/${enc(issue)}/links`, body),

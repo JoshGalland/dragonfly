@@ -2,8 +2,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { z } from 'zod';
 import { tx, type DB } from './db.js';
 import {
-  ADMIN_LEVEL, CANONICAL_LINKS, DONE_STATUSES, LINK_INVERSE, OPEN_STATUSES, PRIORITIES, ROLES, SEVERITIES, WORKFLOW,
-  rankSql, roleName, type LinkType, type RoleName, type Scope, type Status, type VERIFICATION_STATES,
+  ADMIN_LEVEL, CANONICAL_LINKS, DONE_STATUSES, LINK_INVERSE, OPEN_STATUSES, PRIORITIES, ROLES, SEVERITIES, WIP_STATUSES, WORKFLOW,
+  rankSql, roleName, type LinkType, type RoleName, type Scope, type Status, type VERIFICATION_STATES, type WipMode,
 } from './enums.js';
 import { DfError, conflict, forbidden, invalid, notFound } from './errors.js';
 import type * as S from './schemas.js';
@@ -49,6 +49,13 @@ export interface Actor {
 }
 
 type Row = Record<string, any>;
+
+/** A non-fatal note on a successful call, e.g. resolving without a verified test or going past a WIP limit. */
+export interface Warning {
+  code: string;
+  message: string;
+  hint: string;
+}
 
 export interface Verification {
   state: (typeof VERIFICATION_STATES)[number];
@@ -392,10 +399,93 @@ export class Service {
   updateProject(actor: Actor, key: string, input: In<typeof S.UpdateProject>) {
     this.need(actor, 'write');
     const p = this.projectByKey(actor, key, 'manager');
-    this.db
-      .prepare('UPDATE projects SET name = COALESCE(?, name), description = COALESCE(?, description), archived = COALESCE(?, archived) WHERE id = ?')
-      .run(input.name ?? null, input.description ?? null, input.archived === undefined ? null : input.archived ? 1 : 0, p.id);
+    tx(this.db, () => {
+      this.db
+        .prepare('UPDATE projects SET name = COALESCE(?, name), description = COALESCE(?, description), archived = COALESCE(?, archived) WHERE id = ?')
+        .run(input.name ?? null, input.description ?? null, input.archived === undefined ? null : input.archived ? 1 : 0, p.id);
+      // Flow settings: each change is recorded as a project event.
+      const before = this.flowSettings(p);
+      if (input.wip_limits) {
+        const limits: Record<string, number> = { ...before.wip_limits };
+        for (const [status, n] of Object.entries(input.wip_limits)) {
+          if (n === null || n === undefined) delete limits[status];
+          else limits[status] = n;
+        }
+        const ordered = Object.fromEntries(WIP_STATUSES.filter((st) => limits[st] !== undefined).map((st) => [st, limits[st]!]));
+        if (JSON.stringify(ordered) !== JSON.stringify(before.wip_limits)) {
+          this.db.prepare('UPDATE projects SET wip_limits = ? WHERE id = ?').run(JSON.stringify(ordered), p.id);
+          this.event(actor, p.id, null, 'project_updated', 'wip_limits', before.wip_limits, ordered);
+        }
+      }
+      if (input.wip_mode && input.wip_mode !== before.wip_mode) {
+        this.db.prepare('UPDATE projects SET wip_mode = ? WHERE id = ?').run(input.wip_mode, p.id);
+        this.event(actor, p.id, null, 'project_updated', 'wip_mode', before.wip_mode, input.wip_mode);
+      }
+      if (input.require_ready !== undefined && input.require_ready !== before.require_ready) {
+        this.db.prepare('UPDATE projects SET require_ready = ? WHERE id = ?').run(input.require_ready ? 1 : 0, p.id);
+        this.event(actor, p.id, null, 'project_updated', 'require_ready', String(before.require_ready), String(input.require_ready));
+      }
+    });
     return this.getProject(actor, key);
+  }
+
+  /** A project's flow settings: WIP limits per column, warn or enforce, and the Ready gate. */
+  private flowSettings(p: Row): { wip_limits: Record<string, number>; wip_mode: WipMode; require_ready: boolean } {
+    let limits: Record<string, number> = {};
+    try {
+      limits = JSON.parse(p.wip_limits ?? '{}');
+    } catch {
+      limits = {};
+    }
+    return { wip_limits: limits, wip_mode: p.wip_mode === 'enforce' ? 'enforce' : 'warn', require_ready: !!p.require_ready };
+  }
+
+  /** Open issues per status in one project (the project's own issues, not its subprojects'). */
+  private columnCounts(projectId: number): Record<string, number> {
+    const rows = this.db.prepare('SELECT status, count(*) AS n FROM issues WHERE project_id = ? GROUP BY status').all(projectId) as Row[];
+    return Object.fromEntries(rows.map((r) => [r.status, r.n as number]));
+  }
+
+  /** Flow settings plus each open column's count against its limit: what the board shows in its column headers. */
+  private flow(p: Row) {
+    const settings = this.flowSettings(p);
+    const counts = this.columnCounts(p.id);
+    return {
+      ...settings,
+      columns: WIP_STATUSES.map((status) => {
+        const count = counts[status] ?? 0;
+        const limit = settings.wip_limits[status] ?? null;
+        return { status, count, limit, full: limit !== null && count >= limit, over: limit !== null && count > limit };
+      }),
+    };
+  }
+
+  /**
+   * Check a move of one issue into a board column against the project's WIP limit. Returns a warning when the move
+   * takes the column past its limit. When the project enforces its limits and the actor is an agent, the move is
+   * refused instead, unless enforceable is false (moves that must never be trapped, such as review decisions).
+   */
+  private wipCheck(actor: Actor, project: Row, to: Status, enforceable = true): Warning | null {
+    const { wip_limits, wip_mode } = this.flowSettings(project);
+    const limit = wip_limits[to];
+    if (limit === undefined) return null;
+    const count = this.columnCounts(project.id)[to] ?? 0;
+    if (count < limit) return null;
+    const where = `${project.key} ${to}`;
+    if (enforceable && wip_mode === 'enforce' && actor.kind === 'agent')
+      throw conflict(
+        'WIP_LIMIT',
+        `The ${where} column is full (${count} of ${limit}), and ${project.key} enforces its WIP limits for agents`,
+        to === 'review'
+          ? 'Review or finish work already in review first (next_issue with job "review"), or ask a project manager to raise the limit.'
+          : `Finish work already in ${to} first, review someone else's work (next_issue with job "review"), or ask a project manager to raise the limit.`,
+        { status: to, count, limit },
+      );
+    return {
+      code: 'WIP_LIMIT_EXCEEDED',
+      message: `The ${where} column is now over its WIP limit (${count + 1} of ${limit})`,
+      hint: 'Finish or review work in that column before starting more.',
+    };
   }
 
   getProject(actor: Actor, key: string) {
@@ -418,6 +508,7 @@ export class Service {
         this.db.prepare('SELECT u.username, u.kind, m.role FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.project_id = ? ORDER BY u.username').all(p.id) as Row[]
       ).map((m) => ({ username: m.username, kind: m.kind, role: roleName(m.role) })),
       vocabulary: { statuses: Object.keys(WORKFLOW), severities: SEVERITIES, priorities: PRIORITIES },
+      flow: this.flow(p),
     };
   }
 
@@ -535,9 +626,13 @@ export class Service {
   // ---------------------------------------------------------------- issues: reading
 
   private issueSelect = `
-    SELECT i.*, p.key AS project_key, r.username AS reporter, h.username AS handler, h.kind AS handler_kind, cu.username AS claim_holder,
-      c.name AS category, tv.name AS target_version, fv.name AS fixed_version,
-      (SELECT json_group_array(t.name) FROM issue_tags it JOIN tags t ON t.id = it.tag_id WHERE it.issue_id = i.id) AS tags_json
+    SELECT i.*, p.key AS project_key, p.require_ready AS project_require_ready, r.username AS reporter, h.username AS handler, h.kind AS handler_kind,
+      cu.username AS claim_holder, c.name AS category, tv.name AS target_version, fv.name AS fixed_version,
+      (SELECT json_group_array(t.name) FROM issue_tags it JOIN tags t ON t.id = it.tag_id WHERE it.issue_id = i.id) AS tags_json,
+      (SELECT count(*) FROM relationships rl JOIN issues bi ON bi.id = rl.source_id
+         WHERE rl.type = 'blocks' AND rl.target_id = i.id AND bi.status NOT IN ('resolved','closed')) AS open_blockers,
+      rv.id AS review_id, rv.requested_by AS review_requested_by, rv.author_handler_id AS review_handler_id, rq.username AS review_requester,
+      rv.request_note AS review_note, rv.requested_at AS review_requested_at
     FROM issues i
       JOIN projects p ON p.id = i.project_id
       JOIN users r ON r.id = i.reporter_id
@@ -545,7 +640,32 @@ export class Service {
       LEFT JOIN users cu ON cu.id = i.claim_user_id
       LEFT JOIN categories c ON c.id = i.category_id
       LEFT JOIN versions tv ON tv.id = i.target_version_id
-      LEFT JOIN versions fv ON fv.id = i.fixed_version_id`;
+      LEFT JOIN versions fv ON fv.id = i.fixed_version_id
+      LEFT JOIN reviews rv ON rv.issue_id = i.id AND rv.decided_at IS NULL
+      LEFT JOIN users rq ON rq.id = rv.requested_by`;
+
+  /** SQL true when issue i is Ready: acceptance criteria present, no open blocker, not waiting on feedback. */
+  private readySql = `(trim(i.acceptance_criteria) <> '' AND i.status <> 'feedback' AND NOT EXISTS (SELECT 1 FROM relationships rl JOIN issues bi ON bi.id = rl.source_id
+      WHERE rl.type = 'blocks' AND rl.target_id = i.id AND bi.status NOT IN ('resolved','closed')))`;
+
+  /**
+   * Whether an issue is Ready to be worked on, and if not, why. Ready = acceptance criteria present, no open blockers
+   * and not in feedback. required says whether the project's next_issue hands out only Ready issues.
+   */
+  private readiness(row: Row) {
+    const reasons: { code: string; message: string }[] = [];
+    if (!String(row.acceptance_criteria ?? '').trim()) reasons.push({ code: 'NO_ACCEPTANCE_CRITERIA', message: 'No acceptance criteria yet' });
+    if (row.open_blockers > 0)
+      reasons.push({ code: 'BLOCKED', message: `Blocked by ${row.open_blockers === 1 ? 'an open issue' : `${row.open_blockers} open issues`}` });
+    if (row.status === 'feedback') reasons.push({ code: 'WAITING_ON_FEEDBACK', message: 'Waiting on a person (feedback)' });
+    return { ready: reasons.length === 0, required: !!row.project_require_ready, reasons };
+  }
+
+  /** The open review of an issue in review: who asked, when, and what to look at. Its authors can't approve it. */
+  private reviewDto(row: Row) {
+    if (!row.review_id) return null;
+    return { id: row.review_id as number, requested_by: row.review_requester as string, requested_at: row.review_requested_at as string, note: row.review_note as string };
+  }
 
   private issueDto(row: Row, role: number, tests?: Row[]) {
     const now = this.ts();
@@ -559,6 +679,7 @@ export class Service {
       steps: row.steps,
       expected: row.expected,
       actual: row.actual,
+      acceptance_criteria: (row.acceptance_criteria ?? '') as string,
       environment: row.environment ? JSON.parse(row.environment) : null,
       status: row.status as Status,
       resolution: row.resolution,
@@ -581,6 +702,9 @@ export class Service {
       /** When the issue entered its current status (its age in a board column). */
       status_changed_at: (row.status_changed_at ?? row.created_at) as string,
       revision: row.revision,
+      ready: this.readiness(row),
+      /** Set while the issue is in review. */
+      review: this.reviewDto(row),
       verification: this.verification(row, tests),
       allowed_transitions: role >= ROLES.developer ? WORKFLOW[row.status as Status] : [],
       created_at: row.created_at,
@@ -632,6 +756,7 @@ export class Service {
       ...this.issueDto(row, role, tests), attachments: files.issue, notes, links, watchers, history,
       tests: tests.map((t) => this.testDto(t)),
       docs: this.docRows(row.id).map((d) => this.docDto(d)),
+      reviews: this.reviewsFor(row.id),
     };
   }
 
@@ -778,8 +903,11 @@ export class Service {
     };
   }
 
-  /** `within` limits the search to these project ids (used by nextIssue to search only projects the actor can work in). */
-  searchIssues(actor: Actor, q: S.SearchQueryT, within?: Set<number>) {
+  /**
+   * `within` limits the search to these project ids (used by nextIssue to search only projects the actor can work in);
+   * `extra` adds SQL conditions on i (issues) and p (projects), also for nextIssue.
+   */
+  searchIssues(actor: Actor, q: S.SearchQueryT, within?: Set<number>, extra?: { where: string[]; args: unknown[] }) {
     this.need(actor, 'read');
     if (q.saved) {
       const s = this.db.prepare('SELECT query FROM saved_queries WHERE user_id = ? AND name = ?').get(actor.id, q.saved) as Row | undefined;
@@ -831,6 +959,8 @@ export class Service {
       where.push(q.blocked ? blockedSql : `NOT ${blockedSql}`);
       args.push(...DONE_STATUSES);
     }
+    if (q.ready !== undefined) where.push(q.ready ? this.readySql : `NOT ${this.readySql}`);
+    if (extra) (where.push(...extra.where), args.push(...extra.args));
     if (q.category) (where.push('c.name = ?'), args.push(q.category));
     if (q.target_version) (where.push('tv.name = ?'), args.push(q.target_version));
     if (q.fingerprint) (where.push('i.fingerprint = ?'), args.push(q.fingerprint));
@@ -989,13 +1119,13 @@ export class Service {
         const handlerId = this.handlerId(actor, p, input.handler);
         const r = this.db
           .prepare(
-            `INSERT INTO issues (project_id, number, summary, description, steps, expected, actual, environment, status, severity, priority,
+            `INSERT INTO issues (project_id, number, summary, description, steps, expected, actual, acceptance_criteria, environment, status, severity, priority,
               reproducibility, resolution, reporter_id, handler_id, category_id, target_version_id, fingerprint, last_seen_at, commit_sha, branch,
               created_at, updated_at, status_changed_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
-            p.id, number, input.summary, input.description, input.steps, input.expected, input.actual,
+            p.id, number, input.summary, input.description, input.steps, input.expected, input.actual, input.acceptance_criteria,
             input.environment ? JSON.stringify(input.environment) : null,
             handlerId ? 'assigned' : 'new', input.severity, input.priority, input.reproducibility,
             actor.id, handlerId, this.categoryId(p, input.category), this.versionId(p, input.target_version, 'target_version'),
@@ -1026,7 +1156,7 @@ export class Service {
       const set = (field: string, col: string, value: unknown, display: unknown = value) => {
         if (value !== undefined && value !== row[col]) changes.push({ col, field, value, display, old: row[field] ?? null });
       };
-      for (const f of ['summary', 'description', 'steps', 'expected', 'actual', 'severity', 'priority', 'reproducibility', 'commit_sha', 'branch'] as const)
+      for (const f of ['summary', 'description', 'steps', 'expected', 'actual', 'acceptance_criteria', 'severity', 'priority', 'reproducibility', 'commit_sha', 'branch'] as const)
         set(f, f, input[f]);
       if (input.environment !== undefined) set('environment', 'environment', input.environment ? JSON.stringify(input.environment) : null);
       if (input.category !== undefined) set('category', 'category_id', this.categoryId(project, input.category), input.category);
@@ -1086,47 +1216,224 @@ export class Service {
       if (from === to && !input.resolution) throw conflict('NO_CHANGE', `Issue is already ${to}`, 'Send a different status.');
       if (from !== to && !WORKFLOW[from].includes(to))
         throw conflict('INVALID_TRANSITION', `Can't move from ${from} to ${to}`, `Allowed from ${from}: ${WORKFLOW[from].join(', ')}.`, { allowed: WORKFLOW[from] });
-
-      let resolution: string = row.resolution;
-      let handlerId: number | null = row.handler_id;
-      const done = DONE_STATUSES.includes(to);
-      if (done) {
-        resolution = input.resolution ?? (['open', 'reopened'].includes(row.resolution) ? 'fixed' : row.resolution);
-        if (resolution === 'open' || resolution === 'reopened')
-          throw invalid('resolution', `A ${to} issue can't have resolution "${resolution}"`, 'Use fixed, duplicate, not_a_bug, wont_fix, unable_to_duplicate, not_fixable or suspended.');
-      } else {
-        if (input.resolution && input.resolution !== 'open' && input.resolution !== 'reopened')
-          throw invalid('resolution', `Resolution "${input.resolution}" only applies to resolved or closed issues`, 'Omit resolution when reopening or triaging.');
-        if (DONE_STATUSES.includes(from)) resolution = 'reopened';
+      // The review stage follows the same rules whichever route is used (request_review, submit_review, a transition
+      // or a card dragged on the board): moving in requests a review, moving out decides it.
+      if (to === 'review' && from !== 'review') return this.startReview(actor, row, project, input.note ?? '');
+      if (from === 'review' && to !== 'review') {
+        if (to === 'assigned' && this.reviewAuthors(row).includes(actor.id)) return this.withdrawReview(actor, row, project, input.note ?? '');
+        return this.decideReview(actor, row, project, to === 'resolved' ? 'approve' : 'request_changes', {
+          note: input.note ?? '', resolution: input.resolution, fixed_version: input.fixed_version, commit_sha: input.commit_sha, duplicate_of: input.duplicate_of,
+        });
       }
-      if (to === 'assigned') handlerId = input.handler ? this.handlerId(actor, project, input.handler) : (row.handler_id ?? actor.id);
-      if (resolution === 'duplicate') {
-        if (!input.duplicate_of) throw invalid('duplicate_of', 'Resolution "duplicate" needs duplicate_of', 'Give the key of the issue this one duplicates.');
-        this.link(actor, String(row.id), { type: 'duplicate_of', target: input.duplicate_of });
-      }
-      const fixedVersion = input.fixed_version ? this.versionId(project, input.fixed_version, 'fixed_version') : row.fixed_version_id;
+      return this.moveStatus(actor, row, project, input);
+    });
+  }
 
+  /**
+   * Change an issue's status (already checked against WORKFLOW and the actor's role) with everything that goes with
+   * it: resolution, handler, fixed version, commit, the WIP limit of the column it enters, events, a note and the
+   * issue thread's status line. Returns the issue, with warnings when there are any.
+   */
+  private moveStatus(
+    actor: Actor,
+    row: Row,
+    project: Row,
+    input: Omit<In<typeof S.Transition>, 'expected_revision'>,
+    opts: { enforceWip?: boolean; clearClaim?: boolean; chatLine?: string | null; noteKind?: string } = {},
+  ) {
+    const from = row.status as Status;
+    const to = input.status;
+    let resolution: string = row.resolution;
+    let handlerId: number | null = row.handler_id;
+    const done = DONE_STATUSES.includes(to);
+    if (done) {
+      resolution = input.resolution ?? (['open', 'reopened'].includes(row.resolution) ? 'fixed' : row.resolution);
+      if (resolution === 'open' || resolution === 'reopened')
+        throw invalid('resolution', `A ${to} issue can't have resolution "${resolution}"`, 'Use fixed, duplicate, not_a_bug, wont_fix, unable_to_duplicate, not_fixable or suspended.');
+    } else {
+      if (input.resolution && input.resolution !== 'open' && input.resolution !== 'reopened')
+        throw invalid('resolution', `Resolution "${input.resolution}" only applies to resolved or closed issues`, 'Omit resolution when reopening or triaging.');
+      if (DONE_STATUSES.includes(from)) resolution = 'reopened';
+    }
+    const warnings: Warning[] = [];
+    if (from !== to) {
+      const wip = this.wipCheck(actor, project, to, opts.enforceWip ?? true);
+      if (wip) warnings.push(wip);
+    }
+    if (to === 'assigned') handlerId = input.handler ? this.handlerId(actor, project, input.handler) : (row.handler_id ?? actor.id);
+    if (resolution === 'duplicate') {
+      if (!input.duplicate_of) throw invalid('duplicate_of', 'Resolution "duplicate" needs duplicate_of', 'Give the key of the issue this one duplicates.');
+      this.link(actor, String(row.id), { type: 'duplicate_of', target: input.duplicate_of });
+    }
+    const fixedVersion = input.fixed_version ? this.versionId(project, input.fixed_version, 'fixed_version') : row.fixed_version_id;
+    const clearClaim = done || !!opts.clearClaim;
+
+    this.db
+      .prepare(
+        `UPDATE issues SET status = ?, resolution = ?, handler_id = ?, fixed_version_id = ?, commit_sha = COALESCE(?, commit_sha)${clearClaim ? ', claim_user_id = NULL, claim_expires_at = NULL' : ''}${from !== to ? ', status_changed_at = ?' : ''} WHERE id = ?`,
+      )
+      .run(to, resolution, handlerId, fixedVersion, input.commit_sha ?? null, ...(from !== to ? [this.ts()] : []), row.id);
+    if (from !== to) this.event(actor, project.id, row.id, 'status_changed', 'status', from, to);
+    const statusLine =
+      opts.chatLine !== undefined ? opts.chatLine : this.statusLine(`${row.project_key}-${row.number}`, from, to, resolution, input.fixed_version ?? null, input.commit_sha ?? null);
+    if (statusLine) this.chat.postIssueStatus(actor, row.id, statusLine);
+    if (resolution !== row.resolution) this.event(actor, project.id, row.id, 'updated', 'resolution', row.resolution, resolution);
+    if (handlerId !== row.handler_id)
+      this.event(actor, project.id, row.id, 'updated', 'handler', row.handler, (this.db.prepare('SELECT username FROM users WHERE id = ?').get(handlerId) as Row).username);
+    if (fixedVersion !== row.fixed_version_id) this.event(actor, project.id, row.id, 'updated', 'fixed_version', row.fixed_version, input.fixed_version);
+    if (input.commit_sha && input.commit_sha !== row.commit_sha) this.event(actor, project.id, row.id, 'updated', 'commit_sha', row.commit_sha, input.commit_sha);
+    if (input.note) this.insertNote(actor, row as any, opts.noteKind ?? (to === 'resolved' ? 'fix' : 'comment'), 'public', input.note);
+    this.touch(row.id);
+    const out = this.getIssue(actor, String(row.id));
+    // A nudge, not a gate: resolving as fixed without verified tests succeeds, with a warning that says what to do.
+    if (to === 'resolved' && from !== 'resolved' && resolution === 'fixed' && out.verification.state !== 'verified')
+      warnings.push(this.unverifiedWarning(out.key, out.verification));
+    return warnings.length ? { ...out, warnings } : out;
+  }
+
+  // ---------------------------------------------------------------- review
+
+  /** The principals who did the work under review: whoever asked for the review, and the issue's handler then. */
+  private reviewAuthors(row: Row): number[] {
+    const r = this.db.prepare('SELECT requested_by, author_handler_id FROM reviews WHERE issue_id = ? AND decided_at IS NULL').get(row.id) as Row | undefined;
+    if (!r) return row.handler_id ? [row.handler_id] : [];
+    return [r.requested_by, r.author_handler_id].filter((x): x is number => typeof x === 'number');
+  }
+
+  private ownWork(key: string, hint: string) {
+    return new DfError(403, 'OWN_WORK', `You did the work on ${key}, so you can't approve or review it`, hint);
+  }
+
+  /** Every review of an issue, oldest first. */
+  private reviewsFor(issueId: number) {
+    return (
       this.db
         .prepare(
-          `UPDATE issues SET status = ?, resolution = ?, handler_id = ?, fixed_version_id = ?, commit_sha = COALESCE(?, commit_sha)${done ? ', claim_user_id = NULL, claim_expires_at = NULL' : ''}${from !== to ? ', status_changed_at = ?' : ''} WHERE id = ?`,
+          `SELECT rv.*, rq.username AS requester, rr.username AS reviewer FROM reviews rv JOIN users rq ON rq.id = rv.requested_by
+           LEFT JOIN users rr ON rr.id = rv.reviewer_id WHERE rv.issue_id = ? ORDER BY rv.id`,
         )
-        .run(to, resolution, handlerId, fixedVersion, input.commit_sha ?? null, ...(from !== to ? [this.ts()] : []), row.id);
-      if (from !== to) this.event(actor, project.id, row.id, 'status_changed', 'status', from, to);
-      const statusLine = this.statusLine(`${row.project_key}-${row.number}`, from, to, resolution, input.fixed_version ?? null, input.commit_sha ?? null);
-      if (statusLine) this.chat.postIssueStatus(actor, row.id, statusLine);
-      if (resolution !== row.resolution) this.event(actor, project.id, row.id, 'updated', 'resolution', row.resolution, resolution);
-      if (handlerId !== row.handler_id)
-        this.event(actor, project.id, row.id, 'updated', 'handler', row.handler, (this.db.prepare('SELECT username FROM users WHERE id = ?').get(handlerId) as Row).username);
-      if (fixedVersion !== row.fixed_version_id) this.event(actor, project.id, row.id, 'updated', 'fixed_version', row.fixed_version, input.fixed_version);
-      if (input.commit_sha && input.commit_sha !== row.commit_sha) this.event(actor, project.id, row.id, 'updated', 'commit_sha', row.commit_sha, input.commit_sha);
-      if (input.note) this.insertNote(actor, row as any, to === 'resolved' ? 'fix' : 'comment', 'public', input.note);
-      this.touch(row.id);
-      const out = this.getIssue(actor, String(row.id));
-      // A nudge, not a gate: resolving as fixed without verified tests succeeds, with a warning that says what to do.
-      if (to === 'resolved' && from !== 'resolved' && resolution === 'fixed' && out.verification.state !== 'verified')
-        return { ...out, warnings: [this.unverifiedWarning(out.key, out.verification)] };
-      return out;
+        .all(issueId) as Row[]
+    ).map((r) => ({
+      id: r.id as number,
+      requested_by: r.requester as string,
+      requested_at: r.requested_at as string,
+      request_note: r.request_note as string,
+      outcome: (r.outcome ?? null) as 'approved' | 'changes_requested' | 'withdrawn' | null,
+      reviewer: (r.reviewer ?? null) as string | null,
+      note: r.note as string,
+      decided_at: (r.decided_at ?? null) as string | null,
+    }));
+  }
+
+  /** Ask for a review of the work on an assigned issue: it moves to review and the requester's claim is released. */
+  requestReview(actor: Actor, ref: string, input: In<typeof S.RequestReview>) {
+    this.need(actor, 'write');
+    return tx(this.db, () => {
+      const { row, project } = this.issueRow(actor, ref);
+      this.requireRole(actor, project.id, 'developer', 'request reviews');
+      this.checkRevision(row, input.expected_revision);
+      const key = `${row.project_key}-${row.number}`;
+      if (row.status === 'review') throw conflict('ALREADY_IN_REVIEW', `${key} is already waiting for review`, 'Wait for a reviewer, or withdraw it with transition_issue status=assigned.');
+      if (!WORKFLOW[row.status as Status].includes('review'))
+        throw conflict('INVALID_TRANSITION', `Only assigned issues go to review; ${key} is ${row.status}`, 'Claim it first (claiming assigns it to you), do the work, then request review.', {
+          allowed: WORKFLOW[row.status as Status],
+        });
+      return this.startReview(actor, row, project, input.note);
     });
+  }
+
+  private startReview(actor: Actor, row: Row, project: Row, note: string) {
+    const key = `${row.project_key}-${row.number}`;
+    const now = this.ts();
+    if (row.claim_user_id && row.claim_user_id !== actor.id && row.claim_expires_at > now)
+      throw conflict('CLAIMED', `Claimed by ${row.claim_holder} until ${row.claim_expires_at}`, 'Only the claim holder (or someone after the claim lapses) can send it to review.', {
+        holder: row.claim_holder, expires_at: row.claim_expires_at,
+      });
+    const warnings: Warning[] = [];
+    const wip = this.wipCheck(actor, project, 'review');
+    if (wip) warnings.push(wip);
+    const r = this.db
+      .prepare('INSERT INTO reviews (issue_id, requested_by, author_handler_id, request_note, requested_at) VALUES (?, ?, ?, ?, ?)')
+      .run(row.id, actor.id, row.handler_id ?? null, note, now);
+    const reviewId = Number(r.lastInsertRowid);
+    this.db.prepare("UPDATE issues SET status = 'review', status_changed_at = ?, claim_user_id = NULL, claim_expires_at = NULL WHERE id = ?").run(now, row.id);
+    this.event(actor, project.id, row.id, 'status_changed', 'status', row.status, 'review');
+    const released = row.claim_user_id && row.claim_expires_at > now ? row.claim_holder : null;
+    this.event(actor, project.id, row.id, 'review_requested', 'review', null, actor.username, { review_id: reviewId, note, ...(released ? { claim_released: released } : {}) });
+    this.chat.postIssueStatus(actor, row.id, `${key} is ready for review (asked by ${actor.username}).`);
+    this.touch(row.id);
+    const out = this.getIssue(actor, String(row.id));
+    return warnings.length ? { ...out, warnings } : out;
+  }
+
+  /** Approve the work (the issue is resolved) or request changes (it goes back to assigned, to its handler). */
+  submitReview(actor: Actor, ref: string, input: In<typeof S.SubmitReview>) {
+    this.need(actor, 'write');
+    return tx(this.db, () => {
+      const { row, project } = this.issueRow(actor, ref);
+      this.requireRole(actor, project.id, 'developer', 'review work');
+      this.checkRevision(row, input.expected_revision);
+      if (row.status !== 'review')
+        throw conflict('NOT_IN_REVIEW', `${row.project_key}-${row.number} is ${row.status}, not waiting for review`, 'Only issues in review can be reviewed; the handler asks with request_review.');
+      return this.decideReview(actor, row, project, input.verdict, input);
+    });
+  }
+
+  private decideReview(
+    actor: Actor,
+    row: Row,
+    project: Row,
+    verdict: 'approve' | 'request_changes',
+    input: { note: string; resolution?: In<typeof S.Transition>['resolution']; fixed_version?: string; commit_sha?: string; duplicate_of?: string },
+  ) {
+    const key = `${row.project_key}-${row.number}`;
+    const authors = this.reviewAuthors(row);
+    if (authors.includes(actor.id))
+      throw this.ownWork(
+        key,
+        verdict === 'approve'
+          ? 'Someone else on the project has to review it: next_issue hands review jobs to developers who did not do the work.'
+          : 'To change it yourself, withdraw the review request with transition_issue status=assigned.',
+      );
+    const now = this.ts();
+    if (row.claim_user_id && row.claim_user_id !== actor.id && row.claim_expires_at > now)
+      throw conflict('CLAIMED', `${row.claim_holder} is reviewing ${key} (claimed until ${row.claim_expires_at})`, 'Pick another review job, or wait for the claim to lapse.', {
+        holder: row.claim_holder, expires_at: row.claim_expires_at,
+      });
+    const open = this.db.prepare('SELECT * FROM reviews WHERE issue_id = ? AND decided_at IS NULL').get(row.id) as Row | undefined;
+    let reviewId: number;
+    let requester: number | null;
+    if (open) {
+      reviewId = open.id;
+      requester = open.requested_by;
+    } else {
+      // In review with no open request (not expected): record one on the handler's behalf so the decision has a row.
+      requester = row.handler_id ?? actor.id;
+      reviewId = Number(this.db.prepare('INSERT INTO reviews (issue_id, requested_by, author_handler_id, requested_at) VALUES (?, ?, ?, ?)').run(row.id, requester, row.handler_id ?? null, now).lastInsertRowid);
+    }
+    const outcome = verdict === 'approve' ? 'approved' : 'changes_requested';
+    this.db.prepare('UPDATE reviews SET reviewer_id = ?, outcome = ?, note = ?, decided_at = ? WHERE id = ?').run(actor.id, outcome, input.note, now, reviewId);
+    this.event(actor, project.id, row.id, 'review_submitted', 'review', null, outcome, { review_id: reviewId, verdict, note: input.note });
+    if (verdict === 'approve') {
+      const resolution = input.resolution ?? (['open', 'reopened'].includes(row.resolution) ? 'fixed' : row.resolution);
+      return this.moveStatus(actor, row, project, { status: 'resolved', resolution: input.resolution, fixed_version: input.fixed_version, commit_sha: input.commit_sha, duplicate_of: input.duplicate_of }, {
+        clearClaim: true,
+        chatLine: `${key} approved by ${actor.username} and resolved as ${String(resolution).replace(/_/g, ' ')}.`,
+      });
+    }
+    const handler = row.handler ?? (this.db.prepare('SELECT username FROM users WHERE id = ?').get(requester) as Row | undefined)?.username;
+    return this.moveStatus(actor, row, project, { status: 'assigned', handler }, {
+      enforceWip: false, clearClaim: true, chatLine: `${key}: changes requested by ${actor.username}.`,
+    });
+  }
+
+  /** The author takes the work back out of review before anyone has decided. */
+  private withdrawReview(actor: Actor, row: Row, project: Row, note: string) {
+    const now = this.ts();
+    const open = this.db.prepare('SELECT id FROM reviews WHERE issue_id = ? AND decided_at IS NULL').get(row.id) as Row | undefined;
+    if (open) this.db.prepare("UPDATE reviews SET reviewer_id = ?, outcome = 'withdrawn', note = ?, decided_at = ? WHERE id = ?").run(actor.id, note, now, open.id);
+    this.event(actor, project.id, row.id, 'review_withdrawn', 'review', null, 'withdrawn', { review_id: open?.id ?? null, note });
+    return this.moveStatus(actor, row, project, { status: 'assigned' }, { enforceWip: false, chatLine: null });
   }
 
   /** What an issue's chat thread is told about a status change: resolving, closing and reopening only. */
@@ -1407,25 +1714,36 @@ export class Service {
     return tx(this.db, () => {
       const { row, project } = this.issueRow(actor, ref);
       this.requireRole(actor, project.id, 'developer', 'claim issues');
+      const key = `${row.project_key}-${row.number}`;
       if (!OPEN_STATUSES.includes(row.status))
-        throw conflict('ISSUE_NOT_OPEN', `${row.project_key}-${row.number} is ${row.status}`, 'Reopen it first with a transition.');
+        throw conflict('ISSUE_NOT_OPEN', `${key} is ${row.status}`, 'Reopen it first with a transition.');
       const now = this.ts();
       if (row.claim_user_id && row.claim_user_id !== actor.id && row.claim_expires_at > now)
         throw conflict('CLAIMED', `Claimed by ${row.claim_holder} until ${row.claim_expires_at}`, 'Pick another issue (POST /api/v1/issues/next) or wait for the claim to lapse.', {
           holder: row.claim_holder, expires_at: row.claim_expires_at,
         });
+      // Claiming an issue in review claims the review job: the handler and status stay, and its authors can't take it.
+      const review = row.status === 'review';
+      if (review && this.reviewAuthors(row).includes(actor.id))
+        throw this.ownWork(key, 'Someone else has to review it. To keep working on it yourself, withdraw the review request with transition_issue status=assigned.');
+      const moves = !review && input.assign && row.status !== 'assigned' && WORKFLOW[row.status as Status].includes('assigned');
+      const warnings: Warning[] = [];
+      if (moves) {
+        const wip = this.wipCheck(actor, project, 'assigned');
+        if (wip) warnings.push(wip);
+      }
       const renew = row.claim_user_id === actor.id && row.claim_expires_at > now;
       const expires = new Date(this.now().getTime() + input.ttl_seconds * 1000).toISOString();
       this.db.prepare('UPDATE issues SET claim_user_id = ?, claim_expires_at = ? WHERE id = ?').run(actor.id, expires, row.id);
-      this.event(actor, project.id, row.id, renew ? 'claim_renewed' : 'claimed', null, null, null, { expires_at: expires });
+      this.event(actor, project.id, row.id, renew ? 'claim_renewed' : 'claimed', null, null, null, { expires_at: expires, ...(review ? { job: 'review' } : {}) });
       let fieldsChanged = false;
-      if (input.assign) {
+      if (input.assign && !review) {
         if (row.handler_id !== actor.id) {
           this.db.prepare('UPDATE issues SET handler_id = ? WHERE id = ?').run(this.handlerId(actor, project, actor.username), row.id);
           this.event(actor, project.id, row.id, 'updated', 'handler', row.handler, actor.username);
           fieldsChanged = true;
         }
-        if (row.status !== 'assigned' && WORKFLOW[row.status as Status].includes('assigned')) {
+        if (moves) {
           this.db.prepare("UPDATE issues SET status = 'assigned', status_changed_at = ? WHERE id = ?").run(this.ts(), row.id);
           this.event(actor, project.id, row.id, 'status_changed', 'status', row.status, 'assigned');
           fieldsChanged = true;
@@ -1434,7 +1752,8 @@ export class Service {
       // A claim or renewal alone doesn't change the issue's fields, so revision stays; assigning does.
       if (fieldsChanged) this.touch(row.id);
       else this.touchUpdated(row.id);
-      return this.getIssue(actor, String(row.id));
+      const out = this.getIssue(actor, String(row.id));
+      return warnings.length ? { ...out, warnings } : out;
     });
   }
 
@@ -1464,24 +1783,75 @@ export class Service {
     });
   }
 
-  /** Claim the most urgent open, unclaimed issue matching the filter; skips "feedback" (waiting on someone) unless include_feedback, and issues blocked by an open issue unless include_blocked. Returns { issue: null } when the queue is empty. */
+  /**
+   * Claim the most urgent open, unclaimed job matching the filter: an issue to work on, or (job "review") an issue in
+   * review that the actor didn't work on. Work skips "feedback" (waiting on someone) unless include_feedback, issues
+   * blocked by an open issue unless include_blocked, and, in projects that require it, issues that aren't Ready.
+   * Where a project's review column is full (at or over its WIP limit), its review jobs come before any work. Where
+   * a project enforces its limits and its assigned column is full, an agent gets no new work there.
+   * Returns { issue: null } when there is nothing to hand out.
+   */
   nextIssue(actor: Actor, input: In<typeof S.NextIssue>) {
     this.need(actor, 'write');
     return tx(this.db, () => {
-      const { ttl_seconds, include_feedback, include_blocked, ...filter } = input;
+      const { ttl_seconds, include_feedback, include_blocked, job, ...filter } = input;
       // Search only active projects where the actor can claim (developer or above), so a busy project where the actor is
       // only a reporter can't crowd out its own work, and `remaining` counts only issues it could claim.
-      const archived = new Set((this.db.prepare('SELECT id FROM projects WHERE archived = 1').all() as Row[]).map((r) => r.id as number));
-      const workable = new Set([...this.roles(actor)].filter(([id, role]) => role >= ROLES.developer && !archived.has(id)).map(([id]) => id));
-      const status = include_feedback ? OPEN_STATUSES : OPEN_STATUSES.filter((st) => st !== 'feedback');
-      const found = this.searchIssues(
-        actor,
-        { ...filter, status, claimed: false, blocked: include_blocked ? undefined : false, sort: 'priority', order: 'desc', limit: 1, offset: 0 } as S.SearchQueryT,
-        workable,
-      );
+      const roles = this.roles(actor);
+      const workable = (this.db.prepare('SELECT * FROM projects WHERE archived = 0').all() as Row[]).filter((p) => (roles.get(p.id) ?? 0) >= ROLES.developer);
+      const flows = new Map(workable.map((p) => [p.id as number, this.flow(p)]));
+      const col = (id: number, st: Status) => flows.get(id)!.columns.find((c) => c.status === st)!;
+      const reviewFull = new Set(workable.filter((p) => col(p.id, 'review').full).map((p) => p.id as number));
+      const assignedFull = workable.filter((p) => actor.kind === 'agent' && flows.get(p.id)!.wip_mode === 'enforce' && col(p.id, 'assigned').full);
+      const marks = (n: number) => Array(n).fill('?').join(',');
+
+      const blocked = `EXISTS (SELECT 1 FROM relationships rl JOIN issues bi ON bi.id = rl.source_id WHERE rl.type = 'blocks' AND rl.target_id = i.id AND bi.status NOT IN ('resolved','closed'))`;
+      const work = [
+        `i.status <> 'review'`,
+        include_blocked ? '1' : `NOT ${blocked}`,
+        `(p.require_ready = 0 OR ${this.readySql})`,
+        assignedFull.length ? `(i.status = 'assigned' OR i.project_id NOT IN (${marks(assignedFull.length)}))` : '1',
+      ].join(' AND ');
+      const reviewJob = `i.status = 'review' AND NOT EXISTS (SELECT 1 FROM reviews rv2 WHERE rv2.issue_id = i.id AND rv2.decided_at IS NULL AND (rv2.requested_by = ? OR rv2.author_handler_id = ?))`;
+      const workArgs = assignedFull.map((p) => p.id);
+      const reviewArgs = [actor.id, actor.id];
+
+      const open = include_feedback ? OPEN_STATUSES : OPEN_STATUSES.filter((st) => st !== 'feedback');
+      const search = (status: Status[], within: Set<number>, where: string, args: unknown[]) =>
+        this.searchIssues(actor, { ...filter, status, claimed: false, sort: 'priority', order: 'desc', limit: 1, offset: 0 } as S.SearchQueryT, within, { where: [where], args });
+
+      let found: ReturnType<Service['searchIssues']> | null = null;
+      if (job !== 'work' && reviewFull.size) {
+        const first = search(['review'], reviewFull, reviewJob, reviewArgs);
+        if (first.issues.length) found = first;
+      }
+      if (!found) {
+        const all = new Set(workable.map((p) => p.id as number));
+        if (job === 'review') found = search(['review'], all, reviewJob, reviewArgs);
+        else if (job === 'work') found = search(open.filter((st) => st !== 'review'), all, work, workArgs);
+        else found = search(open, all, `((${work}) OR (${reviewJob}))`, [...workArgs, ...reviewArgs]);
+      }
       const pick = found.issues[0];
-      if (!pick) return { issue: null, remaining: 0 };
-      return { issue: this.claim(actor, pick.key, { ttl_seconds, assign: true }), remaining: found.total - 1 };
+      const fullNote: Warning[] = job === 'review' ? [] : assignedFull.map((p) => {
+        const c = col(p.id, 'assigned');
+        return {
+          code: 'WIP_LIMIT',
+          message: `No new work handed out in ${p.key}: its assigned column is full (${c.count} of ${c.limit}) and ${p.key} enforces its WIP limits`,
+          hint: `Finish work in progress, or review someone else's work (next_issue with job "review").`,
+        };
+      });
+      if (!pick) return { issue: null, job: null, remaining: 0, ...(fullNote.length ? { warnings: fullNote } : {}) };
+      const isReview = pick.status === 'review';
+      const { warnings, ...issue } = this.claim(actor, pick.key, { ttl_seconds, assign: true }) as ReturnType<Service['getIssue']> & { warnings?: Warning[] };
+      return {
+        job: isReview ? ('review' as const) : ('work' as const),
+        issue,
+        remaining: found.total - 1,
+        ...(isReview
+          ? { next_step: `This is a review job: ${issue.review?.requested_by ?? 'someone'} asked for review of the work on ${issue.key} (see issue.review.note, its notes and tests). Check it, then submit_review with verdict approve or request_changes and a note, or release_claim if you stop.` }
+          : {}),
+        ...(warnings?.length ? { warnings } : {}),
+      };
     });
   }
 

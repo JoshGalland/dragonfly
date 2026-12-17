@@ -441,7 +441,7 @@ describe('agents', () => {
     expect(n.body.issue.key).toBe('WEB-2');
     expect(n.body.remaining).toBe(1); // only WEB-1 is left that agent-a could claim
     expect((await a('POST', '/issues/next', {})).body.issue.key).toBe('WEB-1');
-    expect((await a('POST', '/issues/next', {})).body).toEqual({ issue: null, remaining: 0 });
+    expect((await a('POST', '/issues/next', {})).body).toEqual({ issue: null, job: null, remaining: 0 });
   });
 
   it('resolving clears the claim', async () => {
