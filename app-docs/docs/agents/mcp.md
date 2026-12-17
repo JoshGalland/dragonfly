@@ -32,17 +32,20 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 |---|---|---|
 | `whoami` | Your user, token scopes and role in each project | no |
 | `list_projects` | Projects you can see, open counts, your role | no |
-| `get_project` | Categories, versions, members and allowed values | no |
-| `search_issues` | Search with filters; most urgent first, 50 a page. `text` is [full-text](../reference/api.md#full-text-search), best match first, and each hit has a `match` snippet | no |
-| `get_issue` | Full issue with notes, links, tests and verification, docs, claim, history, `allowed_transitions` | no |
+| `get_project` | Categories, versions, members, allowed values, and `flow`: each column's count and [WIP limit](../workflow.md#wip-limits), `wip_mode` and `require_ready` | no |
+| `update_project` | Change a project's details or flow settings: `wip_limits`, `wip_mode`, `require_ready` (manager) | yes |
+| `search_issues` | Search with filters; most urgent first, 50 a page. `text` is [full-text](../reference/api.md#full-text-search), best match first, and each hit has a `match` snippet; `ready` lists [Ready](../workflow.md#ready) issues or the rest | no |
+| `get_issue` | Full issue with `acceptance_criteria`, `ready` (and why not), notes, links, tests and verification, docs, `reviews`, claim, history, `allowed_transitions` | no |
 | `issue_timeline` | Everything on an issue in time order: notes, changes, test runs, docs, thread messages; page with `cursor` | no |
 | `report_issue` | File a defect; deduplicates by fingerprint or error stack | yes |
 | `update_issue` | Change fields (not status); pass `expected_revision` | yes |
-| `transition_issue` | Change status through the workflow | yes |
+| `transition_issue` | Change status through the workflow; into or out of `review` it follows the [review](../workflow.md#review) rules | yes |
 | `add_note` | Add a comment, analysis, fix or handoff note | yes |
 | `claim_issue` | Claim or renew a lease on an issue | yes |
 | `release_claim` | Release your claim, with a handoff note (saved even if the lease already lapsed) | yes |
-| `next_issue` | Claim and return the most urgent unclaimed issue; skips `feedback` unless `include_feedback` and open-blocked issues unless `include_blocked`; `exclude_tags` skips tagged work | yes |
+| `next_issue` | Claim and return the most urgent unclaimed job: `job` is `work` or `review`. Work skips `feedback` unless `include_feedback`, open-blocked issues unless `include_blocked`, and issues that aren't Ready where the project requires it; `exclude_tags` skips tagged work. Review jobs come first where a review column is full; `job: "work"` or `"review"` asks for one kind | yes |
+| `request_review` | Send your finished work on an assigned issue to review, with a note; releases your claim | yes |
+| `submit_review` | Approve (resolves the issue) or request changes (back to its handler, note required) on someone else's work in review | yes |
 | `link_issues` | Link two issues | yes |
 | `record_test` | Record a run of a test that proves the fix; the first run of a name creates the test | yes |
 | `list_tests` | An issue's tests with every run and its output | no |

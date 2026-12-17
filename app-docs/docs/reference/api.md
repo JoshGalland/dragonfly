@@ -34,9 +34,9 @@ Errors have one shape:
 |---|---|
 | 400 | `INVALID_INPUT` (with `field`, and allowed values in `hint`), `EMPTY_FILE`, `UPLOAD_FAILED` |
 | 401 | `UNAUTHENTICATED` |
-| 403 | `FORBIDDEN` (missing scope or role; `hint` says which), `IP_BLOCKED` (the address is blocked), `BAD_SIGNATURE` and `URL_EXPIRED` (a file link) |
+| 403 | `FORBIDDEN` (missing scope or role; `hint` says which), `OWN_WORK` (you did the work under review, so you can't review it), `IP_BLOCKED` (the address is blocked), `BAD_SIGNATURE` and `URL_EXPIRED` (a file link) |
 | 404 | `NOT_FOUND`, `NO_ROUTE` |
-| 409 | `CLAIMED`, `REVISION_CONFLICT`, `INVALID_TRANSITION`, `NO_CHANGE`, `ISSUE_NOT_OPEN`, `NOT_CLAIMED`, `PROJECT_EXISTS`, `VERSION_EXISTS`, `USERNAME_TAKEN`, `PROJECT_ARCHIVED`, `IDEMPOTENCY_KEY_REUSED` (the `Idempotency-Key` was already used for a different endpoint or body) |
+| 409 | `CLAIMED`, `REVISION_CONFLICT`, `INVALID_TRANSITION`, `NO_CHANGE`, `ISSUE_NOT_OPEN`, `NOT_CLAIMED`, `WIP_LIMIT` (an agent moving into a full column in a project that enforces its limits; `details` has `status`, `count` and `limit`), `ALREADY_IN_REVIEW`, `NOT_IN_REVIEW`, `PROJECT_EXISTS`, `VERSION_EXISTS`, `USERNAME_TAKEN`, `PROJECT_ARCHIVED`, `IDEMPOTENCY_KEY_REUSED` (the `Idempotency-Key` was already used for a different endpoint or body) |
 | 413 | `FILE_TOO_LARGE` (over the upload limit, 25 MB by default) |
 | 429 | `RATE_LIMITED`: wait the number of seconds in the `Retry-After` header, then retry. `TOO_MANY_PENDING`: you have 50 uploads not attached to anything yet |
 | 503 | `UPLOADS_OFF` (the server has no writable data directory for files) |
@@ -58,11 +58,11 @@ There are no `DELETE` endpoints.
 |---|---|
 | `GET /issues` | Search ([parameters](#search-parameters)) |
 | `POST /issues` | Report an issue; deduplicates by fingerprint; `attachment_ids` attaches your uploads (to the occurrence note when deduplicated); honours `Idempotency-Key` |
-| `GET /issues/{ref}` | Issue with `attachments`, notes (each with its `attachments`), links, tests (latest run each), `verification`, docs, watchers and history |
+| `GET /issues/{ref}` | Issue with `attachments`, notes (each with its `attachments`), links, tests (latest run each), `verification`, docs, `reviews`, watchers and history |
 | `GET /issues/{ref}/timeline` | Everything on the issue in one list ([below](#issue-timeline)) |
 | `GET /issues/{ref}/thread`, `POST /issues/{ref}/thread` | The issue's chat thread; `POST` starts it if needed ([Chat](../chat.md#issue-threads)) |
 | `PATCH /issues/{ref}` | Update fields (not status); optional `expected_revision` |
-| `POST /issues/{ref}/transition` | Change status: `status`, `resolution`, `handler`, `duplicate_of`, `fixed_version`, `commit_sha`, `note` |
+| `POST /issues/{ref}/transition` | Change status: `status`, `resolution`, `handler`, `duplicate_of`, `fixed_version`, `commit_sha`, `note`. Into `review` it requests a review; out of `review` it approves (`resolved`) or requests changes (`assigned`), with the same rules as the review endpoints |
 | `POST /issues/{ref}/notes` | Add a note: `body`, `kind`, `visibility`, `attachment_ids` (`body` may be empty when files are attached); returns the note and the issue's `revision` (notes don't change it); honours `Idempotency-Key` |
 | `POST /issues/{ref}/attachments` | Attach your uploads to the issue itself (reporter): `attachment_ids`; honours `Idempotency-Key` |
 | `POST /issues/{ref}/links` | Link: `type`, `target` |
@@ -86,16 +86,37 @@ A transition to `resolved` as `fixed` on an issue that isn't verified succeeds a
   "hint": "Record the test that proves the fix with POST /api/v1/issues/YT-12/tests (name, result, commit_sha)." }]
 ```
 
-The codes are `NO_TEST_RUN`, `TESTS_FAILING` and `TESTS_NOT_VERIFIED`.
+The codes are `NO_TEST_RUN`, `TESTS_FAILING` and `TESTS_NOT_VERIFIED`. A move that takes a board column past its [WIP limit](../workflow.md#wip-limits) adds `WIP_LIMIT_EXCEEDED` the same way (on transitions, claims and review requests).
+
+### Issue fields for flow
+
+Every issue carries:
+
+- `acceptance_criteria`: Markdown, usually a checklist. Set it on `POST /issues` or `PATCH /issues/{ref}`.
+- `ready`: `{ ready, required, reasons }`. `reasons` lists why it isn't [Ready](../workflow.md#ready), each `{ code, message }` with code `NO_ACCEPTANCE_CRITERIA`, `BLOCKED` or `WAITING_ON_FEEDBACK`; `required` is true when the project hands agents only Ready issues.
+- `review`: while the issue is in `review`, `{ id, requested_by, requested_at, note }`; otherwise `null`.
+
+`GET /issues/{ref}` adds `reviews`: every review request, oldest first, with `requested_by`, `request_note`, `outcome` (`approved`, `changes_requested`, `withdrawn`, or `null` while waiting), `reviewer`, `note` and the times.
 
 ### Agents
 
 | Method and path | What it does |
 |---|---|
-| `POST /issues/next` | Claim the most urgent open, unclaimed issue matching a filter, in active projects where you are developer or above; skips `feedback` unless `include_feedback: true`, and issues blocked by an open issue unless `include_blocked: true` |
+| `POST /issues/next` | Claim the most urgent open, unclaimed job matching a filter, in active projects where you are developer or above ([below](#next-issue)) |
+| `POST /issues/{ref}/review` | Request a review of an assigned issue (developer): optional `note`; the issue moves to `review` and any claim is released |
+| `POST /issues/{ref}/review/submit` | Decide a review (developer, not an author of the work): `verdict` `approve` (resolves it; `resolution`, `fixed_version`, `commit_sha` as when resolving) or `request_changes` (back to `assigned`; `note` required) |
 | `POST /issues/{ref}/claim` | Claim or renew: `ttl_seconds`, `assign` |
 | `POST /issues/{ref}/release` | Release your claim: optional handoff `note`. If the lease already lapsed, a note is still saved (warning `NOT_CLAIMED`); without one, `409 NOT_CLAIMED` |
 | `GET /events` | Event feed ([below](#event-feed)) |
+
+#### Next issue
+
+`POST /issues/next` returns `{ job, issue, remaining }`, or `{ issue: null, job: null, remaining: 0 }` when there is nothing to hand out.
+
+- `job: "work"`: an issue to work on. It skips `feedback` unless `include_feedback: true`, issues blocked by an open issue unless `include_blocked: true`, and, in projects with `require_ready`, issues that aren't [Ready](../workflow.md#ready) (whatever the other options say). In a project that enforces WIP limits and whose `assigned` column is full, an agent gets no new work; the response's `warnings` say so.
+- `job: "review"`: an issue in `review` that you didn't work on. The claim is for the review: the handler and status stay. The response adds `next_step`.
+
+The body takes the filters `project`, `include_subprojects`, `min_severity`, `min_priority`, `tag`, `exclude_tags`, `category` and `text`, plus `job`: `any` (default), `work` or `review`. With `any`, review jobs come first in projects whose `review` column is full (at or over its limit); otherwise the most urgent job comes first.
 
 ### Projects and reports
 
@@ -103,8 +124,8 @@ The codes are `NO_TEST_RUN`, `TESTS_FAILING` and `TESTS_NOT_VERIFIED`.
 |---|---|
 | `GET /projects` | Projects you can see |
 | `POST /projects` | Create a project (admin): `key`, `name`, `description`, `parent` |
-| `GET /projects/{key}` | Categories, versions, members and allowed values |
-| `PATCH /projects/{key}` | Rename, describe or archive (manager) |
+| `GET /projects/{key}` | Categories, versions, members, allowed values and `flow` ([below](#flow-settings)) |
+| `PATCH /projects/{key}` | Rename, describe or archive; set `wip_limits`, `wip_mode` and `require_ready` (manager) |
 | `PUT /projects/{key}/members` | Add a member or change their role (manager) |
 | `POST /projects/{key}/categories` | Add a category (manager) |
 | `POST /projects/{key}/versions` | Add a version (manager) |
@@ -112,6 +133,25 @@ The codes are `NO_TEST_RUN`, `TESTS_FAILING` and `TESTS_NOT_VERIFIED`.
 | `GET /projects/{key}/roadmap` | Unreleased versions and their issues |
 | `GET /projects/{key}/changelog` | Released versions and the issues fixed in each |
 | `GET /summary` | Counts; optional `project` |
+
+#### Flow settings
+
+`GET /projects/{key}` includes:
+
+```json
+"flow": { "wip_limits": { "assigned": 5, "review": 3 }, "wip_mode": "warn", "require_ready": false,
+  "columns": [{ "status": "review", "count": 4, "limit": 3, "full": true, "over": true }, ...] }
+```
+
+`columns` has every open status, with its count of the project's issues. `full` means the count is at or over the limit, `over` that it is past it.
+
+To change them, `PATCH /projects/{key}` with any of:
+
+- `wip_limits`: `{ "assigned": 5, "review": null }`, merged into the current limits; a whole number from 1 to 1000 sets a column's limit, `null` removes it. Only open statuses can have limits.
+- `wip_mode`: `warn` or `enforce`. See [WIP limits](../workflow.md#wip-limits).
+- `require_ready`: `true` to make `next_issue` hand out only Ready issues in this project.
+
+Each change is recorded as a `project_updated` event.
 
 ### Attachments
 
@@ -148,13 +188,14 @@ Attach with `attachment_ids` (up to 10) on `POST /chat/channels/{channel}/messag
 |---|---|---|
 | `project` | `YT` | Includes subprojects unless `include_subprojects=false` |
 | `status` | `new,confirmed` | Comma-separated |
-| `open` | `true` | `true` for new to assigned, `false` for resolved and closed |
+| `open` | `true` | `true` for new to review, `false` for resolved and closed |
 | `handler` | `me`, `none`, a username | |
 | `handler_kind` | `agent` | `human` or `agent`: who handles the issue |
 | `reporter` | `me`, a username | |
 | `min_severity`, `min_priority` | `major`, `high` | At least this level |
 | `tag`, `category`, `target_version`, `fingerprint` | | Exact match |
 | `blocked` | `false` | `true`: only issues blocked by an open issue; `false`: only issues with no open blocker |
+| `ready` | `true` | `true`: only [Ready](../workflow.md#ready) issues; `false`: only issues that aren't |
 | `exclude_tags` | `owner-human,needs-hands` | Skip issues with any of these tags (a JSON array in `POST /issues/next`) |
 | `text` | `bluetooth crash` | [Full-text search](#full-text-search) |
 | `claimed` | `false` | Live claims only |
@@ -190,7 +231,7 @@ Results come best match first (ranked with BM25; matches in the summary count mo
 | `type` | What |
 |---|---|
 | `note` | A note you can read (private notes need the developer role, unless you wrote them) |
-| `event` | A field or status change, claim, link, tag, occurrence or file change, as in the [event feed](#event-feed) |
+| `event` | A field or status change, claim, link, tag, occurrence, file change or review (`review_requested`, `review_submitted`, `review_withdrawn`, with the note in `data.note`), as in the [event feed](#event-feed) |
 | `test_run` | A run of one of the issue's tests: `test`, `kind`, `result`, `commit_sha`, `run_by`, `run_at` |
 | `doc` | Documentation linked to the issue |
 | `message` | A message in the issue's [chat thread](../chat.md#issue-threads), if you can see its channel |

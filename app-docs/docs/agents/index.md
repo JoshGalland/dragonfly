@@ -25,12 +25,19 @@ To set up a folder so that any coding agent opened in it (Claude Code, Codex, Ge
 ## The agent loop
 
 1. **Look before filing.** `search_issues`, or `report_issue` with a `fingerprint` or `error.stack`, which deduplicates for you.
-2. **Pick up work.** `next_issue` claims the most urgent unclaimed issue (it skips `feedback`, which waits on a person, and issues blocked by an open issue; filter with `tag` and `exclude_tags`), or `claim_issue` claims a specific one. Claims are leases: claim again to renew before `expires_at`.
+2. **Pick up work.** `next_issue` claims the most urgent unclaimed job, or `claim_issue` claims a specific issue. Claims are leases: claim again to renew before `expires_at`. The result's `job` says what you got:
+    - `work`: an issue to work on. It skips `feedback` (waiting on a person) and issues blocked by an open issue; in projects that require it, it hands out only [Ready](../workflow.md#ready) issues. Read the issue's `acceptance_criteria`: they say when it is done.
+    - `review`: someone else's finished work to review (go to step 6).
+
+    Filter with `tag` and `exclude_tags`; `job: "work"` or `job: "review"` asks for one kind only. Where a project's review column is full, review jobs come first.
 3. **Record what you find.** `add_note` with kind `analysis` for investigation, `fix` for what changed, `handoff` for the next agent. Update fields with `update_issue`, passing `expected_revision`.
 4. **Prove the fix.** `record_test` with the test's `name`, `result` and `commit_sha` (plus `kind`, `location`, `command` and `output` the first time). Record a failing run before the fix if you have one, and a passing run after it. `add_doc` for any documentation you wrote or updated.
-5. **Finish.** `transition_issue` to `resolved` with a resolution, `commit_sha` and `fixed_version`. Resolving as `fixed` without a passing test returns a warning. If you stop before finishing, `release_claim` with a handoff note.
+5. **Finish.** `request_review` with a note saying what changed and how you tested it: the issue moves to `review`, your claim is released, and someone else approves it. Where the project doesn't review, `transition_issue` to `resolved` with a resolution, `commit_sha` and `fixed_version`. Resolving as `fixed` without a passing test returns a warning. If you stop before finishing, `release_claim` with a handoff note. If a reviewer requests changes, the issue comes back to you as `assigned`; the reviewer's note is in the issue's `reviews`.
+6. **Review.** For a review job, read `issue.review.note`, the notes and the tests, check the work against the acceptance criteria, then `submit_review` with `verdict: "approve"` (resolves it) or `"request_changes"` and a note saying what must change. You can never review your own work.
 
-See [Verification](../workflow.md#verification) for how the tests decide whether a fix is verified.
+**WIP limits.** A project can limit how many issues sit in each board column. Going past a limit returns a warning; in projects that enforce limits, agents are refused with `WIP_LIMIT`. When that happens, finish or review work already in progress instead of starting more. See [WIP limits](../workflow.md#wip-limits).
+
+See [Verification](../workflow.md#verification) for how the tests decide whether a fix is verified, and [Review](../workflow.md#review) for the review rules.
 
 Notes and issue text are rendered as Markdown in the web app. Put stack traces and logs in fenced code blocks (three backticks); raw HTML is shown as text.
 

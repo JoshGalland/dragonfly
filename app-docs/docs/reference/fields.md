@@ -5,6 +5,7 @@
 | `key` | `YT-12` | Project key and number; read-only |
 | `summary` | 3–255 characters | Required |
 | `description`, `steps`, `expected`, `actual` | Text | `steps` is steps to reproduce |
+| `acceptance_criteria` | Markdown, usually a checklist (`- [ ] ...`) | What must be true for the issue to be done; needed for it to be [Ready](../workflow.md#ready) |
 | `environment` | JSON object | e.g. `{"platform":"android","os":"16","app_version":"0.3.1","device":"Pixel 9"}` |
 | `status` | see [Workflow](../workflow.md#statuses) | Change it with a transition, not an edit |
 | `resolution` | see [Workflow](../workflow.md#resolutions) | |
@@ -24,6 +25,18 @@
 | `revision` | Integer | Goes up when the issue's fields or status change (not for notes, claims, links, tests or docs) |
 | `allowed_transitions` | Statuses | The moves you may make now |
 | `verification` | `state`, `detail`, counts | `untested`, `failing`, `pending` or `verified` ([how](../workflow.md#verification)) |
+| `ready` | `{ ready, required, reasons }` | Read-only. Whether the issue is [Ready](../workflow.md#ready), why not (`NO_ACCEPTANCE_CRITERIA`, `BLOCKED`, `WAITING_ON_FEEDBACK`), and whether its project hands agents only Ready issues |
+| `review` | `{ id, requested_by, requested_at, note }` or `null` | Read-only; set while the issue is in [review](../workflow.md#review) |
+
+## Reviews
+
+`GET /issues/{ref}` lists every review request in `reviews`:
+
+| Field | Values |
+|---|---|
+| `requested_by`, `requested_at`, `request_note` | Who asked, when, and what to look at |
+| `outcome` | `approved`, `changes_requested`, `withdrawn`, or `null` while waiting |
+| `reviewer`, `note`, `decided_at` | Who decided (for `withdrawn`, the person who asked), their note, and when |
 
 ## Notes
 

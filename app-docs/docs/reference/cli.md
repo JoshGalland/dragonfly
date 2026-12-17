@@ -27,13 +27,17 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly init --project YT [--profile NAME] [--agents all\|claude,codex,gemini,cursor] [--dir .] [--dry-run]` | Set up a folder for every coding agent ([guide](../agents/any-agent.md)) |
 | `dfly whoami` | Your user, scopes and roles |
 | `dfly projects` / `dfly project YT` | List projects / one project |
-| `dfly search ["words"] [--project YT] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--limit 20]` | Search issues; the text (an argument or `--text`) is [full-text](api.md#full-text-search), best match first |
+| `dfly flow YT [--wip assigned=5,review=3,new=none] [--wip-mode warn\|enforce] [--require-ready on\|off]` | A project's [WIP limits](../workflow.md#wip-limits) and counts per column and its Ready gate; with options, change them (manager). `none` removes a limit |
+| `dfly search ["words"] [--project YT] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--ready \| --not-ready] [--limit 20]` | Search issues; the text (an argument or `--text`) is [full-text](api.md#full-text-search), best match first; `--ready` lists [Ready](../workflow.md#ready) issues, `--not-ready` the rest |
 | `dfly timeline YT-12 [--limit 100] [--cursor C] [--desc]` | Everything on an issue in time order: notes, changes, test runs, docs and its chat thread |
 | `dfly thread YT-12 ["reply"] [--key KEY] [--file F]...` | Get or start the issue's [chat thread](../chat.md#issue-threads); with text, reply in it |
 | `dfly show YT-12` | One issue in full |
 | `dfly report --project YT --summary "..." [--description] [--steps] [--expected] [--actual] [--severity] [--priority] [--fingerprint] [--tag t]... [--env '{"os":"16"}'] [--commit SHA] [--key IDEMPOTENCY_KEY] [--file F]...` | Report an issue, with files attached |
 | `dfly update YT-12 --json '{"priority":"high","expected_revision":3}'` | Update fields |
-| `dfly next [--project YT] [--tag t] [--exclude-tag t]... [--include-feedback] [--ttl 1800]` | Claim the most urgent unclaimed issue (skips `feedback` unless `--include-feedback`, and issues blocked by an open issue unless `--include-blocked`) |
+| `dfly next [--project YT] [--tag t] [--exclude-tag t]... [--include-feedback] [--include-blocked] [--work \| --review] [--ttl 1800]` | Claim the most urgent unclaimed job; `job` in the result is `work` or `review` ([how](api.md#next-issue)). `--work` or `--review` asks for one kind only |
+| `dfly request-review YT-12 [--note "what changed and how it was tested"]` | Send your finished work to [review](../workflow.md#review); releases your claim |
+| `dfly approve YT-12 [--note ...] [--resolution fixed] [--commit SHA] [--version 0.3.2]` | Approve someone else's work in review: the issue is resolved |
+| `dfly request-changes YT-12 --note "what must change"` | Send work in review back to its handler |
 | `dfly claim YT-12 [--ttl 1800]` | Claim or renew |
 | `dfly release YT-12 [--note "handoff"]` | Release your claim |
 | `dfly note YT-12 "text" [--kind analysis\|fix\|handoff\|comment] [--private] [--file F]...` | Add a note, with files attached (the text is optional when there are files) |

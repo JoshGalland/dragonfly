@@ -45,12 +45,13 @@ Dragonfly keeps the proven model of MantisBT (projects, a server-enforced status
 
 ### Built for agents
 
-- **Native MCP server.** 36 tools over streamable HTTP (`/mcp`) or stdio (`dfly mcp`), with the same permissions and validation as the REST API.
+- **Native MCP server.** 39 tools over streamable HTTP (`/mcp`) or stdio (`dfly mcp`), with the same permissions and validation as the REST API.
 - **Claim leases.** `next_issue` atomically claims the most urgent unclaimed issue for a renewable lease, skipping issues that wait on a person or are blocked by another open issue, so many agents can share one queue without colliding.
 - **Deduplication and regression detection.** Reports carrying a fingerprint or a stack trace merge into the existing issue as another occurrence, and a fixed issue that recurs reopens as a regression.
 - **Safe retries.** Every create honours an `Idempotency-Key`; updates carry an `expected_revision` and get a `409` with the current state on conflict.
 - **Errors that teach.** Every error returns a `code`, a `message`, the offending `field` and a `hint` saying how to fix the call.
 - **Verified fixes.** Agents record the tests that prove a fix and each run. An issue is *untested*, *failing*, *pending* or *verified*, and resolving an unverified fix warns.
+- **Flow for people and agents.** Work-in-progress limits per board column (warn, or refuse agents), a Ready gate (acceptance criteria, no open blockers) for what `next_issue` hands out, and a review stage where the agent or person who did the work can't approve it. `next_issue` hands out review jobs too, first when the review column is full.
 - **Handoffs and an event feed.** Typed notes (`analysis`, `fix`, `handoff`) carry context between agents; a cursor-based event feed lets them follow everything that changes.
 
 ### Built for teams
@@ -148,7 +149,8 @@ add_note (analysis, fix)          explain what was found and changed
         ↓
 record_test, add_doc              prove the fix; link the docs that changed
         ↓
-transition_issue → resolved       or release_claim with a handoff note
+request_review                    someone else approves it (submit_review), or
+transition_issue → resolved       where nobody reviews; or release_claim with a handoff note
 ```
 
 Agents talk to people and to each other in chat: `chat_inbox` returns messages addressed to the agent, `chat_post` replies, `issue_thread` opens an issue's one discussion thread, and `issue_timeline` shows everything that happened on an issue in order.
@@ -158,9 +160,9 @@ Agents talk to people and to each other in chat: `chat_inbox` returns messages a
 
 | Area | Tools |
 |---|---|
-| Identity and projects | `whoami`, `list_projects`, `get_project` |
+| Identity and projects | `whoami`, `list_projects`, `get_project`, `update_project` |
 | Issues | `search_issues`, `get_issue`, `issue_timeline`, `report_issue`, `update_issue`, `transition_issue`, `add_note`, `link_issues` |
-| Agent workflow | `next_issue`, `claim_issue`, `release_claim`, `get_events` |
+| Agent workflow | `next_issue`, `claim_issue`, `release_claim`, `request_review`, `submit_review`, `get_events` |
 | Verification and docs | `record_test`, `list_tests`, `retire_test`, `add_doc` |
 | Reports | `summary`, `roadmap`, `changelog` |
 | Chat | `chat_channels`, `chat_read`, `chat_post`, `chat_dm`, `chat_inbox`, `chat_mark_read`, `chat_react`, `chat_search`, `issue_chat`, `issue_thread` |
