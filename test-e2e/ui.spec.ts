@@ -136,7 +136,7 @@ test('issues list: search, filters, sort and tags', async ({ browser }) => {
   await ctx.close();
 });
 
-test('issue detail: note, transition, edit with revision, conflict, tag, link, watch, release claim', async ({ browser }) => {
+test('issue detail: note, transition, edit in place with revision, tag, link, watch, release claim', async ({ browser }) => {
   const { ctx, page, problems } = await signedInPage(browser);
   await page.goto('/issues/YT-1');
   await expect(page.getByRole('heading', { name: /crash when a BLE peer disconnects/ })).toBeVisible();
@@ -158,22 +158,18 @@ test('issue detail: note, transition, edit with revision, conflict, tag, link, w
   await expect(sheet).toBeHidden();
   await expect(page.locator('header').getByText('Confirmed', { exact: true })).toBeVisible();
 
-  // Edit with expected_revision
-  await page.getByRole('button', { name: 'Edit' }).click();
-  await page.locator('dialog[open]').getByLabel('Priority').selectOption('immediate');
-  await page.locator('dialog[open]').getByRole('button', { name: 'Save' }).click();
-  await expect(page.locator('dialog[open]')).toBeHidden();
+  // Edit in place with expected_revision: priority straight from the details panel.
+  await page.getByLabel('Priority', { exact: true }).selectOption('immediate');
   await expect(page.getByTitle('Priority: Immediate').first()).toBeVisible();
 
-  // Conflict: someone else edits while the sheet is open
-  await page.getByRole('button', { name: 'Edit' }).click();
-  await page.locator('dialog[open]').getByLabel('Summary').fill('Android: crash when a BLE peer disconnects while sending');
+  // Someone else sets the branch while the summary is open: another field, so the summary still saves on top.
+  await page.getByRole('button', { name: 'Edit summary' }).click();
+  await page.getByLabel('Summary', { exact: true }).fill('Android: crash when a BLE peer disconnects while sending');
   await api(page, 'PATCH', '/issues/YT-1', { branch: 'fix/gatt-null' });
-  await page.locator('dialog[open]').getByRole('button', { name: 'Save' }).click();
-  await expect(page.locator('dialog[open]').getByText('This issue changed while you were editing')).toBeVisible();
-  await page.locator('dialog[open]').getByRole('button', { name: 'Reload issue' }).click();
-  await page.locator('dialog[open]').getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Android: crash when a BLE peer disconnects while sending' })).toBeVisible();
   await expect(page.getByText('fix/gatt-null').filter({ visible: true }).first()).toBeVisible();
+  expect(await api(page, 'GET', '/issues/YT-1')).toMatchObject({ branch: 'fix/gatt-null', summary: 'Android: crash when a BLE peer disconnects while sending' });
 
   // Tag, link, watch
   await page.getByPlaceholder('Add a tag').fill('regression-risk');
@@ -522,36 +518,6 @@ test('a page that fails to load shows the error instead of hanging on the skelet
 
   // Nothing threw: only the expected failed requests were logged.
   expect(problems.filter((p) => !/status of 404|net::ERR_FAILED/.test(p))).toEqual([]);
-  await ctx.close();
-});
-
-test('reloading after an edit conflict shows the other change and drops the stale edits', async ({ browser }) => {
-  const { ctx, page, problems } = await signedInPage(browser);
-  const made = await api(page, 'POST', '/issues', { project: 'YT', summary: 'Conflict reload: original summary', priority: 'normal' });
-  const key = made.issue.key as string;
-  await page.goto(`/issues/${key}`);
-  await page.getByRole('button', { name: 'Edit' }).click();
-  const sheet = page.locator('dialog[open]');
-  await sheet.getByLabel('Summary').fill('Conflict reload: my local summary');
-  await sheet.getByLabel('Description').fill('My local description');
-  await api(page, 'PATCH', `/issues/${key}`, { summary: 'Conflict reload: their summary', description: 'Their description' });
-  await sheet.getByRole('button', { name: 'Save' }).click();
-  await expect(sheet.getByText('This issue changed while you were editing')).toBeVisible();
-
-  await sheet.getByRole('button', { name: 'Reload issue' }).click();
-  await expect(sheet.getByLabel('Summary')).toHaveValue('Conflict reload: their summary');
-  await expect(sheet.getByLabel('Description')).toHaveValue('Their description');
-  await expect(sheet.getByText('This issue changed while you were editing')).toBeHidden();
-  await expect(sheet.getByRole('button', { name: 'Save' })).toBeDisabled();
-
-  // A new change now saves on top of theirs without overwriting it.
-  await sheet.getByLabel('Priority').selectOption('high');
-  await sheet.getByRole('button', { name: 'Save' }).click();
-  await expect(sheet).toBeHidden();
-  await expect(page.getByRole('heading', { name: 'Conflict reload: their summary' })).toBeVisible();
-  const after = await api(page, 'GET', `/issues/${key}`);
-  expect(after).toMatchObject({ summary: 'Conflict reload: their summary', description: 'Their description', priority: 'high' });
-  expect(problems.filter((p) => !p.includes('status of 409'))).toEqual([]);
   await ctx.close();
 });
 

@@ -105,17 +105,17 @@ test('readiness: indicator on cards and the issue page, acceptance criteria edit
   await expect(notReady).toHaveAttribute('data-ready', 'no');
   await expect(notReady).toHaveAttribute('title', /no acceptance criteria yet/);
 
-  // Issue page: the reasons, then acceptance criteria added through Edit make it Ready.
+  // Issue page: the reasons, then acceptance criteria added in place make it Ready.
   await page.goto(`/issues/${vague}`);
   const section = page.getByRole('region', { name: 'Readiness' });
   await expect(section).toHaveAttribute('data-ready', 'no');
   await expect(section).toContainText('Not ready');
   await expect(section).toContainText('No acceptance criteria yet');
   await expect(section).toContainText('FLOW hands agents only Ready issues');
-  await page.getByRole('button', { name: 'Edit' }).click();
-  await page.getByLabel('Acceptance criteria').fill('- [ ] The banner explains why');
+  await page.getByRole('button', { name: 'Add acceptance criteria' }).click();
+  await page.getByRole('textbox', { name: 'Acceptance criteria', exact: true }).fill('- [ ] The banner explains why');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByText('Changes saved')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'acceptance criteria saved' })).toBeAttached();
   await expect(section).toHaveAttribute('data-ready', 'yes');
   await expect(page.getByRole('heading', { name: 'Acceptance criteria' })).toBeVisible();
   await expect(page.getByText('☐ The banner explains why')).toBeVisible();
