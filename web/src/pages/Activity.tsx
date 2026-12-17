@@ -6,6 +6,7 @@ import { ago, dateTime, dayLabel, label } from '../lib/format';
 import { isAgent, now, store } from '../lib/store';
 import { Avatar, Button, EmptyState, ErrorBox, Group, PageHeader, SelectChip, Skeleton, Spinner } from '../components/ui';
 import { testEventText } from '../components/IssueTests';
+import { createFeedPoller, prependNew } from '../lib/feed';
 
 interface Page {
   events: DfEvent[];
@@ -69,49 +70,55 @@ function sentence(e: DfEvent): string {
 export function ActivityFeed() {
   const [project, setProject] = createSignal('');
   const [events, setEvents] = createSignal<DfEvent[]>([]);
-  const [after, setAfter] = createSignal(0);
   const [before, setBefore] = createSignal<number | null>(null);
   const [loaded, setLoaded] = createSignal(false);
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
 
+  // Every request checks it still belongs to the feed on screen: a reload (Refresh, another project) makes earlier
+  // answers stale, so an old project's events never land in the new feed.
+  const poller = createFeedPoller<DfEvent>({
+    fetchPage: (after, limit) => api.get<Page>('/events', { order: 'asc', limit, after, project: project() || undefined }),
+    onNew: (newestFirst) => setEvents((x) => prependNew(x, newestFirst)),
+  });
+
   const load = async () => {
+    const t = poller.begin();
     setLoading(true);
     setError(null);
     try {
       const r = await api.get<Page>('/events', { order: 'desc', limit: PAGE, project: project() || undefined });
+      if (!poller.current(t)) return;
       setEvents(r.events);
-      setAfter(r.next_after);
       setBefore(r.next_before);
+      poller.caughtUp(r.next_after);
       setLoaded(true);
     } catch (e) {
-      setError(e);
+      if (poller.current(t)) setError(e);
     } finally {
-      setLoading(false);
+      if (poller.current(t)) setLoading(false);
     }
   };
   const older = async () => {
     const b = before();
     if (b == null) return;
+    const t = poller.token();
     setLoading(true);
     try {
       const r = await api.get<Page>('/events', { order: 'desc', limit: PAGE, before: b, project: project() || undefined });
-      setEvents((x) => [...x, ...r.events]);
+      if (!poller.current(t)) return;
+      setEvents((x) => [...x, ...r.events.filter((e) => !x.some((y) => y.id === e.id))]);
       setBefore(r.next_before);
     } catch (e) {
-      setError(e);
+      if (poller.current(t)) setError(e);
     } finally {
-      setLoading(false);
+      if (poller.current(t)) setLoading(false);
     }
   };
   const poll = async () => {
     if (document.visibilityState !== 'visible' || !loaded()) return;
     try {
-      const r = await api.get<Page>('/events', { order: 'desc', limit: 200, after: after(), project: project() || undefined });
-      if (r.events.length) {
-        setEvents((x) => [...r.events, ...x]);
-        setAfter(r.next_after);
-      }
+      await poller.poll();
     } catch {
       // keep the feed as it is; the next poll retries
     }

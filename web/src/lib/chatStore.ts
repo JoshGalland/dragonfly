@@ -4,7 +4,7 @@ import { batch, createEffect, createMemo, createRoot, createSignal, on, onCleanu
 import { createStore, produce, reconcile } from 'solid-js/store';
 import { ApiError } from './api';
 import { currentToken, handleUnauthorized, signedIn } from './auth';
-import { chatApi, insertionIndex, mentionsMe, type Channel, type Message } from './chat';
+import { chatApi, countsAfterMessage, countsAfterRead, insertionIndex, pendingIndex, type Channel, type Message } from './chat';
 import type { Attachment } from './attachments';
 import { SseParser } from './sse';
 import { store as appStore, toast } from './store';
@@ -14,11 +14,6 @@ export interface ChatMessage extends Message {
   pending?: 'sending' | 'failed';
   /** The Idempotency-Key of an optimistic message, reused on retry so it is never posted twice. */
   client_key?: string;
-}
-/** Whether a confirmed message is the server's copy of an optimistic one: same text and the same files. */
-function sameContent(a: Pick<Message, 'body' | 'attachments'>, b: Pick<Message, 'body' | 'attachments'>) {
-  const ids = (m: Pick<Message, 'attachments'>) => (m.attachments ?? []).map((x) => x.id).sort().join(',');
-  return a.body.trim() === b.body.trim() && ids(a) === ids(b);
 }
 
 export interface ChanState {
@@ -157,7 +152,7 @@ export const chat = createRoot(() => {
   const refFor = (m: Pick<Message, 'channel' | 'parent_id'>): ListRef =>
     m.parent_id ? { kind: 'thread', root: m.parent_id } : { kind: 'chan', slug: m.channel.toLowerCase() };
 
-  /** Put a confirmed message into its list: update it if present, replace my matching optimistic copy, else insert by id. */
+  /** Put a confirmed message into its list: update it if present, replace the optimistic copy it was sent from (same client key), else insert by id. */
   const upsertInto = (ref: ListRef, m: Message, insertIfMissing: boolean) => {
     const list = listOf(ref);
     if (!list) return;
@@ -168,12 +163,10 @@ export const chat = createRoot(() => {
       return;
     }
     if (!insertIfMissing) return;
-    if (m.author.username === me()) {
-      const p = list.findIndex((x) => x.pending && sameContent(x, m));
-      if (p >= 0) {
-        replacePending(ref, p, m);
-        return;
-      }
+    const p = m.author.username === me() ? pendingIndex(list, m) : -1;
+    if (p >= 0) {
+      replacePending(ref, p, m);
+      return;
     }
     // Older than everything loaded while more exists before: it belongs to a page we haven't fetched.
     if (ref.kind === 'chan' && state.chans[ref.slug]?.hasMoreBefore && list.length && !list[0]!.pending && m.id < list[0]!.id) return;
@@ -206,19 +199,7 @@ export const chat = createRoot(() => {
         refreshChannelsSoon(); // a new DM or channel I was just added to
         return;
       }
-      const mine = m.author.username === me();
-      patchChannel(m.channel, (x) => ({
-        last_message_at: m.created_at,
-        last_message_id: Math.max(x.last_message_id ?? 0, m.id),
-        // System messages (issue status changes) never count as unread, and don't move my read marker.
-        ...(m.kind === 'system'
-          ? {}
-          : mine
-          ? { last_read_id: Math.max(x.last_read_id, m.id), unread: 0, mentions: 0 }
-          : x.member && m.id > x.last_read_id
-            ? { unread: x.unread + 1, mentions: x.mentions + (mentionsMe(m, me()) ? 1 : 0) }
-            : {}),
-      }));
+      patchChannel(m.channel, (x) => countsAfterMessage(x, m, me()));
     });
   };
 
@@ -237,7 +218,8 @@ export const chat = createRoot(() => {
     const oldestFetched = messages[0]?.id ?? Infinity;
     // A gap between what we have and the newest page (or nothing loaded yet): start over from this page.
     if (!cur?.loaded || (hasMoreBefore && oldestFetched > newest)) {
-      setState('chans', key, { ...emptyChan(), messages: [...messages, ...pending.filter((p) => !messages.some((x) => x.author.username === me() && sameContent(x, p)))], hasMoreBefore, loaded: true });
+      // Unsent copies stay until their own post answers (a page can't say which of my messages came from this tab).
+      setState('chans', key, { ...emptyChan(), messages: [...messages, ...pending], hasMoreBefore, loaded: true });
       return;
     }
     batch(() => {
@@ -305,7 +287,7 @@ export const chat = createRoot(() => {
       const pending = state.threads[key]?.replies.filter((x) => x.pending) ?? [];
       setState('threads', key, {
         root: t.root,
-        replies: [...t.replies, ...pending.filter((p) => !t.replies.some((r) => r.author.username === me() && sameContent(r, p)))],
+        replies: [...t.replies, ...pending],
         loaded: true,
         error: null,
       });
@@ -348,7 +330,8 @@ export const chat = createRoot(() => {
   };
 
   const deliver = async (slug: string, ref: ListRef, key: string) => {
-    const find = () => listOf(ref)?.findIndex((x) => x.client_key === key) ?? -1;
+    // The unsent copy (once confirmed, a row keeps its client_key but is no longer pending).
+    const find = () => listOf(ref)?.findIndex((x) => x.pending && x.client_key === key) ?? -1;
     const i0 = find();
     if (i0 < 0) return;
     const draft = listOf(ref)![i0]!;
@@ -441,11 +424,12 @@ export const chat = createRoot(() => {
     readInFlight.add(c.slug);
     try {
       const r = await chatApi.read(c.slug, Math.max(target, c.last_read_id));
-      patchChannel(c.slug, (x) => ({
-        last_read_id: Math.max(x.last_read_id, r.last_read_id),
-        unread: r.unread,
-        mentions: r.unread === 0 ? 0 : x.mentions,
-      }));
+      // Messages that arrived while this was in flight keep their counts (and the server's fresh counts are fetched).
+      const now = channel(c.slug);
+      if (!now) return;
+      const { patch, refresh } = countsAfterRead(now, r);
+      patchChannel(c.slug, () => patch);
+      if (refresh) refreshChannelsSoon();
     } catch {
       // harmless: the badge stays until the next try
     } finally {

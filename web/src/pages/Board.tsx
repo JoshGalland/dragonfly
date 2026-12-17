@@ -5,6 +5,7 @@ import { api, ApiError, BOARD_STATUSES, PRE_WORK_STATUSES, enc, type Flow, type 
 import { dateTime, label, shortAge } from '../lib/format';
 import { TagChip } from './Issues';
 import { canWrite, isAgent, now, store, toast } from '../lib/store';
+import { movesFor, patchCard } from '../lib/board';
 import { Avatar, ClaimBadge, EmptyState, ErrorBox, PageHeader, PriorityBadge, SelectChip, SeverityBadge, Spinner, cx, statusDot } from '../components/ui';
 import { Occurrences } from '../components/IssueRow';
 import { safe } from '../lib/resource';
@@ -46,31 +47,44 @@ export function Board() {
   });
   const [dragging, setDragging] = createSignal<Issue | null>(null);
   const [over, setOver] = createSignal<Status | null>(null);
-  const [moving, setMoving] = createSignal<string | null>(null);
+  // Cards with a move in flight. Several can be moving at once; each one's failure undoes only that card.
+  const [moving, setMoving] = createSignal<ReadonlySet<string>>(new Set());
+  const me = () => store.me()?.username;
+  const moves = (i: Issue) => (canWrite() ? movesFor(i, me()) : []);
   const phoneCol = () => ((columns() as readonly string[]).includes(params.col ?? '') ? (params.col as Status) : 'new');
 
   const move = async (issue: Issue, to: Status) => {
     if (issue.status === to) return;
-    if (!issue.allowed_transitions.includes(to)) {
+    if (!moves(issue).includes(to)) {
       toast(`Can't move ${issue.key} from ${label(issue.status)} to ${label(to)}`, 'error');
       return;
     }
-    setMoving(issue.key);
+    if (moving().has(issue.key)) return;
+    setMoving((m) => new Set(m).add(issue.key));
     // Optimistic: show the card in its new column straight away.
-    const before = issues.latest;
-    if (before) mutate({ ...before, issues: before.issues.map((i) => (i.key === issue.key ? { ...i, status: to, status_changed_at: new Date().toISOString() } : i)) });
+    const was = { status: issue.status, status_changed_at: issue.status_changed_at };
+    const set = (patch: Partial<Issue>) => {
+      const cur = issues.latest;
+      if (cur) mutate({ ...cur, issues: patchCard(cur.issues, issue.key, patch) });
+    };
+    set({ status: to, status_changed_at: new Date().toISOString() });
     try {
       const d = await api.post<IssueDetail>(`/issues/${enc(issue.key)}/transition`, { status: to, expected_revision: issue.revision });
       toast(`${issue.key} moved to ${label(to)}`);
       for (const w of d.warnings ?? []) if (w.code.startsWith('WIP')) toast(`${w.message}.`, 'info');
     } catch (e) {
-      if (before) mutate(before);
+      set(was);
       const msg = e instanceof ApiError && e.code === 'REVISION_CONFLICT' ? `${issue.key} changed since the board loaded. Refreshed; try again.` : e instanceof ApiError ? `${e.message}${e.hint ? `. ${e.hint}` : ''}` : String(e);
       toast(msg, 'error');
     } finally {
-      setMoving(null);
-      void refetch();
-      void refetchFlow();
+      const left = new Set(moving());
+      left.delete(issue.key);
+      setMoving(left);
+      // Reload once the last move lands, so a reload doesn't show a card still moving in its old column.
+      if (!left.size) {
+        void refetch();
+        void refetchFlow();
+      }
     }
   };
 
@@ -165,7 +179,7 @@ export function Board() {
             each={byStatus().get(phoneCol())}
             fallback={<EmptyState icon={<Inbox class="size-7" aria-hidden="true" />} title={`Nothing ${label(phoneCol()).toLowerCase()}`} body="Pick another column above." />}
           >
-            {(i) => <Card issue={i} onMove={move} busy={moving() === i.key} />}
+            {(i) => <Card issue={i} moves={moves(i)} onMove={move} busy={moving().has(i.key)} />}
           </For>
         </div>
 
@@ -173,7 +187,7 @@ export function Board() {
         <div class="mt-5 hidden gap-3 overflow-x-auto pb-4 lg:grid lg:auto-cols-[minmax(176px,1fr)] lg:grid-flow-col">
           <For each={columns()}>
             {(s) => {
-              const allowed = () => !!dragging() && dragging()!.status !== s && dragging()!.allowed_transitions.includes(s);
+              const allowed = () => !!dragging() && dragging()!.status !== s && moves(dragging()!).includes(s);
               return (
                 <section
                   aria-label={`${label(s)} column`}
@@ -212,9 +226,10 @@ export function Board() {
                       {(i) => (
                         <Card
                           issue={i}
+                          moves={moves(i)}
                           onMove={move}
-                          busy={moving() === i.key}
-                          draggable={canWrite() && i.allowed_transitions.length > 0}
+                          busy={moving().has(i.key)}
+                          draggable={moves(i).length > 0 && !moving().has(i.key)}
                           onDragStart={() => setDragging(i)}
                           onDragEnd={() => {
                             setDragging(null);
@@ -236,6 +251,8 @@ export function Board() {
 
 function Card(props: {
   issue: Issue;
+  /** Columns this user can move the card to. */
+  moves: Status[];
   onMove: (i: Issue, to: Status) => void;
   busy?: boolean;
   draggable?: boolean;
@@ -291,7 +308,7 @@ function Card(props: {
       </div>
       <div class="mt-2 flex items-center justify-between gap-2">
         <Avatar name={i().handler} agent={isAgent(i().handler)} class="size-6! text-[10px]!" />
-        <Show when={canWrite() && i().allowed_transitions.length}>
+        <Show when={props.moves.length}>
           <label class="relative">
             <span class="sr-only">Move {i().key} to</span>
             <select
@@ -305,7 +322,7 @@ function Card(props: {
               }}
             >
               <option value="">Move to…</option>
-              <For each={i().allowed_transitions}>{(s) => <option value={s}>{label(s)}</option>}</For>
+              <For each={props.moves}>{(s) => <option value={s}>{label(s)}</option>}</For>
             </select>
           </label>
         </Show>

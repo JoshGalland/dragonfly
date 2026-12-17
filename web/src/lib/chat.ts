@@ -69,6 +69,8 @@ export interface Message {
   attachments?: Attachment[];
   edited_at: string | null;
   created_at: string;
+  /** Live stream only, on your own messages: the Idempotency-Key the sending tab posted with. */
+  client_key?: string;
 }
 export interface MessagePage {
   messages: Message[];
@@ -359,4 +361,36 @@ export function aroundMatch(text: string, q: string, lead = 40): [string, string
   let before = text.slice(0, i);
   if (before.length > lead) before = '…' + before.slice(before.length - lead).replace(/^\S*\s/, '');
   return [before, text.slice(i, i + needle.length), text.slice(i + needle.length)];
+}
+
+type Counts = Pick<Channel, 'member' | 'unread' | 'mentions' | 'last_read_id' | 'last_message_id'>;
+
+/**
+ * How a live message changes its channel's counts. Unread and mentions go up only for a message newer than anything
+ * the channel already counted (a repeat delivery, or one already in last_message_id, is not counted twice) and past
+ * my read marker. My own messages mark the channel read; system messages never count.
+ */
+export function countsAfterMessage(c: Counts, m: Pick<Message, 'id' | 'kind' | 'author' | 'mentions' | 'body' | 'created_at'>, me: string | undefined): Partial<Channel> {
+  const newest = m.id > (c.last_message_id ?? 0);
+  const base = { last_message_id: Math.max(c.last_message_id ?? 0, m.id), ...(newest ? { last_message_at: m.created_at } : {}) };
+  if (m.kind === 'system') return base;
+  if (m.author.username === me) return { ...base, last_read_id: Math.max(c.last_read_id, m.id), unread: 0, mentions: 0 };
+  if (c.member && newest && m.id > c.last_read_id) return { ...base, unread: c.unread + 1, mentions: c.mentions + (mentionsMe(m, me) ? 1 : 0) };
+  return base;
+}
+
+/**
+ * Apply a mark-read response. When messages newer than what the server marked read arrived meanwhile, its unread count
+ * is already out of date: keep the counts (refresh says to fetch them from the server) instead of wiping them.
+ */
+export function countsAfterRead(c: Counts, r: Pick<ReadResult, 'last_read_id' | 'unread'>): { patch: Partial<Channel>; refresh: boolean } {
+  const lastRead = Math.max(c.last_read_id, r.last_read_id);
+  if ((c.last_message_id ?? 0) > r.last_read_id) return { patch: { last_read_id: lastRead }, refresh: true };
+  return { patch: { last_read_id: lastRead, unread: r.unread, mentions: r.unread === 0 ? 0 : c.mentions }, refresh: false };
+}
+
+/** The unsent copy a confirmed message replaces: matched by the client key it was posted with, never by its text. */
+export function pendingIndex(list: readonly { pending?: unknown; client_key?: string }[], m: Pick<Message, 'client_key'>): number {
+  if (!m.client_key) return -1;
+  return list.findIndex((x) => !!x.pending && x.client_key === m.client_key);
 }

@@ -312,3 +312,16 @@ describe('next_issue and archived projects', () => {
     expect((await asAdmin('GET', '/issues/BB-1')).body.claim).toBeNull();
   });
 });
+
+describe('board moves follow the project role', () => {
+  it('search results (what the board shows) offer transitions only to developers and above, whatever the token scope', async () => {
+    const { asAdmin, member } = await setup();
+    const viewer = await member('viewer1', 'viewer', 'human');
+    const updater = await member('upd1', 'updater', 'human');
+    const dev = await member('dev1', 'developer', 'human');
+    await asAdmin('POST', '/issues', { project: 'YT', summary: 'Board card' });
+    for (const c of [viewer, updater]) expect((await c('GET', '/issues')).body.issues[0].allowed_transitions).toEqual([]);
+    expect((await dev('GET', '/issues')).body.issues[0].allowed_transitions.length).toBeGreaterThan(0);
+    expect((await updater('POST', '/issues/YT-1/transition', { status: 'confirmed' })).status).toBe(403);
+  });
+});
