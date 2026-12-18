@@ -339,6 +339,22 @@ describe('GET /factory', () => {
     expect(f.production.reason).toContain('Actions, Commit statuses, Contents, Metadata and Pull requests');
   });
 
+  it("follows the project's first linked repository (Repos) before the older github_repo field", async () => {
+    const { asAdmin, kim, db } = await seeded();
+    await kim('PATCH', '/projects/YT', { github_repo: 'acme/secret', github_default_branch: 'release' });
+    const now = new Date().toISOString();
+    const conn = db.prepare("INSERT INTO git_connections (provider, name, config, created_at) VALUES ('github', 'gh', '{}', ?)").run(now).lastInsertRowid;
+    const pid = (db.prepare("SELECT id FROM projects WHERE key = 'YT'").get() as { id: number }).id;
+    const admin = (db.prepare('SELECT id FROM users ORDER BY id LIMIT 1').get() as { id: number }).id;
+    db.prepare("INSERT INTO repos (project_id, connection_id, external_id, full_name, name, default_branch, visibility, created_by, created_at) VALUES (?, ?, '1', 'acme/app', 'app', 'main', 'public', ?, ?)").run(pid, conn, admin, now);
+    const f = (await asAdmin('GET', '/factory?project=YT')).body;
+    expect(f.production.status).toBe('live');
+    expect(f.production.github).toMatchObject({ repo: 'acme/app', source: 'repos', connected: true });
+    db.prepare('UPDATE repos SET archived_at = ?').run(now);
+    const g = (await asAdmin('GET', '/factory?project=YT')).body;
+    expect(g.production.github).toMatchObject({ repo: 'acme/secret', source: 'project' });
+  });
+
   it('anonymous GitHub: a private repository says to set the token; GitHub off and outages are offline', async () => {
     const anon = await seeded(new GitHub({ fetch: fixtures({}).fetch }));
     await anon.kim('PATCH', '/projects/YT', { github_repo: 'acme/private' });

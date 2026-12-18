@@ -423,14 +423,29 @@ export class FactoryService {
     };
   }
 
+  /** A project's first linked, unarchived GitHub repository, if any. Tolerates databases from before 0.14.0. */
+  private linkedRepo(projectId: number): Row | null {
+    try {
+      return (this.db
+        .prepare("SELECT r.full_name, r.default_branch FROM repos r JOIN git_connections c ON c.id = r.connection_id WHERE r.project_id = ? AND r.archived_at IS NULL AND c.provider = 'github' ORDER BY r.id LIMIT 1")
+        .get(projectId) as Row | undefined) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   /** GitHub's view of the fixes, or why it's offline. Waits at most the budget; slower answers fill the cache for next time. */
   private async github(p: Row, fixes: Row[]): Promise<{ part: Part; info: Record<string, unknown>; states: (ShipState | undefined)[] | null }> {
-    const repo = (p.github_repo ?? null) as string | null;
+    // The project's first linked GitHub repository (Repos, 0.14.0) is where issue branches go, so the Factory follows
+    // it; the older per-project github_repo field is the fallback for projects without a linked repository.
+    const linked = this.linkedRepo(p.id as number);
+    const repo = (linked?.full_name ?? p.github_repo ?? null) as string | null;
+    const source = linked ? 'repos' : repo ? 'project' : null;
     const gh = this.opts.github ?? null;
-    const base = { repo, connected: false, authenticated: !!gh?.authenticated };
+    const base = { repo, source, connected: false, authenticated: !!gh?.authenticated };
     if (!repo)
       return {
-        part: offline('GitHub not connected: a project manager sets the repository (github_repo, "owner/name") on the project. Private repositories also need DRAGONFLY_GITHUB_TOKEN on the server.'),
+        part: offline('GitHub not connected: a project manager links a repository under Repos on the project page (or sets github_repo, "owner/name", on the Setup tab). Private repositories also need DRAGONFLY_GITHUB_TOKEN on the server.'),
         info: base, states: null,
       };
     if (!gh) return { part: offline('GitHub not connected: this server has GitHub turned off.'), info: base, states: null };
@@ -446,7 +461,7 @@ export class FactoryService {
           ),
           info: base, states: null,
         };
-      const defaultBranch = (p.github_default_branch as string | null) || r.default_branch;
+      const defaultBranch = (linked ? (linked.default_branch as string | null) : (p.github_default_branch as string | null)) || r.default_branch;
       const started = Date.now();
       const budget = this.opts.githubBudgetMs ?? GITHUB_BUDGET_MS;
       const tagRes = await withBudget(latestTag(gh, repo).catch(() => null), budget);

@@ -86,6 +86,10 @@ You need administrator rights in Dragonfly, and on GitHub the account or organis
 3. Install the app on the repositories Dragonfly should use (GitHub offers this straight after creating it).
 4. In each project, a manager links a repository under **Repos** on the project page.
 
+### Several repositories in one project
+
+A project can link more than one repository, for example an app and its server. Each repository belongs to one project. The **first linked** repository is the project's default: claiming an issue makes its branch there, unless the agent names another (`dfly work YT-12 --repo server`, or `repo` in `claim_issue`). The [Factory view](factory.md#connect-a-project) follows the default repository too.
+
 To keep the app's secrets out of Dragonfly's data folder instead, create the app yourself and set the `DRAGONFLY_GITHUB_APP_*` variables below.
 
 ### What the app may do

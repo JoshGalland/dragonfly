@@ -40,7 +40,7 @@ export function GitHubSettings(props: { project: Project; manager: boolean; onCh
       footer={
         <>
           Read-only: the <A href={`/factory?project=${enc(props.project.key)}`} class="text-accent-text hover:underline">Factory view</A> uses it to show
-          which fixes are ready to push, in a pull request, merged and shipped. Private repositories need the server's GitHub token (set by the administrator) to include this repository.
+          which fixes are ready to push, in a pull request, merged and shipped. Once a repository is linked under Repos, the Factory uses the first linked one instead and this setting is only a fallback. Private repositories need the server's GitHub token (set by the administrator) to include this repository.
         </>
       }
     >
