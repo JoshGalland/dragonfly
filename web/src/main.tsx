@@ -1,7 +1,7 @@
 import './app.css';
 import { ErrorBoundary, Match, Show, Switch, createEffect, on, onMount, type ParentProps } from 'solid-js';
 import { render } from 'solid-js/web';
-import { Route, Router, useLocation } from '@solidjs/router';
+import { Navigate, Route, Router, useLocation, useParams } from '@solidjs/router';
 import { authReady, initAuth, signedIn } from './lib/auth';
 import { Shell } from './components/Shell';
 import { Button, ErrorBox, PageHeader, Spinner } from './components/ui';
@@ -61,12 +61,21 @@ function Root(props: ParentProps) {
   );
 }
 
+function TicketAlias() {
+  const params = useParams<{ key: string }>();
+  return <Navigate href={`/issues/${encodeURIComponent(params.key)}`} />;
+}
+
 function App() {
   onMount(() => void initAuth());
   return (
     <Router root={Root}>
       <Route path="/" component={Issues} />
       <Route path="/issues/:key" component={IssueView} />
+      {/* People say ticket; the app's addresses stay /issues/... so links already shared keep working. */}
+      <Route path="/tickets" component={() => <Navigate href={() => `/${location.search}`} />} />
+      <Route path="/tickets/new" component={() => <Navigate href={() => `/report${location.search}`} />} />
+      <Route path="/tickets/:key" component={TicketAlias} />
       <Route path="/board" component={Board} />
       <Route path="/factory" component={Factory} />
       <Route path="/runs" component={Runs} />

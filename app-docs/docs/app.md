@@ -4,7 +4,7 @@ The app has six main sections. On a computer they're in the sidebar on the left;
 
 ## Tickets
 
-The home screen. It lists tickets across your projects, most urgent first.
+The home screen. It lists tickets across your projects, most urgent first. A ticket's address is `/issues/YT-12`; `/tickets/YT-12` goes to the same page.
 
 - **Search** is full-text: it looks through the summary, description, steps, expected and actual results, acceptance criteria, and the notes you can read. Every word must appear (in any order); put words in "double quotes" to match them as a phrase, and end a word with `*` to match its beginning (the last word you type always matches as a beginning, so results follow your typing). The best matches come first unless you pick a sort. Matched words are marked, and a line under the summary shows where the match was. See [Search](reference/api.md#full-text-search).
 - **Open / Resolved / Closed / All** switches the status group.

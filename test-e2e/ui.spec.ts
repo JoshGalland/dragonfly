@@ -70,7 +70,7 @@ test('sign-in screen: Keycloak PKCE redirect and API token sign-in', async ({ br
   await expect(page.getByRole('alert')).toContainText(/invalid|expired|revoked/i);
   await page.getByLabel('API token').fill(TOKEN);
   await page.getByRole('button', { name: 'Continue' }).click();
-  await expect(page.getByRole('heading', { name: 'Issues', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Tickets', level: 1 })).toBeVisible();
   expect(await page.evaluate(() => localStorage.length)).toBe(0);
 
   // Sign out clears the token
@@ -92,7 +92,7 @@ test('issues list: search, filters, sort and tags', async ({ browser }) => {
   await expect(page.getByTitle('Claimed by claude-code')).toBeVisible();
   await expect(page.getByTitle('Seen 2 times')).toBeVisible();
 
-  await page.getByLabel('Search issues').fill('airplane');
+  await page.getByLabel('Search tickets').fill('airplane');
   await expect(page).toHaveURL(/q=airplane/);
   await expect(rows).toHaveCount(1);
   // Full-text search: the matched words are marked in the summary and in a snippet of the field that matched.
@@ -102,11 +102,11 @@ test('issues list: search, filters, sort and tags', async ({ browser }) => {
   await expect(snippet).toContainText('Description');
   await expect(snippet.locator('mark')).toHaveText(/airplane/i);
   // Words in any order and a prefix of the last one; search syntax in the box is just text.
-  await page.getByLabel('Search issues').fill('mode airpl');
+  await page.getByLabel('Search tickets').fill('mode airpl');
   await expect(rows).toHaveCount(1);
-  await page.getByLabel('Search issues').fill('"airplane OR');
-  await expect(page.getByText('No issues match these filters')).toBeVisible();
-  await page.getByLabel('Search issues').fill('');
+  await page.getByLabel('Search tickets').fill('"airplane OR');
+  await expect(page.getByText('No tickets match these filters')).toBeVisible();
+  await page.getByLabel('Search tickets').fill('');
   await expect(rows).toHaveCount(6);
 
   await page.getByRole('radio', { name: 'Resolved' }).click();
@@ -128,7 +128,7 @@ test('issues list: search, filters, sort and tags', async ({ browser }) => {
   await expect(rows).toHaveCount(2);
   await page.getByRole('button', { name: 'Remove tag filter ble' }).click();
   await page.getByLabel('Project').selectOption('WEB');
-  await expect(page.getByText('No open bugs in WEB')).toBeVisible();
+  await expect(page.getByText('No open tickets in WEB')).toBeVisible();
   await page.getByLabel('Project').selectOption('');
   await page.getByLabel('Sort').selectOption('updated');
   await expect(page).toHaveURL(/sort=updated/);
@@ -176,7 +176,7 @@ test('issue detail: note, transition, edit in place with revision, tag, link, wa
   await page.getByPlaceholder('Add a tag').press('Enter');
   await expect(page.getByRole('link', { name: '#regression-risk' })).toBeVisible();
   await page.getByRole('button', { name: 'Link', exact: true }).click();
-  await page.locator('dialog[open]').getByLabel('Other issue').fill('YT-3');
+  await page.locator('dialog[open]').getByLabel('Other ticket').fill('YT-3');
   await page.locator('dialog[open]').getByRole('button', { name: 'Link', exact: true }).click();
   await expect(page.getByRole('link', { name: /YT-3 Android: BLE scan stalls/ })).toBeVisible();
   const watchBtn = page.getByRole('button', { name: /^(Watch|Unwatch)$/ });
@@ -290,7 +290,7 @@ test('board: drag on desktop, column picker and move menu on phone', async ({ br
 test('report issue, then a deduplicated repeat', async ({ browser }) => {
   const { ctx, page, problems } = await signedInPage(browser, { viewport: PHONE });
   await page.goto('/');
-  await page.getByRole('link', { name: 'Report' }).click();
+  await page.getByRole('link', { name: 'New ticket' }).click();
   await page.getByLabel('Project').selectOption('YT');
   await expect(page.getByLabel('Priority')).toHaveValue('normal');
   await expect(page.getByLabel('Reproducible')).toHaveValue('have_not_tried');
@@ -304,7 +304,7 @@ test('report issue, then a deduplicated repeat', async ({ browser }) => {
   await page.getByLabel('Device').fill('iPhone SE');
   await page.getByLabel('Fingerprint').fill('ios-keyboard-overlap');
   await page.screenshot({ path: `${SHOTS}/report-390-light.png`, fullPage: true, animations: 'disabled' });
-  await page.getByRole('button', { name: 'Report issue' }).click();
+  await page.getByRole('button', { name: 'Create ticket' }).click();
   await expect(page).toHaveURL(/\/issues\/YT-9$/);
   await expect(page.getByRole('heading', { name: /keyboard covers the message box/ })).toBeVisible();
   await expect(page.getByText('iPhone SE', { exact: true }).filter({ visible: true }).first()).toBeVisible();
@@ -312,9 +312,9 @@ test('report issue, then a deduplicated repeat', async ({ browser }) => {
   await page.goto('/report?project=YT');
   await page.getByLabel('Summary').fill('Composer hidden by keyboard (again)');
   await page.getByLabel('Fingerprint').fill('ios-keyboard-overlap');
-  await page.getByRole('button', { name: 'Report issue' }).click();
+  await page.getByRole('button', { name: 'Create ticket' }).click();
   await expect(page).toHaveURL(/\/issues\/YT-9$/);
-  await expect(page.getByText('This matched an existing issue')).toBeVisible();
+  await expect(page.getByText('This matched an existing ticket')).toBeVisible();
   await expect(page.getByTitle('Seen 2 times')).toBeVisible();
   expect(problems).toEqual([]);
   await ctx.close();
@@ -503,12 +503,12 @@ test('a page that fails to load shows the error instead of hanging on the skelet
 
   // A bad link: the issue doesn't exist.
   await page.goto('/issues/YT-9999');
-  await expect(page.getByRole('alert').filter({ hasText: "Issue 'YT-9999' not found" })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: "Ticket 'YT-9999' not found" })).toBeVisible();
   await expect(skeleton).toHaveCount(0);
 
   // Network drops on the issue, issues list, board and project pages.
   await page.route(/\/api\/v1\/(issues|projects\/YT)(\/YT-1)?(\?.*)?$/, (route) => route.abort('failed'));
-  for (const [path, heading] of [['/issues/YT-1', 'Issue'], ['/', 'Issues'], ['/board', 'Board'], ['/projects/YT', 'YT']] as const) {
+  for (const [path, heading] of [['/issues/YT-1', 'Ticket'], ['/', 'Tickets'], ['/board', 'Board'], ['/projects/YT', 'YT']] as const) {
     await page.goto(path);
     await expect(page.getByRole('heading', { name: heading, level: 1 })).toBeVisible();
     await expect(page.getByRole('alert').first()).toBeVisible();
@@ -624,7 +624,7 @@ test('issue timeline: notes, changes, test runs, docs and the thread in order; s
   await page.goto(`/issues/${key}`);
   const tl = page.locator('section[aria-labelledby="timeline-h"] ol[aria-label="Timeline"] > li');
   const order = [
-    /reported this issue/,
+    /reported this ticket/,
     /Timeline analysis note/,
     /Discussion of/,
     /Timeline thread reply from sam/,

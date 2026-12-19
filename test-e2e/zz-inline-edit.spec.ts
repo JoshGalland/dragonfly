@@ -285,3 +285,49 @@ test('phone: tap to edit, no sideways scroll, saving does not move the layout', 
   expect(problems).toEqual([]);
   await ctx.close();
 });
+
+test('ticket type: picked on New ticket, shown as a badge, edited in place, filters the list and the board', async ({ browser }) => {
+  const { ctx, page, problems } = await signedIn(browser);
+  const bug = await newIssue(page, { summary: 'Type: an ordinary bug' }); // makes EDIT on a first run
+  await page.goto('/report?project=EDIT');
+  await page.getByLabel('Summary').fill('Type: write the upgrade guide');
+  // Severity "feature" makes it a feature until a type is picked; then the pick stands.
+  await page.getByLabel('Severity').selectOption('feature');
+  await expect(page.getByLabel('Type', { exact: true })).toHaveValue('feature');
+  await page.getByLabel('Type', { exact: true }).selectOption('documentation');
+  await page.getByLabel('Severity').selectOption('minor');
+  await expect(page.getByLabel('Type', { exact: true })).toHaveValue('documentation');
+  await page.getByRole('button', { name: 'Create ticket' }).click();
+  await expect(page).toHaveURL(/\/issues\/EDIT-\d+$/);
+  const key = page.url().split('/').pop()!;
+  await expect(page.locator('header').getByTitle('Type: Documentation')).toBeVisible();
+  expect((await api(page, 'GET', `/issues/${key}`)).type).toBe('documentation');
+
+  const aside = page.getByRole('complementary', { name: 'Details' });
+  await aside.getByLabel('Type', { exact: true }).selectOption('release');
+  await expect(page.locator('header').getByTitle('Type: Release')).toBeVisible();
+  await expect.poll(async () => (await api(page, 'GET', `/issues/${key}`)).type).toBe('release');
+  await page.screenshot({ path: `${SHOTS}/ticket-type-1440-light.png`, animations: 'disabled' });
+
+  await page.goto('/?project=EDIT');
+  await expect(page.getByRole('link', { name: 'Type: an ordinary bug' }).first()).toBeVisible();
+  await page.getByLabel('Type', { exact: true }).selectOption('release');
+  await expect(page).toHaveURL(/type=release/);
+  await expect(page.getByRole('link', { name: 'Type: write the upgrade guide' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Type: an ordinary bug' })).toHaveCount(0);
+  await expect(page.locator('[data-type="release"]').first()).toBeVisible();
+
+  // /tickets addresses go to the /issues ones.
+  await page.goto(`/tickets/${key}`);
+  await expect(page).toHaveURL(new RegExp(`/issues/${key}$`));
+  await page.goto('/tickets?project=EDIT&type=release');
+  await expect(page).toHaveURL(/\/\?project=EDIT&type=release$/);
+  await expect(page.getByRole('link', { name: 'Type: write the upgrade guide' })).toBeVisible();
+
+  await page.goto('/board?project=EDIT&type=bug');
+  await expect(page.getByRole('link', { name: 'Type: an ordinary bug' }).first()).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Type: write the upgrade guide' })).toHaveCount(0);
+  expect(bug).toMatch(/^EDIT-/);
+  expect(problems).toEqual([]);
+  await ctx.close();
+});

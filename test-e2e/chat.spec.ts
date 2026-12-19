@@ -183,8 +183,8 @@ test('live: a message from another user arrives without reload; @mention autocom
   await expect(got.locator('.mention-me')).toHaveText('@tester');
 
   // On another page the nav badge counts the new mention, live.
-  await a.page.getByRole('link', { name: /^Issues/ }).filter({ visible: true }).first().click();
-  await expect(a.page.getByRole('heading', { name: 'Issues', level: 1 })).toBeVisible();
+  await a.page.getByRole('link', { name: /^Tickets/ }).filter({ visible: true }).first().click();
+  await expect(a.page.getByRole('heading', { name: 'Tickets', level: 1 })).toBeVisible();
   const before = await chatNav(a.page).textContent();
   await api(b.page, 'sam', 'POST', '/chat/channels/general/messages', { body: `@tester second ping ${run}` });
   await expect(chatNav(a.page)).toContainText(/\d/, { timeout: 5_000 });
@@ -257,7 +257,7 @@ test('issue chips: a key and a pasted issue URL show status; # and YT- pickers i
   // # then text searches issues; Enter inserts the key.
   await composer(page).fill('');
   await composer(page).pressSequentially('See #airplane');
-  const picker = page.getByRole('listbox', { name: 'Issues to reference' });
+  const picker = page.getByRole('listbox', { name: 'Tickets to reference' });
   await expect(picker.getByRole('option', { name: /YT-3/ })).toBeVisible();
   await composer(page).press('Enter');
   await expect(composer(page)).toHaveValue('See YT-3 ');

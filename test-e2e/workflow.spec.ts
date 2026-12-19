@@ -111,7 +111,7 @@ test('readiness: indicator on cards and the issue page, acceptance criteria edit
   await expect(section).toHaveAttribute('data-ready', 'no');
   await expect(section).toContainText('Not ready');
   await expect(section).toContainText('No acceptance criteria yet');
-  await expect(section).toContainText('FLOW hands agents only Ready issues');
+  await expect(section).toContainText('FLOW hands agents only Ready tickets');
   await page.getByRole('button', { name: 'Add acceptance criteria' }).click();
   await page.getByRole('textbox', { name: 'Acceptance criteria', exact: true }).fill('- [ ] The banner explains why');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
