@@ -8,6 +8,12 @@ import { AGENTS, applyInit, findFolderConfig, loadProfiles, parseAgents, planIni
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { buildMcpServer, httpCaller, type Caller, type CallResult } from './mcp.js';
 import * as G from './gitcli.js';
+import { runRunner } from './runner/daemon.js';
+import { DockerExecutor, LocalExecutor } from './runner/executor.js';
+import { startEgressProxy } from './runner/egress.js';
+import { fakeAgent } from './runner/fake.js';
+import { sandboxRun } from './runner/sandbox.js';
+import { homedir } from 'node:os';
 
 const USAGE = `dfly: Dragonfly client
 Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DRAGONFLY_PROFILE; the nearest .dragonfly.json; the default profile.
@@ -86,6 +92,16 @@ Code (projects with a linked repo; git runs on this machine, Dragonfly hands it 
   dfly test-run [--name "unit"] -- npm test  runs the command and records the result against this branch's head commit
   dfly tidy [--dry-run]                      removes work folders of merged or resolved issues that hold nothing unpushed
   dfly git-credential get                    (git calls this; you don't)
+
+Agent runs (a runner works an issue in a sandbox; see the runner guide):
+  dfly runs [--project YT] [--state running] [--live] [--limit 20]
+  dfly run start YT-12 [--reason "why"] [--adapter claude|fake] [--model M] [--minutes 30]
+  dfly run stop ID [--note ..] | dfly run show ID | dfly run log ID [--follow]
+  dfly run eligible YT                       issues a run can start on now, and free run slots
+  dfly runner [--name N] [--max 2] [--executor docker|local] [--image dragonfly-sandbox] [--work-dir DIR]
+              [--adapters claude,fake] [--egress host]... [--sandbox-url URL] [--keep-days 7] [--poll 10]
+                                             the runner daemon (a runner token: dragonfly create-runner NAME)
+  dfly runner pause [--stop-all] | resume | status      (pause and resume: administrators)
   dfly mcp          run an MCP server on stdio that talks to DRAGONFLY_URL`;
 
 const { values: o, positionals } = parseArgs({
@@ -109,6 +125,11 @@ const { values: o, positionals } = parseArgs({
     override: { type: 'string' }, close: { type: 'boolean' }, 'wip-mode': { type: 'string' }, 'require-ready': { type: 'string' }, 'no-sync': { type: 'boolean' }, force: { type: 'boolean' }, archived: { type: 'boolean' },
     days: { type: 'string' }, tz: { type: 'string' },
     here: { type: 'boolean' }, draft: { type: 'boolean' }, merge: { type: 'boolean' }, repo: { type: 'string' }, waiting: { type: 'boolean' }, state: { type: 'string' },
+    'work-dir': { type: 'string' }, mode: { type: 'string' }, job: { type: 'string' }, allow: { type: 'string' }, 'private-ok': { type: 'string' },
+    port: { type: 'string' }, max: { type: 'string' }, executor: { type: 'string' }, image: { type: 'string' }, adapters: { type: 'string' }, poll: { type: 'string' },
+    'keep-days': { type: 'string' }, 'sandbox-url': { type: 'string' }, egress: { type: 'string', multiple: true }, reason: { type: 'string' }, adapter: { type: 'string' },
+    model: { type: 'string' }, minutes: { type: 'string' }, follow: { type: 'boolean' }, prefix: { type: 'string' }, 'host-gateway': { type: 'boolean' }, live: { type: 'boolean' },
+    'stop-all': { type: 'boolean' }, cpus: { type: 'string' }, memory: { type: 'string' }, 'max-runs': { type: 'string' },
     file: { type: 'string', multiple: true }, cursor: { type: 'string' }, desc: { type: 'boolean' }, channel: { type: 'string' }, newest: { type: 'boolean' }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
   },
 });
@@ -247,11 +268,53 @@ async function main() {
   if (cmd === 'profiles') return profiles();
   if (cmd === 'init') return init();
   if (cmd === 'sync') return sync();
+  // Agent runs: the pieces that run inside a sandbox, and the egress proxy beside it.
+  const self = [process.execPath, process.argv[1]!];
+  const list = (v?: string) => (v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (cmd === 'sandbox-run') {
+    process.exitCode = await sandboxRun({ work: o.dir ?? '/work', dfly: self });
+    return;
+  }
+  if (cmd === 'fake-agent') {
+    process.exitCode = await fakeAgent({ mode: o.mode, job: need(o.job, '--job'), dfly: self });
+    return;
+  }
+  if (cmd === 'egress-proxy') {
+    startEgressProxy({ port: Number(o.port ?? 3128), allow: list(o.allow), privateOk: list(o['private-ok']) });
+    await new Promise(() => {});
+  }
   const { url, token } = resolveCredentials({ profile: o.profile });
   const call = httpCaller(url, token);
 
   if (cmd === 'git-credential') {
     process.exitCode = await G.credentialHelper(call, a1);
+    return;
+  }
+
+  if (cmd === 'runner' && !['pause', 'resume', 'status'].includes(a1 ?? '')) {
+    if (a1) throw new Error(`unknown runner subcommand "${a1}" (pause, resume, status, or none to run the daemon)`);
+    const kind = o.executor ?? 'docker';
+    if (kind !== 'docker' && kind !== 'local') throw new Error('--executor is docker or local');
+    if (kind === 'local') console.error('[dfly runner] WARNING: --executor local runs agents with no sandbox at all. Use it only for tests.');
+    const name = o.name ?? (await call('GET', '/api/v1/me')).json?.username ?? 'runner';
+    const executor = kind === 'local'
+      ? new LocalExecutor(self)
+      : new DockerExecutor({
+          image: o.image ?? process.env.DRAGONFLY_SANDBOX_IMAGE ?? 'dragonfly-sandbox', prefix: o.prefix ?? 'dfly-run', runner: name,
+          cpus: o.cpus ?? '2', memory: o.memory ?? '4g', pids: 512, hostGateway: !!o['host-gateway'],
+        });
+    await runRunner({
+      url, token, name, executor,
+      sandboxUrl: o['sandbox-url'] ?? process.env.DRAGONFLY_SANDBOX_URL,
+      max: Number(o.max ?? 2),
+      adapters: list(o.adapters ?? 'claude'),
+      workDir: resolve(o['work-dir'] ?? join(homedir(), '.local', 'share', 'dragonfly-runner', 'runs')),
+      pollMs: Number(o.poll ?? 10) * 1000,
+      keepDays: Number(o['keep-days'] ?? 7),
+      egress: [...(o.egress ?? []).flatMap((e) => list(e)), ...list(process.env.DRAGONFLY_RUNNER_EGRESS)],
+      claudeToken: process.env.CLAUDE_CODE_OAUTH_TOKEN,
+      maxRuns: o['max-runs'] ? Number(o['max-runs']) : undefined,
+    });
     return;
   }
 
@@ -426,6 +489,37 @@ async function main() {
     changes: () => call('GET', `/api/v1/changes${qs({ project: o.project, waiting_on: o.waiting ? 'me' : undefined, state: o.state, limit: o.limit })}`),
     'test-run': () => G.testRun(call, positionals.slice(1), gitOpts),
     tidy: () => G.tidy(call, gitOpts),
+    runs: () => call('GET', `/api/v1/runs${qs({ project: o.project, state: o.state, live: o.live, limit: o.limit })}`),
+    run: async () => {
+      const id = () => need(a2, 'run id');
+      switch (a1) {
+        case 'start':
+          return call('POST', `/api/v1/issues/${enc(need(a2, 'issue key'))}/runs`, clean({ reason: o.reason, adapter: o.adapter, model: o.model, minutes: num(o.minutes) }));
+        case 'stop':
+          return call('POST', `/api/v1/runs/${enc(id())}/cancel`, clean({ note: o.note }));
+        case 'show':
+          return call('GET', `/api/v1/runs/${enc(id())}`);
+        case 'eligible':
+          return call('GET', `/api/v1/runs/eligible${qs({ project: need(a2 ?? o.project, 'project key') })}`);
+        case 'log': {
+          let offset = 0;
+          for (;;) {
+            const r = await call('GET', `/api/v1/runs/${enc(id())}/log?offset=${offset}`);
+            if (r.status >= 400) return r;
+            for (const l of r.json.lines) process.stdout.write(`${l.at ?? ''} ${l.stream.padEnd(6)} ${l.text}\n`);
+            offset = r.json.next_offset;
+            if (!o.follow || r.json.done) return { status: 200, json: { run: r.json.run, state: r.json.state, bytes: r.json.size, truncated: r.json.truncated } };
+            if (!r.json.lines.length) await new Promise((res) => setTimeout(res, 2000));
+          }
+        }
+        default:
+          throw new Error(`unknown run subcommand "${a1 ?? ''}" (start, stop, show, log, eligible)\n\n${USAGE}`);
+      }
+    },
+    runner: () =>
+      a1 === 'status'
+        ? call('GET', '/api/v1/runner/settings')
+        : call('PATCH', '/api/v1/runner/settings', clean({ paused: a1 === 'pause', stop_all: a1 === 'pause' && o['stop-all'] ? true : undefined })),
     events: () => call('GET', `/api/v1/events${qs({ after: o.after, project: o.project, limit: o.limit })}`),
     summary: () => call('GET', `/api/v1/summary${qs({ project: o.project })}`),
     factory: () => call('GET', `/api/v1/factory${qs({ project: need(a1 ?? o.project, 'project key'), days: o.days, tz: o.tz })}`),

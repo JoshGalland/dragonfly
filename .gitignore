@@ -10,3 +10,4 @@ test-e2e/results/
 test-e2e/shots/
 app-docs/site/
 .claude/
+.test-dist/

@@ -58,7 +58,8 @@ function mainCheckout(cwd = process.cwd()): string | null {
 
 function originUrl(dir: string): string | null {
   try {
-    return git(['remote', 'get-url', 'origin'], dir, true);
+    // The configured URL, not get-url's (which applies url.*.insteadOf rewrites, e.g. https → ssh).
+    return git(['config', '--get', 'remote.origin.url'], dir, true);
   } catch {
     return null;
   }
