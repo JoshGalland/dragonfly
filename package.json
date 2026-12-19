@@ -1,6 +1,6 @@
 {
   "name": "dragonfly",
-  "version": "0.14.1",
+  "version": "0.15.0",
   "description": "Agent-first defect tracker: a source-available TypeScript recreation of MantisBT with an MCP server and chat",
   "license": "FSL-1.1-ALv2",
   "author": "Josh Galland",
