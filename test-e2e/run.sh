@@ -9,6 +9,9 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE=dragonfly:ui-test NAME=dragonfly-ui-test VOL=dragonfly-ui-test-data PORT="${E2E_PORT:-18095}"
+# Agent runs (runs.spec.ts): a runner from the sandbox image works runs with the fake agent and no sandbox
+# (--executor local): the tests check the loop through the app, not the isolation (see test/runner.test.ts).
+SANDBOX_IMAGE="${E2E_SANDBOX_IMAGE:-dragonfly-sandbox:ui-test}"
 # The Factory tests answer for GitHub from a fixture server the Playwright container starts on this port (factory.spec.ts).
 GH_PORT="${E2E_GH_PORT:-18097}"
 PW_VERSION=1.65.1
@@ -23,11 +26,13 @@ mkdir -p "$SHOTS"
 cleanup() {
   [ -n "$WATCH" ] && kill "$WATCH" 2>/dev/null || true
   rm -rf "$SECRETS" "$CTL"
+  docker rm -f "$NAME-runner" >/dev/null 2>&1 || true
   if [ -z "${KEEP:-}" ]; then docker rm -f "$NAME" >/dev/null 2>&1 || true; docker volume rm "$VOL" >/dev/null 2>&1 || true; fi
 }
 trap cleanup EXIT
 
 docker build -q -t "$IMAGE" "$ROOT" >/dev/null
+docker build -q -f "$ROOT/runner/sandbox.Dockerfile" -t "$SANDBOX_IMAGE" "$ROOT" >/dev/null
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 docker volume rm "$VOL" >/dev/null 2>&1 || true
 # Every browser in the run shares one IP, so the per-IP API limit (600 a minute) is raised for the throwaway server.
@@ -39,6 +44,12 @@ for _ in $(seq 1 30); do curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2
 docker exec "$NAME" dragonfly bootstrap tester > "$SECRETS/bootstrap.json"
 E2E_TOKEN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"]["token"])' "$SECRETS/bootstrap.json")"
 export E2E_TOKEN
+docker exec "$NAME" dragonfly create-runner e2e-runner > "$SECRETS/runner.json"
+RUNNER_TOKEN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"]["token"])' "$SECRETS/runner.json")"
+docker rm -f "$NAME-runner" >/dev/null 2>&1 || true
+DRAGONFLY_URL="http://127.0.0.1:$PORT" DRAGONFLY_TOKEN="$RUNNER_TOKEN" docker run -d --name "$NAME-runner" --network host \
+  -e DRAGONFLY_URL -e DRAGONFLY_TOKEN "$SANDBOX_IMAGE" \
+  runner --name e2e-runner --executor local --adapters fake --max 2 --poll 1 --heartbeat 2 --work-dir /tmp/runs >/dev/null
 
 (
   while :; do

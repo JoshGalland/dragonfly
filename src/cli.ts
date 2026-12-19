@@ -129,7 +129,7 @@ const { values: o, positionals } = parseArgs({
     port: { type: 'string' }, max: { type: 'string' }, executor: { type: 'string' }, image: { type: 'string' }, adapters: { type: 'string' }, poll: { type: 'string' },
     'keep-days': { type: 'string' }, 'sandbox-url': { type: 'string' }, egress: { type: 'string', multiple: true }, reason: { type: 'string' }, adapter: { type: 'string' },
     model: { type: 'string' }, minutes: { type: 'string' }, follow: { type: 'boolean' }, prefix: { type: 'string' }, 'host-gateway': { type: 'boolean' }, live: { type: 'boolean' },
-    'stop-all': { type: 'boolean' }, cpus: { type: 'string' }, memory: { type: 'string' }, 'max-runs': { type: 'string' },
+    'stop-all': { type: 'boolean' }, heartbeat: { type: 'string' }, cpus: { type: 'string' }, memory: { type: 'string' }, 'max-runs': { type: 'string' },
     file: { type: 'string', multiple: true }, cursor: { type: 'string' }, desc: { type: 'boolean' }, channel: { type: 'string' }, newest: { type: 'boolean' }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
   },
 });
@@ -314,6 +314,7 @@ async function main() {
       egress: [...(o.egress ?? []).flatMap((e) => list(e)), ...list(process.env.DRAGONFLY_RUNNER_EGRESS)],
       claudeToken: process.env.CLAUDE_CODE_OAUTH_TOKEN,
       maxRuns: o['max-runs'] ? Number(o['max-runs']) : undefined,
+      heartbeatMs: o.heartbeat ? Number(o.heartbeat) * 1000 : undefined,
     });
     return;
   }
