@@ -60,7 +60,7 @@ export function IssueView() {
       const on = !watching();
       await api.put(`/issues/${enc(i()!.key)}/watch`, { watching: on });
       await refetch();
-      toast(on ? 'Watching this issue' : 'Stopped watching');
+      toast(on ? 'Watching this ticket' : 'Stopped watching');
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), 'error');
     }
@@ -102,7 +102,7 @@ export function IssueView() {
   return (
     <div class="animate-page">
       <Show when={issue.error && !i()}>
-        <PageHeader title="Issue" back={<BackLink />} />
+        <PageHeader title="Ticket" back={<BackLink />} />
         <ErrorBox error={issue.error} class="mt-5" />
       </Show>
       <Show when={!issue.error || i()}>
@@ -186,7 +186,7 @@ export function IssueView() {
                   <div role="status" class="flex gap-3 rounded-2xl bg-accent-soft px-4 py-3 text-[15px]">
                     <Repeat class="mt-0.5 size-5 shrink-0 text-accent-text" aria-hidden="true" />
                     <p>
-                      <span class="font-medium">This matched an existing issue,</span> so your report was added as an occurrence instead of a new ticket.
+                      <span class="font-medium">This matched an existing ticket,</span> so your report was added as an occurrence instead of a new ticket.
                       <Show when={loc.state?.regression}>
                         <span class="font-medium"> It had been fixed, so it was reopened as a regression.</span>
                       </Show>
@@ -376,7 +376,7 @@ function BackLink() {
       }
     }}>
       <ChevronLeft class="size-5" aria-hidden="true" />
-      Issues
+      Tickets
     </A>
   );
 }
@@ -386,7 +386,7 @@ const BODY_FIELDS = [
   {
     field: 'acceptance_criteria',
     title: 'Acceptance criteria',
-    hint: 'A checklist of what must be true for this to be done, e.g. “- [ ] Calls survive 30 s idle”. Needed for the issue to be Ready.',
+    hint: 'A checklist of what must be true for this to be done, e.g. “- [ ] Calls survive 30 s idle”. Needed for the ticket to be Ready.',
   },
   { field: 'steps', title: 'Steps to reproduce' },
   { field: 'expected', title: 'Expected' },
@@ -475,7 +475,7 @@ function Readiness(props: { issue: IssueDetail }) {
             </ul>
           </Show>
           <Show when={r().required}>
-            <p class="mt-1 text-xs text-ink-3">{props.issue.project} hands agents only Ready issues.</p>
+            <p class="mt-1 text-xs text-ink-3">{props.issue.project} hands agents only Ready tickets.</p>
           </Show>
         </div>
       </section>
@@ -769,7 +769,7 @@ function Timeline(props: { issue: IssueDetail; onAdded: () => void }) {
       </Show>
       <Show
         when={items().length}
-        fallback={<p class="px-1 text-[15px] text-ink-3">{first.loading ? 'Loading…' : 'Nothing yet. Notes, changes, test runs and chat about this issue show up here.'}</p>}
+        fallback={<p class="px-1 text-[15px] text-ink-3">{first.loading ? 'Loading…' : 'Nothing yet. Notes, changes, test runs and chat about this ticket show up here.'}</p>}
       >
         <ol class="flex flex-col gap-3" aria-label="Timeline">
           <For each={items()}>{(x) => <TimelineEntry item={x} project={props.issue.project} onChange={props.onAdded} />}</For>
@@ -1007,7 +1007,7 @@ function NoteComposer(props: { issue: IssueDetail; onAdded: () => void }) {
 function describeEvent(e: IssueDetail['history'][number]): string {
   switch (e.type) {
     case 'created':
-      return 'reported this issue';
+      return 'reported this ticket';
     case 'status_changed':
       return `changed status from ${label(e.old)} to ${label(e.new)}${e.data?.reason === 'regression' ? ' (regression)' : ''}`;
     case 'updated':
@@ -1186,7 +1186,7 @@ function Links(props: { issue: IssueDetail; onAdd: () => void }) {
         </Show>
       }
     >
-      <Show when={props.issue.links.length} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No linked issues</p>}>
+      <Show when={props.issue.links.length} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No linked tickets</p>}>
         <For each={props.issue.links}>
           {(l) => (
             <A href={`/issues/${l.issue}`} class="flex items-center gap-3 px-4 py-2.5 hover:bg-fill/60">
@@ -1215,10 +1215,10 @@ function Conflict(props: { error: unknown; onReload: () => void }) {
         <div role="alert" class="flex gap-3 rounded-2xl bg-amber-50 px-4 py-3 text-[15px] dark:bg-amber-400/10">
           <TriangleAlert class="mt-0.5 size-5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
           <div>
-            <p class="font-medium">This issue changed while you were editing</p>
+            <p class="font-medium">This ticket changed while you were editing</p>
             <p class="mt-0.5 text-sm text-ink-2">Someone (or an agent) saved a newer version. Reload to see it, then make your change again.</p>
             <Button size="sm" class="mt-2" onClick={props.onReload}>
-              Reload issue
+              Reload ticket
             </Button>
           </div>
         </div>
@@ -1344,7 +1344,7 @@ function TransitionSheet(props: {
             <Select id="t-res" value={resolution()} onChange={(e) => setResolution(e.currentTarget.value)} options={opts(RESOLUTIONS)} />
           </Field>
           <Show when={resolution() === 'duplicate'}>
-            <Field label="Duplicate of" id="t-dup" hint="The key of the issue this one duplicates, e.g. YT-12">
+            <Field label="Duplicate of" id="t-dup" hint="The key of the ticket this one duplicates, e.g. YT-12">
               <Input id="t-dup" value={dup()} onInput={(e) => setDup(e.currentTarget.value)} placeholder="YT-12" required autocapitalize="characters" />
             </Field>
           </Show>
@@ -1484,7 +1484,7 @@ function ReviewSheet(props: {
       <form id="review-form" onSubmit={submit} class="flex flex-col gap-4">
         <Show when={props.mode === 'request'}>
           <p class="text-[15px] text-ink-2">
-            The issue moves to review and any claim is released. Someone else on the project approves it or asks for changes; you can't approve your own work.
+            The ticket moves to review and any claim is released. Someone else on the project approves it or asks for changes; you can't approve your own work.
           </p>
         </Show>
         <Show when={props.mode === 'review' && props.issue.review}>
@@ -1533,7 +1533,7 @@ function ReviewSheet(props: {
               ? 'What changed, where, and how it was tested. Markdown supported.'
               : verdict() === 'approve'
                 ? 'Optional: what you checked. Markdown supported.'
-                : 'Required. The issue goes back to its handler with this note.'
+                : 'Required. The ticket goes back to its handler with this note.'
           }
         >
           <TextArea id="r-note" value={note()} onInput={(e) => setNote(e.currentTarget.value)} />
@@ -1597,7 +1597,7 @@ function LinkSheet(props: { open: boolean; issue: IssueDetail; onClose: () => vo
         <Field label={`${props.issue.key} is…`} id="l-type">
           <Select id="l-type" value={type()} onChange={(e) => setType(e.currentTarget.value)} options={opts(LINK_TYPES)} />
         </Field>
-        <Field label="Other issue" id="l-target">
+        <Field label="Other ticket" id="l-target">
           <Input id="l-target" value={target()} onInput={(e) => setTarget(e.currentTarget.value)} placeholder="YT-12" required autocapitalize="characters" />
         </Field>
         <Show when={error()}>
@@ -1800,9 +1800,9 @@ function SignoffSheet(props: { open: boolean; mode: 'request' | 'approve' | 'dec
       <form id="signoff-form" onSubmit={submit} class="flex flex-col gap-4">
         <p class="text-[15px] text-ink-2">
           {props.mode === 'request'
-            ? `The people who manage ${props.issue.project} are told in the issue's chat thread. Until one approves, agents can't resolve or close it.`
+            ? `The people who manage ${props.issue.project} are told in the ticket's chat thread. Until one approves, agents can't resolve or close it.`
             : props.mode === 'approve'
-              ? 'Agents can then resolve or close it. The sign-off holds until the issue is reopened.'
+              ? 'Agents can then resolve or close it. The sign-off holds until the ticket is reopened.'
               : 'Agents still can’t resolve or close it. Say what must change; they can ask again after.'}
         </p>
         <Show when={props.mode !== 'request' && props.issue.signoff.latest?.note}>
@@ -1846,7 +1846,7 @@ function overrideOffered(error: unknown, issue: IssueDetail) {
 
 function OverrideField(props: { value: string; onInput: (v: string) => void }) {
   return (
-    <Field label="Override reason" id="override-reason" hint="As a project manager you can resolve anyway. The reason is recorded in the issue's history.">
+    <Field label="Override reason" id="override-reason" hint="As a project manager you can resolve anyway. The reason is recorded in the ticket's history.">
       <TextArea id="override-reason" value={props.value} onInput={(e) => props.onInput(e.currentTarget.value)} placeholder="Why it's done although rules fail" />
     </Field>
   );

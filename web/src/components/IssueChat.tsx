@@ -17,7 +17,7 @@ export function DiscussInChat(props: { issueKey: string; project: string; onStar
     setBusy(true);
     try {
       const t = await chatApi.issueThread(props.issueKey);
-      if (!t.thread) throw new Error('This issue has no thread you can open');
+      if (!t.thread) throw new Error('This ticket has no thread you can open');
       if (t.created) props.onStarted?.();
       nav(`/chat/${encodeURIComponent(t.thread.channel.slug)}?thread=${t.thread.root.id}`);
     } catch (e) {
@@ -76,7 +76,7 @@ export function MentionedInChat(props: { issueKey: string }) {
         </summary>
         <Show
           when={list().length}
-          fallback={<p class="border-t border-line px-4 py-3 text-[15px] text-ink-3">{messages.loading ? 'Loading…' : 'No chat messages mention this issue yet.'}</p>}
+          fallback={<p class="border-t border-line px-4 py-3 text-[15px] text-ink-3">{messages.loading ? 'Loading…' : 'No chat messages mention this ticket yet.'}</p>}
         >
           <ul class="divide-y divide-line border-t border-line">
             <For each={list()}>

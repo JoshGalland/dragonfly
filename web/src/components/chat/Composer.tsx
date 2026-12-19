@@ -149,7 +149,7 @@ export function Composer(props: {
   });
   createEffect(on(options, () => setActive(0)));
   const open = () => options().length > 0;
-  const listLabel = () => (trigger()?.kind === 'mention' ? 'People to mention' : 'Issues to reference');
+  const listLabel = () => (trigger()?.kind === 'mention' ? 'People to mention' : 'Tickets to reference');
 
   const pick = (o: Opt) => {
     const t = trigger();
@@ -349,7 +349,7 @@ export function Composer(props: {
             class={cx('mt-1 hidden justify-between gap-3 px-2 text-[11px] text-ink-3 sm:flex', props.compact && 'invisible overflow-hidden whitespace-nowrap')}
           >
             <span>
-              <kbd class="font-sans">Enter</kbd> to send, <kbd class="font-sans">Shift Enter</kbd> for a new line. Markdown, @mentions and #issues work; paste or drop files to attach.
+              <kbd class="font-sans">Enter</kbd> to send, <kbd class="font-sans">Shift Enter</kbd> for a new line. Markdown, @mentions and ticket keys work; paste or drop files to attach.
             </span>
             <Show when={text().length > MAX_BODY - 1000}>
               <span class={cx('tabular-nums', over() && 'font-medium text-danger')}>

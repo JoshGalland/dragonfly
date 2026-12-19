@@ -57,7 +57,7 @@ export function ProjectView() {
         }
         actions={
           <A href={`/?project=${params.key}`} class="hidden h-9 items-center rounded-full bg-fill px-3.5 text-[15px] font-medium hover:bg-fill-strong sm:inline-flex">
-            View issues
+            View tickets
           </A>
         }
       >
@@ -262,8 +262,8 @@ function Versions(props: { report: VersionReport | undefined; error: unknown; ki
                 title={props.kind === 'roadmap' ? 'No upcoming versions' : 'Nothing released yet'}
                 body={
                   props.kind === 'roadmap'
-                    ? 'Add a version under Setup, then set it as the target version on issues.'
-                    : 'Release a version under Setup; issues fixed in it appear here.'
+                    ? 'Add a version under Setup, then set it as the target version on tickets.'
+                    : 'Release a version under Setup; tickets fixed in it appear here.'
                 }
               />
             </Group>
@@ -513,7 +513,7 @@ function FlowSettings(props: { project: Project; manager: boolean; onChange: (p:
       title="Flow"
       footer={
         props.manager
-          ? 'A limit caps the issues in a board column. Warn lets every move through with a warning; enforce refuses agents (people still only get a warning). Leave a limit empty for none.'
+          ? 'A limit caps the tickets in a board column. Warn lets every move through with a warning; enforce refuses agents (people still only get a warning). Leave a limit empty for none.'
           : 'Managers set WIP limits and the Ready gate.'
       }
     >
@@ -569,13 +569,13 @@ function FlowSettings(props: { project: Project; manager: boolean; onChange: (p:
           />
         </Show>
       </Row>
-      <Row label="Agents get only Ready issues">
+      <Row label="Agents get only Ready tickets">
         <Show when={props.manager} fallback={<span>{flow().require_ready ? 'Yes' : 'No'}</span>}>
           <Segmented
-            label="Agents get only Ready issues"
+            label="Agents get only Ready tickets"
             size="sm"
             value={flow().require_ready ? 'on' : 'off'}
-            onChange={(v) => void save({ require_ready: v === 'on' }, v === 'on' ? 'next_issue now hands out only Ready issues' : 'next_issue hands out any open issue')}
+            onChange={(v) => void save({ require_ready: v === 'on' }, v === 'on' ? 'next_issue now hands out only Ready tickets' : 'next_issue hands out any open ticket')}
             options={[
               { value: 'off', label: 'No' },
               { value: 'on', label: 'Yes' },
@@ -609,7 +609,7 @@ function AddRow(props: { placeholder: string; value: string; setValue: (v: strin
 
 const AGREEMENT_PARTS: { key: keyof Omit<WorkingAgreement, 'updated_at' | 'updated_by'>; label: string; hint: string; placeholder: string }[] = [
   { key: 'instructions', label: 'Instructions', hint: 'How to work on this project: conventions, commands, who to ask.', placeholder: 'Run `npm test` before every commit.' },
-  { key: 'definition_of_done', label: 'Definition of done', hint: 'A Markdown checklist an issue must meet before it is resolved.', placeholder: '- [ ] A test proves the fix\n- [ ] Docs updated' },
+  { key: 'definition_of_done', label: 'Definition of done', hint: 'A Markdown checklist a ticket must meet before it is resolved.', placeholder: '- [ ] A test proves the fix\n- [ ] Docs updated' },
   { key: 'no_go_areas', label: 'No-go areas', hint: 'What agents must not touch or do.', placeholder: 'Never change the database schema without a manager.' },
 ];
 
@@ -748,11 +748,11 @@ function SkillLink(props: { skill: Project['skills'][number] }) {
 }
 
 const DONE_RULE_TEXT: Record<DoneRule, { label: string; hint: string }> = {
-  tests_verified: { label: 'Tests verified', hint: 'Every test of the issue passes, run since it was last reopened' },
-  commit_recorded: { label: 'Commit recorded', hint: 'A commit on the issue, or on a test run' },
+  tests_verified: { label: 'Tests verified', hint: 'Every test of the ticket passes, run since it was last reopened' },
+  commit_recorded: { label: 'Commit recorded', hint: 'A commit on the ticket, or on a test run' },
   reviewed: { label: 'Reviewed by someone else', hint: 'An approved review by someone who did not do the work' },
   docs_linked: { label: 'Docs linked', hint: 'At least one documentation link' },
-  change_merged: { label: 'Change merged', hint: "The issue's change is merged" },
+  change_merged: { label: 'Change merged', hint: "The ticket's change is merged" },
   checks_passing: { label: 'Checks passing', hint: "Every CI check on the change's latest commit passes" },
 };
 
@@ -796,7 +796,7 @@ function QualitySettings(props: { project: Project; manager: boolean; onChange: 
       title="Quality gates"
       footer={
         props.manager
-          ? 'Warn lets resolving as fixed through with a warning per failing rule; enforce refuses it (and approving a review that would resolve) until every rule passes. A person who manages the project can still resolve with a recorded reason. Agents can never sign off: a person approves issues with the sign-off tags or categories before an agent resolves or closes them.'
+          ? 'Warn lets resolving as fixed through with a warning per failing rule; enforce refuses it (and approving a review that would resolve) until every rule passes. A person who manages the project can still resolve with a recorded reason. Agents can never sign off: a person approves tickets with the sign-off tags or categories before an agent resolves or closes them.'
           : 'Managers set the Definition of Done and what needs sign-off.'
       }
     >

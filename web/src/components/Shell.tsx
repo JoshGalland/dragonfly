@@ -8,7 +8,7 @@ import { Avatar, Toaster, cx } from './ui';
 import { Logo } from './Logo';
 
 const NAV = [
-  { href: '/', label: 'Issues', icon: LayoutList, match: (p: string) => p === '/' || p.startsWith('/issues') },
+  { href: '/', label: 'Tickets', icon: LayoutList, match: (p: string) => p === '/' || p.startsWith('/issues') },
   { href: '/board', label: 'Board', icon: SquareKanban, match: (p: string) => p.startsWith('/board') },
   // Phones reach the Factory view from the Board (the tab bar is full).
   { href: '/factory', label: 'Factory', icon: FactoryIcon, match: (p: string) => p.startsWith('/factory'), desktopOnly: true },
@@ -127,7 +127,7 @@ export function Shell(props: ParentProps) {
           href="/report"
           class="mb-5 flex h-10 items-center justify-center gap-1.5 rounded-full bg-accent text-[15px] font-medium text-on-accent shadow-sm transition-colors hover:bg-accent-hover"
         >
-          <Plus class="size-4.5" aria-hidden="true" /> Report issue
+          <Plus class="size-4.5" aria-hidden="true" /> New ticket
         </A>
         <nav aria-label="Main" class="flex flex-col gap-0.5">
           <For each={NAV}>

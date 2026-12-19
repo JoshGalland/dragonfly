@@ -62,7 +62,7 @@ function sentence(e: DfEvent): string {
         ? `set the WIP limits to ${Object.entries(JSON.parse(e.new ?? '{}') as Record<string, number>).map(([k, v]) => `${label(k)} ${v}`).join(', ') || 'none'}`
         : e.field === 'wip_mode'
           ? e.new === 'enforce' ? 'made full columns refuse agents' : 'made full columns only warn'
-          : e.new === 'true' ? 'made next_issue hand out only Ready issues' : 'turned off the Ready gate';
+          : e.new === 'true' ? 'made next_issue hand out only Ready tickets' : 'turned off the Ready gate';
     default:
       return testEventText(e) ?? runEventText(e) ?? label(e.type).toLowerCase();
   }

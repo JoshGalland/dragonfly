@@ -29,7 +29,7 @@ export function IssueCode(props: { issue: IssueDetail }) {
   return (
     <Group title="Code">
       <Show when={nothing()}>
-        <p class="px-4 py-3 text-[15px] text-ink-3">No branch yet. Claiming the issue makes one.</p>
+        <p class="px-4 py-3 text-[15px] text-ink-3">No branch yet. Claiming the ticket makes one.</p>
       </Show>
       <For each={code().branches}>
         {(b) => (

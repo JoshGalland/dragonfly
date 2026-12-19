@@ -139,7 +139,7 @@ export function Runs() {
             value={query().job ?? ''}
             options={[
               { value: '', label: 'Any job' },
-              { value: 'work', label: 'Work on issues' },
+              { value: 'work', label: 'Work on tickets' },
               { value: 'dispatch', label: 'Assigner' },
             ]}
             onChange={(v) => set({ job: v || undefined })}
@@ -175,7 +175,7 @@ export function Runs() {
                       body={
                         filtered()
                           ? 'Try other filters.'
-                          : 'A run starts from an issue’s Agent runs section, or the project’s assigner starts one. A project manager turns runs on under Setup → Agent runs.'
+                          : 'A run starts from a ticket’s Agent runs section, or the project’s assigner starts one. A project manager turns runs on under Setup → Agent runs.'
                       }
                     />
                   </Group>

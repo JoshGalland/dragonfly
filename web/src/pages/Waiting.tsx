@@ -51,7 +51,7 @@ export function WaitingPage() {
                   <EmptyState
                     icon={<Inbox class="size-7" aria-hidden="true" />}
                     title="Nothing is waiting on you"
-                    body="Sign-offs you can approve, questions on issues you reported or handle, reviews in projects you manage, agent runs that need a person, and @mentions show up here."
+                    body="Sign-offs you can approve, questions on tickets you reported or handle, reviews in projects you manage, agent runs that need a person, and @mentions show up here."
                   />
                 </Group>
               }
@@ -73,7 +73,7 @@ export function WaitingPage() {
                 </Group>
               </Show>
               <Show when={d().feedback.length}>
-                <Group title="Questions" footer="Issues in feedback: waiting for an answer from you.">
+                <Group title="Questions" footer="Tickets in feedback: waiting for an answer from you.">
                   <For each={d().feedback}>
                     {(f) => (
                       <Item
@@ -104,7 +104,7 @@ export function WaitingPage() {
                 </Group>
               </Show>
               <Show when={d().runs?.length}>
-                <Group title="Runs that need you" footer="Agent runs that failed or ran out of time on an open issue (tagged runner-failed): look at the run, then retry or take it over.">
+                <Group title="Runs that need you" footer="Agent runs that failed or ran out of time on an open ticket (tagged runner-failed): look at the run, then retry or take it over.">
                   <For each={d().runs ?? []}>
                     {(r) => (
                       <Item

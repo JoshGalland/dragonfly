@@ -243,7 +243,7 @@ export function Board() {
                     </Show>
                   </h2>
                   <div class="flex flex-col gap-2">
-                    <For each={byStatus().get(s)} fallback={<p class="px-2 py-6 text-center text-sm text-ink-3">No issues</p>}>
+                    <For each={byStatus().get(s)} fallback={<p class="px-2 py-6 text-center text-sm text-ink-3">No tickets</p>}>
                       {(i) => (
                         <Card
                           issue={i}

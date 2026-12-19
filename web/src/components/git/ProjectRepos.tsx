@@ -53,7 +53,7 @@ export function ProjectRepos(props: { project: Project; manager: boolean }) {
               </>
             }
           >
-            Agents get a branch per issue when they claim it, and changes merge through Dragonfly's queue.{' '}
+            Agents get a branch per ticket when they claim it, and changes merge through Dragonfly's queue.{' '}
             <A href={`/git?project=${encodeURIComponent(props.project.key)}`} class="text-accent-text hover:underline">
               Open Git
             </A>
@@ -213,12 +213,12 @@ function LinkSheet(props: { open: boolean; project: string; onClose: () => void;
 }
 
 const TOGGLES: { key: keyof RepoSettings; label: string; hint: string }[] = [
-  { key: 'branch_on_claim', label: 'Make a branch on claim', hint: 'Create the issue’s branch when someone claims it' },
+  { key: 'branch_on_claim', label: 'Make a branch on claim', hint: 'Create the ticket’s branch when someone claims it' },
   { key: 'require_review', label: 'Need a review to merge', hint: 'An approval on the latest commit, by someone who didn’t do the work' },
   { key: 'require_up_to_date', label: 'Bring changes up to date first', hint: 'The queue merges the target branch in before merging' },
-  { key: 'resolve_on_merge', label: 'Resolve the issue on merge', hint: 'As fixed, when its Definition of Done passes' },
-  { key: 'ci_checks_as_tests', label: 'Record CI checks as test runs', hint: 'Required checks on the change count as the issue’s tests' },
-  { key: 'archive_on_close', label: 'Archive the branch when the issue closes', hint: 'Only when the issue closes without a merged change' },
+  { key: 'resolve_on_merge', label: 'Resolve the ticket on merge', hint: 'As fixed, when its Definition of Done passes' },
+  { key: 'ci_checks_as_tests', label: 'Record CI checks as test runs', hint: 'Required checks on the change count as the ticket’s tests' },
+  { key: 'archive_on_close', label: 'Archive the branch when the ticket closes', hint: 'Only when the ticket closes without a merged change' },
   { key: 'manage_branch_rules', label: 'Keep GitHub’s branch rules in step', hint: 'Dragonfly writes the default branch’s protection' },
   { key: 'agent_workflows', label: 'Let agents change CI workflows', hint: 'Agent credentials may edit files under .github/workflows' },
 ];

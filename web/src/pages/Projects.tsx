@@ -60,7 +60,7 @@ function NewProjectSheet(props: { open: boolean; onClose: () => void }) {
         <Field label="Name" id="np-name">
           <Input id="np-name" required maxLength={200} autocomplete="off" value={name()} onInput={(e) => setName(e.currentTarget.value)} />
         </Field>
-        <Field label="Key" id="np-key" hint="2–10 capitals or digits, starting with a letter. Issue numbers start with it (e.g. YT-12), and it can't be changed later.">
+        <Field label="Key" id="np-key" hint="2–10 capitals or digits, starting with a letter. Ticket numbers start with it (e.g. YT-12), and it can't be changed later.">
           <Input
             id="np-key"
             required

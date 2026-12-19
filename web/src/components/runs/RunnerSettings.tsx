@@ -103,7 +103,7 @@ function fromDraft(d: Draft): Settings {
     max_concurrent: int(d.max_concurrent, 'Runs at once'),
     max_runs_per_day: int(d.max_runs_per_day, 'Runs a day'),
     max_minutes: int(d.max_minutes, 'Minutes a run'),
-    max_attempts: int(d.max_attempts, 'Tries per issue'),
+    max_attempts: int(d.max_attempts, 'Tries per ticket'),
     max_usd: usd,
     never_touch: lines(d.never_touch),
     allowed_tools: tools.length ? tools : null,
@@ -208,7 +208,7 @@ function Summary(props: { d: ProjectRunner }) {
       <Row label="Assigner">
         {s().assigner.username ? `${s().assigner.username}, ${s().assigner.enabled ? `every ${s().assigner.every_minutes} min` : 'off'}` : 'None'}
       </Row>
-      <Row label="Only Ready issues">{s().eligible.require_ready ? 'Yes' : 'No'}</Row>
+      <Row label="Only Ready tickets">{s().eligible.require_ready ? 'Yes' : 'No'}</Row>
       <Row label="Tags">{list(s().eligible.tags)}</Row>
       <Row label="Never with tags">{list(s().eligible.exclude_tags, 'None')}</Row>
       <Row label="Types">{list((s().eligible.types ?? []).map(label))}</Row>
@@ -216,7 +216,7 @@ function Summary(props: { d: ProjectRunner }) {
       <Row label="Categories">{list(s().eligible.categories)}</Row>
       <Row label="Agent reports need tag">{s().eligible.agent_reports_need_tag ?? 'No extra rule'}</Row>
       <Row label="Limits">
-        {s().max_concurrent} at once · {s().max_runs_per_day} a day ({props.d.today} today) · {s().max_minutes} min a run · {plural(s().max_attempts, 'try', 'tries')} per issue
+        {s().max_concurrent} at once · {s().max_runs_per_day} a day ({props.d.today} today) · {s().max_minutes} min a run · {plural(s().max_attempts, 'try', 'tries')} per ticket
         {s().max_usd != null ? ` · US$${s().max_usd} cap` : ''}
       </Row>
       <Row label="Never-touch paths">{s().never_touch.length ? plural(s().never_touch.length, 'path') : 'None'}</Row>
@@ -325,7 +325,7 @@ function Editor(props: { d: ProjectRunner; onSaved: (d: ProjectRunner) => void }
         <Check
           id="rs-enabled"
           label="Allow agent runs in this project"
-          hint="People with developer or above, and agents granted below, can start runs on eligible issues."
+          hint="People with developer or above, and agents granted below, can start runs on eligible tickets."
           checked={d().enabled}
           onChange={(v) => set('enabled', v)}
         />
@@ -385,7 +385,7 @@ function Editor(props: { d: ProjectRunner; onSaved: (d: ProjectRunner) => void }
         </Show>
       </Section>
 
-      <Section title="Assigner" hint="An agent that picks eligible issues and starts runs, giving a reason for each. It is added to the agents that may start runs.">
+      <Section title="Assigner" hint="An agent that picks eligible tickets and starts runs, giving a reason for each. It is added to the agents that may start runs.">
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Assigner username" id="rs-a-user">
             <Input id="rs-a-user" value={d().a_username} onInput={(e) => set('a_username', e.currentTarget.value)} placeholder="None" />
@@ -407,18 +407,18 @@ function Editor(props: { d: ProjectRunner; onSaved: (d: ProjectRunner) => void }
         </Show>
       </Section>
 
-      <Section title="Which issues runs take" hint="The server checks these on every start, whoever starts the run.">
+      <Section title="Which tickets runs take" hint="The server checks these on every start, whoever starts the run.">
         <Check
           id="rs-ready"
-          label="Only Ready issues"
+          label="Only Ready tickets"
           hint="Acceptance criteria present, no open blocker, not waiting on a person."
           checked={d().require_ready}
           onChange={(v) => set('require_ready', v)}
         />
-        <Field label="Only issues with any of these tags" id="rs-tags" hint="Comma-separated; blank: any tags.">
+        <Field label="Only tickets with any of these tags" id="rs-tags" hint="Comma-separated; blank: any tags.">
           <Input id="rs-tags" value={d().tags} onInput={(e) => set('tags', e.currentTarget.value)} placeholder="Any" />
         </Field>
-        <Field label="Never issues with these tags" id="rs-xtags" hint="Comma-separated, e.g. needs-human, runner-failed.">
+        <Field label="Never tickets with these tags" id="rs-xtags" hint="Comma-separated, e.g. needs-human, runner-failed.">
           <Input id="rs-xtags" value={d().exclude_tags} onInput={(e) => set('exclude_tags', e.currentTarget.value)} placeholder="None" />
         </Field>
         <Field label="Only these categories" id="rs-cats" hint="Comma-separated; blank: any category.">
@@ -460,7 +460,7 @@ function Editor(props: { d: ProjectRunner; onSaved: (d: ProjectRunner) => void }
             </For>
           </div>
         </div>
-        <Field label="Issues reported by an agent need this tag" id="rs-agenttag" hint="A person adds it before a run may take the issue. Blank: no extra rule.">
+        <Field label="Tickets reported by an agent need this tag" id="rs-agenttag" hint="A person adds it before a run may take the ticket. Blank: no extra rule.">
           <Input id="rs-agenttag" value={d().agent_tag} onInput={(e) => set('agent_tag', e.currentTarget.value)} placeholder="No extra rule" />
         </Field>
       </Section>
@@ -476,7 +476,7 @@ function Editor(props: { d: ProjectRunner; onSaved: (d: ProjectRunner) => void }
           <Field label="Minutes a run" id="rs-min">
             <Input id="rs-min" type="number" min="5" max="600" inputmode="numeric" value={d().max_minutes} onInput={(e) => set('max_minutes', e.currentTarget.value)} />
           </Field>
-          <Field label="Tries per issue" id="rs-tries" hint="Then a person looks.">
+          <Field label="Tries per ticket" id="rs-tries" hint="Then a person looks.">
             <Input id="rs-tries" type="number" min="1" max="20" inputmode="numeric" value={d().max_attempts} onInput={(e) => set('max_attempts', e.currentTarget.value)} />
           </Field>
         </div>

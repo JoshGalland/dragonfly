@@ -83,7 +83,7 @@ export function IssueRuns(props: { issue: IssueDetail }) {
               <Show when={d().enabled && !d().eligible.ok && !anyLive()}>
                 <Refusals reasons={d().eligible.reasons} />
               </Show>
-              <For each={d().runs} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No runs on this issue yet.</p>}>
+              <For each={d().runs} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No runs on this ticket yet.</p>}>
                 {(r) => (
                   <div>
                     <RunRow run={r} showIssue={false} tick={tick()} />
@@ -122,7 +122,7 @@ export function IssueRuns(props: { issue: IssueDetail }) {
 function Refusals(props: { reasons: RunRefusal[]; title?: string }) {
   return (
     <div class="px-4 py-3 text-[14px]" data-testid="run-refusals">
-      <p class="font-medium text-ink-2">{props.title ?? 'A run can’t start on this issue now:'}</p>
+      <p class="font-medium text-ink-2">{props.title ?? 'A run can’t start on this ticket now:'}</p>
       <ul class="mt-1 list-disc pl-5 text-ink-3">
         <For each={props.reasons}>{(r) => <li data-code={r.code}>{r.message}</li>}</For>
       </ul>
@@ -194,7 +194,7 @@ function StartSheet(props: { open: boolean; issue: IssueDetail; info: IssueRunsT
     >
       <form id="start-run" class="flex flex-col gap-4" onSubmit={submit}>
         <p class="text-[14px] text-ink-2">
-          An agent from the project’s pool claims the issue in a sandbox, works on it, and opens a change or hands it back. Runs never merge.
+          An agent from the project’s pool claims the ticket in a sandbox, works on it, and opens a change or hands it back. Runs never merge.
         </p>
         <Show when={props.info.paused}>
           <p class="rounded-xl bg-amber-50 px-3 py-2 text-[14px] text-amber-900 dark:bg-amber-400/10 dark:text-amber-200">Runs are paused: it will wait in the queue.</p>
@@ -228,7 +228,7 @@ function StartSheet(props: { open: boolean; issue: IssueDetail; info: IssueRunsT
           <Show when={refusals()} fallback={<ErrorBox error={error()} />}>
             {(rs) => (
               <div class="rounded-xl bg-danger-soft">
-                <Refusals reasons={rs()} title="The server refused: the issue isn’t eligible." />
+                <Refusals reasons={rs()} title="The server refused: the ticket isn’t eligible." />
               </div>
             )}
           </Show>

@@ -249,7 +249,7 @@ function Overview(props: { detail: ChangeDetail; repo: Repo | undefined; onChang
           </div>
           <Show when={c().issue}>
             {(i) => (
-              <Group title="Issue">
+              <Group title="Ticket">
                 <A href={`/issues/${i().key}`} class="flex items-center gap-3 px-4 py-3 hover:bg-fill/60">
                   <span class="font-mono text-sm text-ink-2">{i().key}</span>
                   <span class="min-w-0 flex-1 truncate text-[15px]">{i().summary}</span>
@@ -287,7 +287,7 @@ function Overview(props: { detail: ChangeDetail; repo: Repo | undefined; onChang
               )}
             </For>
           </Group>
-          <Group title="Reviews" footer={c().issue ? 'Reviews happen on the issue; an approval counts for the commit it was given on.' : 'Link the change to an issue to review it.'}>
+          <Group title="Reviews" footer={c().issue ? 'Reviews happen on the ticket; an approval counts for the commit it was given on.' : 'Link the change to a ticket to review it.'}>
             <For each={props.detail.reviews} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No reviews yet</p>}>
               {(r) => (
                 <div class="flex gap-3 px-4 py-3" data-review={r.id} data-outdated={r.outdated ? 'yes' : 'no'}>
@@ -459,7 +459,7 @@ function MergeSheet(props: { open: boolean; detail: ChangeDetail; repo: Repo | u
             when={mayOverride()}
             fallback={<p class="text-sm text-ink-3">Merging waits until these pass. A person who manages the project can merge anyway with a reason.</p>}
           >
-            <Field label="Reason to merge anyway" id="merge-reason" hint="Recorded on the issue. Only people who manage the project can do this.">
+            <Field label="Reason to merge anyway" id="merge-reason" hint="Recorded on the ticket. Only people who manage the project can do this.">
               <TextArea id="merge-reason" value={reason()} onInput={(e) => setReason(e.currentTarget.value)} placeholder="Why this can't wait" />
             </Field>
           </Show>
@@ -506,8 +506,8 @@ function CloseSheet(props: { open: boolean; detail: ChangeDetail; onClose: () =>
       }
     >
       <form id="close-form" class="flex flex-col gap-4" onSubmit={submit}>
-        <p class="text-[15px] text-ink-2">The branch stays; the issue keeps its status.</p>
-        <Field label="Note (optional)" id="close-note" hint="Posted in the issue’s chat thread.">
+        <p class="text-[15px] text-ink-2">The branch stays; the ticket keeps its status.</p>
+        <Field label="Note (optional)" id="close-note" hint="Posted in the ticket’s chat thread.">
           <TextArea id="close-note" value={note()} onInput={(e) => setNote(e.currentTarget.value)} />
         </Field>
       </form>

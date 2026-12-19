@@ -179,7 +179,7 @@ function Changes(props: { project: string; repo: Repo; multi: boolean }) {
     filter() === 'mine'
       ? { title: 'Nothing waiting on you', body: 'Changes you are reviewing, and your own changes with failing checks or conflicts, show up here.' }
       : filter() === 'active'
-        ? { title: 'No open changes', body: 'A change opens when someone asks to merge an issue’s branch (dfly git open, or open_change).' }
+        ? { title: 'No open changes', body: 'A change opens when someone asks to merge a ticket’s branch (dfly git open, or open_change).' }
         : { title: `No ${filter()} changes`, body: undefined };
   return (
     <div class="flex flex-col gap-4">
@@ -247,7 +247,7 @@ function Branches(props: { repo: Repo }) {
             <span class="rounded-full bg-fill px-2 py-0.5 text-[11px] font-medium text-ink-2">Default</span>
           </Show>
           <Show when={p.b.flags.includes('issue_done')}>
-            <span class="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-400/15 dark:text-amber-300">Issue done</span>
+            <span class="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-400/15 dark:text-amber-300">Ticket done</span>
           </Show>
           <Show when={p.b.flags.includes('unclaimed') && p.b.issue?.status !== 'review'}>
             <span class="rounded-full bg-fill px-2 py-0.5 text-[11px] font-medium text-ink-2">Nobody working on it</span>
@@ -290,7 +290,7 @@ function Branches(props: { repo: Repo }) {
       </Show>
       <Show when={branches()} fallback={<Show when={!branches.error}><Skeleton rows={4} /></Show>}>
         <Group title="Branches" footer="Archiving keeps the branch’s last commit under an archive ref and removes the branch.">
-          <For each={issueBranches()} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No issue branches yet</p>}>
+          <For each={issueBranches()} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No ticket branches yet</p>}>
             {(b) => <Row b={b} />}
           </For>
         </Group>

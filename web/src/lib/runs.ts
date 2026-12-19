@@ -24,7 +24,7 @@ export const RUN_OUTCOME_TEXT: Record<RunOutcome, string> = {
 /** Why a run ended, in words (the server's reason codes). */
 export const RUN_REASON_TEXT: Record<string, string> = {
   exit_code: 'the agent exited with an error',
-  no_handoff: 'it ended without handing the issue on',
+  no_handoff: 'it ended without handing the ticket on',
   no_go_path: 'it changed a never-touch path',
   timed_out: 'it ran out of time',
   cancelled: 'it was stopped',

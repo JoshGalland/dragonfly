@@ -268,7 +268,7 @@ export function ChannelPane(props: {
                       {ch()?.topic ||
                         (msgs().length
                           ? 'Everything said here is kept: messages can be edited, never deleted.'
-                          : 'No messages yet. Say hello: mention people with @name, and issue keys like YT-12 become links.')}
+                          : 'No messages yet. Say hello: mention people with @name, and ticket keys like YT-12 become links.')}
                     </p>
                   </div>
                 </Show>

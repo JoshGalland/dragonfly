@@ -468,7 +468,7 @@ function Act(props: { s: FactoryState }) {
         </Show>
         <Show when={a().lapsed.length}>
           <div class="rounded-xl bg-amber-50 px-3 py-2 text-[13px] text-amber-900 dark:bg-amber-400/10 dark:text-amber-200">
-            <span class="font-medium">Lapsed claims</span> (the lease ran out without a release; the issue is back in the queue):{' '}
+            <span class="font-medium">Lapsed claims</span> (the lease ran out without a release; the ticket is back in the queue):{' '}
             <For each={a().lapsed}>
               {(l, i) => (
                 <>
@@ -594,7 +594,7 @@ function ReviewGate(props: { s: FactoryState }) {
           <br />
           <span class="text-[14px] text-ink-2 italic">every decision leaves a lesson:</span>
           <br />
-          <span class="text-[13px] text-ink-3">review notes stay on the issue</span>
+          <span class="text-[13px] text-ink-3">review notes stay on the ticket</span>
         </p>
         <div class="flex flex-col items-center gap-2">
           <div class="flex items-center gap-3">
@@ -745,7 +745,7 @@ function Production(props: { s: FactoryState }) {
         <p class="mt-0.5 text-[12.5px] text-ink-3">
           <Show
             when={connected()}
-            fallback={<>The latest {plural(p().examined, 'fixed issue')} · shipped means in a released version until GitHub is connected</>}
+            fallback={<>The latest {plural(p().examined, 'fixed ticket')} · shipped means in a released version until GitHub is connected</>}
           >
             <a href={gh().url} target="_blank" rel="noopener noreferrer" class="font-mono hover:underline">
               {gh().repo}
@@ -1233,7 +1233,7 @@ function FactoryTable(props: { s: FactoryState }) {
           <caption class="sr-only">Queue, most urgent first</caption>
           <thead>
             <tr>
-              <th class={th} scope="col">Issue</th>
+              <th class={th} scope="col">Ticket</th>
               <th class={th} scope="col">Summary</th>
               <th class={th} scope="col">Severity</th>
               <th class={th} scope="col">Priority</th>
@@ -1263,7 +1263,7 @@ function FactoryTable(props: { s: FactoryState }) {
           <caption class="sr-only">Active claims</caption>
           <thead>
             <tr>
-              <th class={th} scope="col">Issue</th>
+              <th class={th} scope="col">Ticket</th>
               <th class={th} scope="col">Who</th>
               <th class={th} scope="col">Job</th>
               <th class={th} scope="col">Phase</th>
@@ -1311,7 +1311,7 @@ function FactoryTable(props: { s: FactoryState }) {
           <caption class="sr-only">Waiting for review</caption>
           <thead>
             <tr>
-              <th class={th} scope="col">Issue</th>
+              <th class={th} scope="col">Ticket</th>
               <th class={th} scope="col">Asked by</th>
               <th class={th} scope="col">Since</th>
               <th class={th} scope="col">Reviewer</th>
@@ -1382,7 +1382,7 @@ function FactoryTable(props: { s: FactoryState }) {
           <caption class="sr-only">Resolved fixes by where they are</caption>
           <thead>
             <tr>
-              <th class={th} scope="col">Issue</th>
+              <th class={th} scope="col">Ticket</th>
               <th class={th} scope="col">Where</th>
               <th class={th} scope="col">Detail</th>
             </tr>
@@ -1412,7 +1412,7 @@ function FactoryTable(props: { s: FactoryState }) {
       </Section>
       <Section title="Self-healing" part={s().self_healing}>
         <p class="px-4 py-3 text-[14px]">
-          {plural(s().self_healing.regression_count, 'regression')} reopened ({s().self_healing.regressions.map((r) => r.key).join(', ') || 'none'}), {plural(s().self_healing.occurrences, 'repeat report')}, {plural(s().self_healing.fingerprinted_open, 'open issue')} with a fingerprint, in {s().days} days. Automatic failure intake: <Status part={s().self_healing.intake} />
+          {plural(s().self_healing.regression_count, 'regression')} reopened ({s().self_healing.regressions.map((r) => r.key).join(', ') || 'none'}), {plural(s().self_healing.occurrences, 'repeat report')}, {plural(s().self_healing.fingerprinted_open, 'open ticket')} with a fingerprint, in {s().days} days. Automatic failure intake: <Status part={s().self_healing.intake} />
         </p>
       </Section>
     </div>

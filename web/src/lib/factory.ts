@@ -199,7 +199,7 @@ export const PHASE_TEXT: Record<Phase, string> = {
   review: 'review',
 };
 export const PHASE_HELP: Record<Phase, string> = {
-  context: 'Claimed; reading the issue (no analysis, fix, commit or test yet)',
+  context: 'Claimed; reading the ticket (no analysis, fix, commit or test yet)',
   act: 'Working: analysis or fix notes, or a commit or branch recorded',
   verify: 'Verifying: test runs recorded',
   review: 'Reviewing someone else’s work',

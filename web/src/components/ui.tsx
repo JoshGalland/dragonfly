@@ -211,7 +211,7 @@ export function Tag(props: { name: string; onClick?: () => void }) {
   const cls = 'inline-flex h-6 items-center rounded-full bg-fill px-2 text-xs text-ink-2';
   return (
     <Show when={props.onClick} fallback={<span class={cls}>#{props.name}</span>}>
-      <button type="button" class={cx(cls, 'hover:bg-fill-strong')} onClick={props.onClick} title={`Show issues tagged ${props.name}`}>
+      <button type="button" class={cx(cls, 'hover:bg-fill-strong')} onClick={props.onClick} title={`Show tickets tagged ${props.name}`}>
         #{props.name}
       </button>
     </Show>
