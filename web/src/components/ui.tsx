@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createUniqueId, onCleanup, splitProps, type JSX, type ParentProps } from 'solid-js';
-import { ArrowDown, ArrowUp, Bot, ChevronDown, ChevronsUp, CircleAlert, Minus, X } from 'lucide-solid';
-import { ApiError, type Priority, type Severity, type Status } from '../lib/api';
+import { Dynamic } from 'solid-js/web';
+import { ArrowDown, ArrowUp, BookOpen, Bot, Bug, ChevronDown, ChevronsUp, CircleAlert, Lightbulb, Minus, Rocket, Sparkles, X } from 'lucide-solid';
+import { ApiError, type Priority, type Severity, type Status, type TicketType } from '../lib/api';
 import { initials, label, timeLeft } from '../lib/format';
 import { dismissToast, toasts } from '../lib/store';
 
@@ -76,6 +77,31 @@ export function StatusPill(props: { status: Status; class?: string }) {
     >
       <span class={cx('size-1.5 rounded-full', statusDot(props.status))} aria-hidden="true" />
       {label(props.status)}
+    </span>
+  );
+}
+
+/** Each ticket type's icon and icon colour; the badge itself stays neutral so it never competes with status or severity. */
+const TYPE_STYLE: Record<TicketType, { icon: typeof Bug; tone: string }> = {
+  bug: { icon: Bug, tone: 'text-rose-600 dark:text-rose-300' },
+  feature: { icon: Sparkles, tone: 'text-violet-600 dark:text-violet-300' },
+  suggestion: { icon: Lightbulb, tone: 'text-amber-600 dark:text-amber-300' },
+  documentation: { icon: BookOpen, tone: 'text-sky-600 dark:text-sky-300' },
+  release: { icon: Rocket, tone: 'text-emerald-600 dark:text-emerald-300' },
+};
+export function TypeIcon(props: { type: TicketType; class?: string }) {
+  const s = () => TYPE_STYLE[props.type] ?? TYPE_STYLE.bug;
+  return <Dynamic component={s().icon} class={cx('shrink-0', s().tone, props.class ?? 'size-3.5')} aria-hidden="true" />;
+}
+export function TypeBadge(props: { type: TicketType; quiet?: boolean }) {
+  return (
+    <span
+      class={cx('inline-flex h-6 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap', props.quiet ? 'text-ink-2' : 'bg-fill text-ink-2')}
+      title={`Type: ${label(props.type)}`}
+      data-type={props.type}
+    >
+      <TypeIcon type={props.type} />
+      {label(props.type)}
     </span>
   );
 }

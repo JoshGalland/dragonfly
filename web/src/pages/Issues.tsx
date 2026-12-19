@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup } from 'solid-js';
 import { A, useSearchParams } from '@solidjs/router';
 import { ArrowUpDown, Inbox, Plus, Search, X } from 'lucide-solid';
-import { api, PRIORITIES, SEVERITIES, type Issue, type SearchResult } from '../lib/api';
+import { api, PRIORITIES, SEVERITIES, TICKET_TYPES, type Issue, type SearchResult } from '../lib/api';
 import { label, plural } from '../lib/format';
 import { store } from '../lib/store';
 import { Button, EmptyState, ErrorBox, Group, PageHeader, Segmented, SelectChip, Skeleton, cx } from '../components/ui';
@@ -26,7 +26,7 @@ const PAGE = 50;
 
 export function Issues() {
   const [params, setParams] = useSearchParams<{
-    q?: string; status?: string; project?: string; severity?: string; priority?: string; handler?: string; tag?: string; sort?: string;
+    q?: string; status?: string; project?: string; type?: string; severity?: string; priority?: string; handler?: string; tag?: string; sort?: string;
   }>();
   const status = () => (params.status as StatusFilter) || 'open';
 
@@ -45,6 +45,7 @@ export function Issues() {
     open: status() === 'open' ? true : undefined,
     status: status() === 'resolved' || status() === 'closed' ? status() : undefined,
     project: params.project || undefined,
+    type: params.type || undefined,
     min_severity: params.severity || undefined,
     min_priority: params.priority || undefined,
     handler: params.handler || undefined,
@@ -83,37 +84,37 @@ export function Issues() {
   };
 
   const projectOpts = () => [{ value: '', label: 'All projects' }, ...(store.projects() ?? []).map((p) => ({ value: p.key, label: `${p.key} · ${p.name}` }))];
-  const filtersActive = () => !!(params.project || params.severity || params.priority || params.handler || params.tag || params.q);
+  const filtersActive = () => !!(params.project || params.type || params.severity || params.priority || params.handler || params.tag || params.q);
   const clearFilters = () => {
     setText('');
-    setParams({ project: undefined, severity: undefined, priority: undefined, handler: undefined, tag: undefined, q: undefined });
+    setParams({ project: undefined, type: undefined, severity: undefined, priority: undefined, handler: undefined, tag: undefined, q: undefined });
   };
 
   const emptyTitle = () => {
     const where = params.project ? ` in ${params.project}` : '';
-    if (filtersActive() && (params.q || params.tag || params.severity || params.priority || params.handler)) return 'No issues match these filters';
-    return status() === 'open' ? `No open bugs${where}` : status() === 'all' ? `No issues${where} yet` : `Nothing ${status()}${where}`;
+    if (filtersActive() && (params.q || params.tag || params.type || params.severity || params.priority || params.handler)) return 'No tickets match these filters';
+    return status() === 'open' ? `No open tickets${where}` : status() === 'all' ? `No tickets${where} yet` : `Nothing ${status()}${where}`;
   };
 
   return (
     <div class="animate-page">
       <PageHeader
-        title="Issues"
-        subtitle={first.latest ? `${plural(first.latest.total, status() === 'open' ? 'open issue' : 'issue')}${params.project ? ` in ${params.project}` : ''}` : ' '}
+        title="Tickets"
+        subtitle={first.latest ? `${plural(first.latest.total, status() === 'open' ? 'open ticket' : 'ticket')}${params.project ? ` in ${params.project}` : ''}` : ' '}
         actions={
           <A
             href="/report"
             class="inline-flex h-9 items-center gap-1.5 rounded-full bg-accent px-3.5 text-[15px] font-medium text-on-accent shadow-sm hover:bg-accent-hover lg:hidden"
           >
             <Plus class="size-4.5" aria-hidden="true" />
-            Report
+            New ticket
           </A>
         }
       >
         <div class="mt-3 flex flex-col gap-3">
           <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
             <label class="relative block flex-1">
-              <span class="sr-only">Search issues</span>
+              <span class="sr-only">Search tickets</span>
               <Search class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" aria-hidden="true" />
               <input
                 type="search"
@@ -127,6 +128,12 @@ export function Issues() {
           </div>
           <div class="-mx-4 flex gap-2 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
             <SelectChip label="Project" value={params.project ?? ''} options={projectOpts()} onChange={(v) => setParams({ project: v || undefined })} />
+            <SelectChip
+              label="Type"
+              value={params.type ?? ''}
+              options={[{ value: '', label: 'Any type' }, ...TICKET_TYPES.map((t) => ({ value: t, label: label(t) }))]}
+              onChange={(v) => setParams({ type: v || undefined })}
+            />
             <SelectChip
               label="Severity"
               value={params.severity ?? ''}
@@ -180,13 +187,13 @@ export function Issues() {
                   <EmptyState
                     icon={<Inbox class="size-7" aria-hidden="true" />}
                     title={emptyTitle()}
-                    body={filtersActive() ? 'Try a different search or clear the filters.' : 'When people or agents report bugs, they show up here.'}
+                    body={filtersActive() ? 'Try a different search or clear the filters.' : 'When people or agents raise tickets, they show up here.'}
                     action={
                       filtersActive() ? (
                         <Button onClick={clearFilters}>Clear filters</Button>
                       ) : (
                         <A href="/report" class="inline-flex h-10 items-center gap-1.5 rounded-full bg-accent px-4 text-[15px] font-medium text-on-accent">
-                          <Plus class="size-4.5" aria-hidden="true" /> Report an issue
+                          <Plus class="size-4.5" aria-hidden="true" /> New ticket
                         </A>
                       )
                     }

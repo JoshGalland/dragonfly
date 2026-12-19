@@ -5,7 +5,7 @@ import type { Issue, SearchMatch } from '../lib/api';
 import { ago, label } from '../lib/format';
 import { Highlighted } from './Highlight';
 import { isAgent, now } from '../lib/store';
-import { Avatar, ClaimBadge, PriorityBadge, SeverityBadge, StatusPill, Tag } from './ui';
+import { Avatar, ClaimBadge, PriorityBadge, SeverityBadge, StatusPill, Tag, TypeBadge } from './ui';
 import { VerificationBadge } from './IssueTests';
 
 export function Occurrences(props: { n: number }) {
@@ -47,6 +47,7 @@ export function IssueRow(props: { issue: Issue & { match?: SearchMatch }; onTag?
         </Show>
         <div class="mt-2 flex flex-wrap items-center gap-1.5">
           <StatusPill status={i().status} />
+          <TypeBadge type={i().type} quiet />
           <SeverityBadge severity={i().severity} quiet />
           <PriorityBadge priority={i().priority} />
           <Show when={i().claim}>{(c) => <ClaimBadge claim={c()} now={now()} />}</Show>

@@ -1,7 +1,7 @@
 import { Show, createResource, createSignal } from 'solid-js';
 import { useNavigate, useSearchParams } from '@solidjs/router';
 import { ChevronLeft, FolderKanban } from 'lucide-solid';
-import { api, enc, PRIORITIES, REPRODUCIBILITY, ROLE_LEVEL, SEVERITIES, type Project, type ReportResult } from '../lib/api';
+import { api, enc, PRIORITIES, REPRODUCIBILITY, ROLE_LEVEL, SEVERITIES, TICKET_TYPES, type Project, type ReportResult } from '../lib/api';
 import { store } from '../lib/store';
 import { Button, EmptyState, ErrorBox, Field, Input, PageHeader, Select, TextArea, opts } from '../components/ui';
 import { safe } from '../lib/resource';
@@ -26,12 +26,18 @@ export function Report() {
   const [projectRes] = createResource(key, (k) => api.get<Project>(`/projects/${enc(k)}`));
   const project = safe(projectRes);
 
-  const [f, setF] = createSignal<Record<string, string>>({ severity: 'minor', priority: 'normal', reproducibility: 'have_not_tried' });
+  const [f, setF] = createSignal<Record<string, string>>({ type: 'bug', severity: 'minor', priority: 'normal', reproducibility: 'have_not_tried' });
   const v = (k: string) => f()[k] ?? '';
-  const set = (k: string) => (e: { currentTarget: { value: string } }) => setF((x) => ({ ...x, [k]: e.currentTarget.value }));
+  // Until someone picks a type, choosing severity "feature" makes it a feature (the server's default does the same).
+  let typePicked = false;
+  const set = (k: string) => (e: { currentTarget: { value: string } }) => {
+    const value = e.currentTarget.value;
+    if (k === 'type') typePicked = true;
+    setF((x) => ({ ...x, [k]: value, ...(k === 'severity' && !typePicked ? { type: value === 'feature' ? 'feature' : 'bug' } : {}) }));
+  };
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
-  // One idempotency key per form, so a retried submit never files the bug twice.
+  // One idempotency key per form, so a retried submit never files the ticket twice.
   const idem = crypto.randomUUID();
 
   const submit = async (e: SubmitEvent) => {
@@ -51,6 +57,7 @@ export function Report() {
           expected: v('expected'),
           actual: v('actual'),
           acceptance_criteria: v('acceptance_criteria'),
+          type: v('type'),
           severity: v('severity'),
           priority: v('priority'),
           reproducibility: v('reproducibility'),
@@ -73,7 +80,7 @@ export function Report() {
   return (
     <div class="animate-page">
       <PageHeader
-        title="Report issue"
+        title="New ticket"
         back={
           <button type="button" onClick={() => history.back()} class="-ml-1.5 inline-flex items-center gap-0.5 rounded-lg px-1 py-0.5 text-[15px] text-accent-text hover:underline">
             <ChevronLeft class="size-5" aria-hidden="true" /> Back
@@ -119,28 +126,31 @@ export function Report() {
                 <TextArea id="r-act" value={v('actual')} onInput={set('actual')} class="min-h-20" />
               </Field>
             </div>
-            <Field label="Acceptance criteria" id="r-acc" hint="Optional. What must be true for this to be done, as a checklist. Needed before the issue is Ready.">
+            <Field label="Acceptance criteria" id="r-acc" hint="Optional. What must be true for this to be done, as a checklist. Needed before the ticket is Ready.">
               <TextArea id="r-acc" value={v('acceptance_criteria')} onInput={set('acceptance_criteria')} placeholder={'- [ ] Messages send while Bluetooth is off\n- [ ] The other phone shows them when it reconnects'} class="min-h-20" />
             </Field>
           </div>
 
           <div class="grid grid-cols-2 gap-4 rounded-2xl bg-surface p-4 shadow-card ring-1 ring-line sm:grid-cols-3 sm:p-5">
+            <Field label="Type" id="r-type">
+              <Select id="r-type" value={v('type')} onChange={set('type')} options={opts(TICKET_TYPES)} />
+            </Field>
             <Field label="Severity" id="r-sev">
               <Select id="r-sev" value={v('severity')} onChange={set('severity')} options={opts(SEVERITIES)} />
             </Field>
             <Field label="Priority" id="r-pri">
               <Select id="r-pri" value={v('priority')} onChange={set('priority')} options={opts(PRIORITIES)} />
             </Field>
-            <Field label="Reproducible" id="r-rep" class="col-span-2 sm:col-span-1">
+            <Field label="Reproducible" id="r-rep">
               <Select id="r-rep" value={v('reproducibility')} onChange={set('reproducibility')} options={opts(REPRODUCIBILITY)} />
             </Field>
             <Field label="Category" id="r-cat">
               <Select id="r-cat" value={v('category')} onChange={set('category')} options={opts(project()?.categories ?? [], 'None')} />
             </Field>
-            <Field label="Tags" id="r-tags" class="sm:col-span-2" hint="Comma-separated">
+            <Field label="Tags" id="r-tags" hint="Comma-separated">
               <Input id="r-tags" value={v('tags')} onInput={set('tags')} placeholder="ble, android" />
             </Field>
-            <Field label="Fingerprint" id="r-fp" class="col-span-2 sm:col-span-3" hint="Optional crash signature. A match adds an occurrence to the existing issue instead of filing a duplicate.">
+            <Field label="Fingerprint" id="r-fp" class="col-span-2 sm:col-span-3" hint="Optional crash signature. A match adds an occurrence to the existing ticket instead of filing a duplicate.">
               <Input id="r-fp" value={v('fingerprint')} onInput={set('fingerprint')} class="font-mono" spellcheck={false} placeholder="ble-disconnect-npe" />
             </Field>
           </div>
@@ -168,7 +178,7 @@ export function Report() {
           <div class="flex justify-end gap-2">
             <Button onClick={() => history.back()}>Cancel</Button>
             <Button type="submit" variant="primary" busy={busy()} disabled={!key() || v('summary').trim().length < 3}>
-              Report issue
+              Create ticket
             </Button>
           </div>
         </form>

@@ -7,6 +7,8 @@ export const OPEN_STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'a
 export const BOARD_STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'review', 'resolved', 'closed'] as const;
 /** Before work starts: where an issue's readiness matters. */
 export const PRE_WORK_STATUSES: readonly string[] = ['new', 'feedback', 'acknowledged', 'confirmed'];
+/** What kind of ticket it is (the API's type field). */
+export const TICKET_TYPES = ['bug', 'feature', 'suggestion', 'documentation', 'release'] as const;
 export const SEVERITIES = ['feature', 'trivial', 'text', 'tweak', 'minor', 'major', 'crash', 'block'] as const;
 export const PRIORITIES = ['none', 'low', 'normal', 'high', 'urgent', 'immediate'] as const;
 export const REPRODUCIBILITY = ['always', 'sometimes', 'random', 'have_not_tried', 'unable_to_duplicate', 'not_applicable'] as const;
@@ -18,6 +20,7 @@ export const SCOPES = ['read', 'write', 'admin'] as const;
 
 export type Status = (typeof STATUSES)[number];
 export type Severity = (typeof SEVERITIES)[number];
+export type TicketType = (typeof TICKET_TYPES)[number];
 export type Priority = (typeof PRIORITIES)[number];
 export type RoleName = (typeof ROLE_NAMES)[number] | 'admin';
 export const ROLE_LEVEL: Record<RoleName, number> = { viewer: 10, reporter: 25, updater: 40, developer: 55, manager: 70, admin: 90 };
@@ -50,6 +53,7 @@ export interface Issue {
   environment: Record<string, unknown> | null;
   status: Status;
   resolution: string;
+  type: TicketType;
   severity: Severity;
   priority: Priority;
   reproducibility: string;
@@ -350,11 +354,12 @@ export interface VersionReport {
     released_at: string | null;
     total: number;
     done: number;
-    issues: { key: string; summary: string; status: Status; resolution: string; severity: Severity }[];
+    issues: { key: string; summary: string; status: Status; resolution: string; type: TicketType; severity: Severity }[];
   }[];
 }
 export interface Summary {
   by_status: Record<string, number>;
+  open_by_type: Record<string, number>;
   open_by_severity: Record<string, number>;
   open_by_handler: Record<string, number>;
   open_by_project: Record<string, number>;
@@ -880,6 +885,7 @@ export interface RunnerSettings {
     require_ready: boolean;
     tags: string[];
     exclude_tags: string[];
+    types?: string[];
     severities: string[];
     categories: string[];
     agent_reports_need_tag: string | null;

@@ -7,7 +7,7 @@ import {
 import { createUploads, filesFrom, type Attachment } from '../lib/attachments';
 import { AttachButtons, AttachmentList, UploadTray, createDropTarget } from '../components/Attachments';
 import {
-  api, enc, ApiError, LINK_TYPES, NOTE_KINDS, PRE_WORK_STATUSES, PRIORITIES, REPRODUCIBILITY, RESOLUTIONS, ROLE_LEVEL, SEVERITIES,
+  api, enc, ApiError, LINK_TYPES, NOTE_KINDS, PRE_WORK_STATUSES, PRIORITIES, REPRODUCIBILITY, RESOLUTIONS, ROLE_LEVEL, SEVERITIES, TICKET_TYPES,
   type DoneRule, type IssueDetail, type Note, type Project, type Status, type Timeline as TimelineT, type TimelineItem,
 } from '../lib/api';
 import { waiting } from '../lib/waiting';
@@ -17,7 +17,7 @@ import { ago, dateTime, label, timeLeft } from '../lib/format';
 import { can, canWrite, isAgent, now, store, toast } from '../lib/store';
 import {
   Avatar, Button, ErrorBox, Field, Group, Input, PageHeader, PriorityBadge, Row, Segmented, Select, SeverityBadge, Sheet, Skeleton,
-  StatusPill, TextArea, cx, opts, statusDot,
+  StatusPill, TextArea, TypeBadge, TypeIcon, cx, opts, statusDot,
 } from '../components/ui';
 import { Markdown } from '../components/Markdown';
 import { InlineLine, InlineMarkdown, InlineSelectRow, isRevisionConflict, type EditCtx } from '../components/InlineEdit';
@@ -131,6 +131,7 @@ export function IssueView() {
                   <Show when={it().resolution !== 'open'}>
                     <span class="text-xs text-ink-3">{label(it().resolution)}</span>
                   </Show>
+                  <TypeBadge type={it().type} />
                   <SeverityBadge severity={it().severity} />
                   <PriorityBadge priority={it().priority} />
                   <Occurrences n={it().occurrences} />
@@ -523,6 +524,12 @@ function Details(props: { issue: IssueDetail; project: Project | undefined; ctx:
         </Show>
       </Row>
       <Row label="Resolution">{label(i().resolution)}</Row>
+      <InlineSelectRow ctx={props.ctx} canEdit={props.canEdit} field="type" label="Type" options={opts(TICKET_TYPES)}>
+        <span class="inline-flex items-center gap-1.5">
+          <TypeIcon type={i().type} />
+          {label(i().type)}
+        </span>
+      </InlineSelectRow>
       <InlineSelectRow ctx={props.ctx} canEdit={props.canEdit} field="severity" label="Severity" options={opts(SEVERITIES)}>
         {label(i().severity)}
       </InlineSelectRow>

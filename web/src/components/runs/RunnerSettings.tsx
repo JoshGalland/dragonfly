@@ -3,7 +3,7 @@
 import { For, Show, createEffect, createResource, createSignal, on, type JSX } from 'solid-js';
 import { A } from '@solidjs/router';
 import { Bot, TriangleAlert } from 'lucide-solid';
-import { ApiError, RUN_ADAPTERS, SEVERITIES, runs, type Project, type ProjectRunner, type RunnerPerson, type RunnerSettings as Settings, type RunnerSettingsPatch } from '../../lib/api';
+import { ApiError, RUN_ADAPTERS, SEVERITIES, TICKET_TYPES, runs, type Project, type ProjectRunner, type RunnerPerson, type RunnerSettings as Settings, type RunnerSettingsPatch } from '../../lib/api';
 import { label, plural } from '../../lib/format';
 import { safe } from '../../lib/resource';
 import { toast } from '../../lib/store';
@@ -28,6 +28,7 @@ interface Draft {
   tags: string;
   exclude_tags: string;
   categories: string;
+  types: string[];
   severities: string[];
   agent_tag: string;
   max_concurrent: string;
@@ -57,6 +58,7 @@ function toDraft(s: Settings): Draft {
     tags: s.eligible.tags.join(', '),
     exclude_tags: s.eligible.exclude_tags.join(', '),
     categories: s.eligible.categories.join(', '),
+    types: [...(s.eligible.types ?? [])],
     severities: [...s.eligible.severities],
     agent_tag: s.eligible.agent_reports_need_tag ?? '',
     max_concurrent: String(s.max_concurrent),
@@ -93,6 +95,7 @@ function fromDraft(d: Draft): Settings {
       require_ready: d.require_ready,
       tags: commas(d.tags),
       exclude_tags: commas(d.exclude_tags),
+      types: TICKET_TYPES.filter((t) => d.types.includes(t)),
       severities: SEVERITIES.filter((s) => d.severities.includes(s)),
       categories: commas(d.categories),
       agent_reports_need_tag: d.agent_tag.trim() || null,
@@ -208,6 +211,7 @@ function Summary(props: { d: ProjectRunner }) {
       <Row label="Only Ready issues">{s().eligible.require_ready ? 'Yes' : 'No'}</Row>
       <Row label="Tags">{list(s().eligible.tags)}</Row>
       <Row label="Never with tags">{list(s().eligible.exclude_tags, 'None')}</Row>
+      <Row label="Types">{list((s().eligible.types ?? []).map(label))}</Row>
       <Row label="Severities">{list(s().eligible.severities.map(label))}</Row>
       <Row label="Categories">{list(s().eligible.categories)}</Row>
       <Row label="Agent reports need tag">{s().eligible.agent_reports_need_tag ?? 'No extra rule'}</Row>
@@ -420,6 +424,24 @@ function Editor(props: { d: ProjectRunner; onSaved: (d: ProjectRunner) => void }
         <Field label="Only these categories" id="rs-cats" hint="Comma-separated; blank: any category.">
           <Input id="rs-cats" value={d().categories} onInput={(e) => set('categories', e.currentTarget.value)} placeholder="Any" />
         </Field>
+        <div class="flex flex-col gap-1.5">
+          <span class="text-[13px] font-medium text-ink-2">Only these types (none ticked: any)</span>
+          <div class="flex flex-wrap gap-x-4 gap-y-2">
+            <For each={TICKET_TYPES}>
+              {(t) => (
+                <label class="flex items-center gap-1.5 text-[14px]">
+                  <input
+                    type="checkbox"
+                    class="size-4 accent-[var(--df-accent)]"
+                    checked={d().types.includes(t)}
+                    onChange={(e) => set('types', e.currentTarget.checked ? [...d().types, t] : d().types.filter((x) => x !== t))}
+                  />
+                  {label(t)}
+                </label>
+              )}
+            </For>
+          </div>
+        </div>
         <div class="flex flex-col gap-1.5">
           <span class="text-[13px] font-medium text-ink-2">Only these severities (none ticked: any)</span>
           <div class="flex flex-wrap gap-x-4 gap-y-2">

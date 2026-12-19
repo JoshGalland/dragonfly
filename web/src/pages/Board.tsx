@@ -1,22 +1,22 @@
 import { For, Show, createMemo, createResource, createSignal, type JSX } from 'solid-js';
 import { A, useSearchParams } from '@solidjs/router';
 import { Ban, CircleCheck, CircleDashed, Clock, GripVertical, Hourglass, Inbox, ListChecks } from 'lucide-solid';
-import { api, ApiError, BOARD_STATUSES, PRE_WORK_STATUSES, enc, type Flow, type Issue, type IssueDetail, type Project, type SearchResult, type Status } from '../lib/api';
+import { api, ApiError, BOARD_STATUSES, PRE_WORK_STATUSES, TICKET_TYPES, enc, type Flow, type Issue, type IssueDetail, type Project, type SearchResult, type Status } from '../lib/api';
 import { dateTime, label, shortAge } from '../lib/format';
 import { TagChip } from './Issues';
 import { canWrite, isAgent, now, store, toast } from '../lib/store';
 import { movesFor, patchCard } from '../lib/board';
-import { Avatar, ClaimBadge, EmptyState, ErrorBox, PageHeader, PriorityBadge, SelectChip, SeverityBadge, Spinner, cx, statusDot } from '../components/ui';
+import { Avatar, ClaimBadge, EmptyState, ErrorBox, PageHeader, PriorityBadge, SelectChip, SeverityBadge, Spinner, TypeBadge, cx, statusDot } from '../components/ui';
 import { Occurrences } from '../components/IssueRow';
 import { safe } from '../lib/resource';
 
 type BoardParams = {
-  project?: string; col?: string; tag?: string; handler?: string; kind?: string; blocked?: string; waiting?: string; done?: string;
+  project?: string; col?: string; type?: string; tag?: string; handler?: string; kind?: string; blocked?: string; waiting?: string; done?: string;
 };
 const OPEN_COLUMNS = BOARD_STATUSES.filter((s) => s !== 'resolved' && s !== 'closed');
 
 /**
- * Triage board. Filters live in the URL (?project, tag, handler, kind=human|agent, blocked=1, waiting=1, done=1), so a
+ * Triage board. Filters live in the URL (?project, type, tag, handler, kind=human|agent, blocked=1, waiting=1, done=1), so a
  * filtered board survives a reload and can be shared. Resolved and closed are hidden unless done=1.
  */
 export function Board() {
@@ -26,6 +26,7 @@ export function Board() {
   const [issuesRes, { refetch, mutate }] = createResource(
     () => ({
       project: params.project || undefined,
+      type: params.type || undefined,
       tag: params.tag || undefined,
       handler: params.handler || undefined,
       handler_kind: params.kind === 'human' || params.kind === 'agent' ? params.kind : undefined,
@@ -89,13 +90,13 @@ export function Board() {
   };
 
   const projectOpts = () => [{ value: '', label: 'All projects' }, ...(store.projects() ?? []).map((p) => ({ value: p.key, label: `${p.key} · ${p.name}` }))];
-  const filtersActive = () => !!(params.project || params.tag || params.handler || params.kind || params.blocked || params.waiting);
-  const clearFilters = () => setParams({ project: undefined, tag: undefined, handler: undefined, kind: undefined, blocked: undefined, waiting: undefined });
+  const filtersActive = () => !!(params.project || params.type || params.tag || params.handler || params.kind || params.blocked || params.waiting);
+  const clearFilters = () => setParams({ project: undefined, type: undefined, tag: undefined, handler: undefined, kind: undefined, blocked: undefined, waiting: undefined });
   const toggle = (key: 'blocked' | 'waiting' | 'done') => setParams({ [key]: params[key] === '1' ? undefined : '1' });
   const subtitle = () => {
     const r = issues.latest;
     if (!r) return ' ';
-    const what = showDone() ? 'issues' : 'open issues';
+    const what = showDone() ? 'tickets' : 'open tickets';
     return `${r.total} ${r.total === 1 ? what.replace(/s$/, '') : what}${params.project ? ` in ${params.project}` : ''}${filtersActive() ? ' match these filters' : ''}`;
   };
 
@@ -118,6 +119,12 @@ export function Board() {
       >
         <div class="-mx-4 mt-3 flex items-center gap-2 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0" role="group" aria-label="Board filters">
           <SelectChip label="Project" value={params.project ?? ''} options={projectOpts()} onChange={(v) => setParams({ project: v || undefined })} />
+          <SelectChip
+            label="Type"
+            value={params.type ?? ''}
+            options={[{ value: '', label: 'Any type' }, ...TICKET_TYPES.map((t) => ({ value: t, label: label(t) }))]}
+            onChange={(v) => setParams({ type: v || undefined })}
+          />
           <SelectChip
             label="Handler"
             value={params.handler ?? ''}
@@ -314,6 +321,7 @@ function Card(props: {
             </span>
           )}
         </Show>
+        <TypeBadge type={i().type} quiet />
         <SeverityBadge severity={i().severity} quiet />
         <PriorityBadge priority={i().priority} withLabel={false} />
         <Occurrences n={i().occurrences} />

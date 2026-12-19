@@ -4,12 +4,12 @@ import { RunnerSettings } from '../components/runs/RunnerSettings';
 import { A, useParams, useSearchParams } from '@solidjs/router';
 import { ChevronLeft, ChevronRight, Pencil, Plus, Rocket, Sparkles } from 'lucide-solid';
 import {
-  api, enc, DONE_RULES, OPEN_STATUSES, ROLE_NAMES, SEVERITIES, STATUSES, type DoneMode, type DoneRule, type Project, type Status, type Summary, type VersionReport, type WipMode,
+  api, enc, DONE_RULES, OPEN_STATUSES, ROLE_NAMES, SEVERITIES, STATUSES, TICKET_TYPES, type DoneMode, type DoneRule, type Project, type Status, type Summary, type VersionReport, type WipMode,
   type WorkingAgreement,
 } from '../lib/api';
 import { dateTime, label, plural } from '../lib/format';
 import { can, isAgent, store, toast } from '../lib/store';
-import { Avatar, Button, EmptyState, ErrorBox, Field, Group, Input, PageHeader, Row, Segmented, Select, Skeleton, StatusPill, TextArea, cx, opts, statusDot } from '../components/ui';
+import { Avatar, Button, EmptyState, ErrorBox, Field, Group, Input, PageHeader, Row, Segmented, Select, Skeleton, StatusPill, TextArea, TypeIcon, cx, opts, statusDot } from '../components/ui';
 import { Markdown } from '../components/Markdown';
 import { safe } from '../lib/resource';
 
@@ -141,6 +141,8 @@ function Bar(props: { label: JSX.Element; value: number; max: number; tone?: str
 function Overview(props: { project: Project; summary: Summary | undefined; roadmap: VersionReport | undefined }) {
   const s = () => props.summary;
   const open = () => Object.values(s()?.open_by_project ?? {}).reduce((a, b) => a + b, 0);
+  const types = () => TICKET_TYPES.filter((x) => s()?.open_by_type?.[x]);
+  const maxType = () => Math.max(0, ...Object.values(s()?.open_by_type ?? {}));
   const sevs = () => [...SEVERITIES].reverse().filter((x) => s()?.open_by_severity[x]);
   const maxSev = () => Math.max(0, ...Object.values(s()?.open_by_severity ?? {}));
   const handlers = () => Object.entries(s()?.open_by_handler ?? {}).sort((a, b) => b[1] - a[1]);
@@ -159,7 +161,7 @@ function Overview(props: { project: Project; summary: Summary | undefined; roadm
       </div>
       <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Group title="By status">
-          <For each={STATUSES.filter((x) => s()?.by_status[x])} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No issues yet</p>}>
+          <For each={STATUSES.filter((x) => s()?.by_status[x])} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No tickets yet</p>}>
             {(x) => (
               <Bar
                 label={
@@ -170,6 +172,24 @@ function Overview(props: { project: Project; summary: Summary | undefined; roadm
                 }
                 value={s()!.by_status[x]!}
                 max={Math.max(...Object.values(s()!.by_status))}
+                tone="bg-ink-3/60"
+              />
+            )}
+          </For>
+        </Group>
+        <Group title="Open by type">
+          <For each={types()} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">Nothing open</p>}>
+            {(x) => (
+              <Bar
+                label={
+                  <span class="inline-flex items-center gap-2">
+                    <TypeIcon type={x} />
+                    {label(x)}
+                  </span>
+                }
+                value={s()!.open_by_type[x]!}
+                max={maxType()}
+                href={`/?project=${key}&type=${x}`}
                 tone="bg-ink-3/60"
               />
             )}
@@ -268,10 +288,14 @@ function Versions(props: { report: VersionReport | undefined; error: unknown; ki
                     <p class="px-4 pb-3 text-sm text-ink-2">{v.description}</p>
                   </Show>
                   <div class="divide-y divide-line border-t border-line">
-                    <For each={v.issues} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">{props.kind === 'roadmap' ? 'No issues target this version yet' : 'No fixed issues'}</p>}>
+                    <For each={v.issues} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">{props.kind === 'roadmap' ? 'No tickets target this version yet' : 'No fixed tickets'}</p>}>
                       {(i) => (
                         <A href={`/issues/${i.key}`} class="flex items-center gap-3 px-4 py-2.5 hover:bg-fill/60">
                           <span class="w-14 shrink-0 font-mono text-[13px] text-ink-3">{i.key}</span>
+                          <span title={`Type: ${label(i.type)}`} class="inline-flex">
+                            <TypeIcon type={i.type} />
+                            <span class="sr-only">{label(i.type)}</span>
+                          </span>
                           <span class={cx('min-w-0 flex-1 truncate text-[15px]', (i.status === 'resolved' || i.status === 'closed') && props.kind === 'roadmap' && 'text-ink-3 line-through decoration-line-strong')}>
                             {i.summary}
                           </span>
