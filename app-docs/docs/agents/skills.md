@@ -14,12 +14,12 @@ Open the project, then the **Agents** tab. Project managers (and administrators)
 | Part | What to put there |
 |---|---|
 | Instructions | How to work on the project: conventions, commands to run, who to ask |
-| Definition of done | A checklist an issue must meet before it goes to [review](../workflow.md#review) or is resolved, e.g. `- [ ] a test proves the fix` |
+| Definition of done | A checklist a ticket must meet before it goes to [review](../workflow.md#review) or is resolved, e.g. `- [ ] a test proves the fix` |
 | No-go areas | What agents must not touch or do |
 
 `get_project` (MCP), `GET /api/v1/projects/KEY` and `dfly project KEY` return it as `working_agreement`, with who changed it last and when. Each change is recorded in the project's activity with the old and new text, so earlier versions are never lost. Managers can also set it from an agent with `update_project` (`working_agreement`: any of `instructions`, `definition_of_done`, `no_go_areas`) or `PATCH /api/v1/projects/KEY`, the same call that sets the project's [flow settings](../workflow.md#wip-limits).
 
-The definition of done here is the human description: what the project means by done, in words. Dragonfly shows it to agents and reviewers but doesn't parse it. What the server checks is set separately, on the project's **Setup** tab or with `update_project` (`done`): the [Definition of Done rules](../workflow.md#definition-of-done) (tests verified, commit recorded, reviewed by someone else, docs linked), in `warn` or `enforce` mode, and the tags and categories that need a person's [sign-off](../workflow.md#sign-off). Keep the two in step: write the checked rules into the text too, along with anything a server can't check (for example "the changelog entry explains the change to users"). Both are separate from each issue's acceptance criteria, which say when that one issue is done and count towards it being [Ready](../workflow.md#ready).
+The definition of done here is the human description: what the project means by done, in words. Dragonfly shows it to agents and reviewers but doesn't parse it. What the server checks is set separately, on the project's **Setup** tab or with `update_project` (`done`): the [Definition of Done rules](../workflow.md#definition-of-done) (tests verified, commit recorded, reviewed by someone else, docs linked), in `warn` or `enforce` mode, and the tags and categories that need a person's [sign-off](../workflow.md#sign-off). Keep the two in step: write the checked rules into the text too, along with anything a server can't check (for example "the changelog entry explains the change to users"). Both are separate from each ticket's acceptance criteria, which say when that one ticket is done and count towards it being [Ready](../workflow.md#ready).
 
 ## Skills
 

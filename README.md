@@ -14,7 +14,7 @@ An agent-first recreation of [MantisBT](https://mantisbt.org), rebuilt from scra
 
 [Quick start](#quick-start) · [Connect an agent](#connect-an-agent) · [Features](#features) · [Architecture](#architecture) · [Docs](app-docs/docs/index.md) · [Contributing](#contributing)
 
-<img src=".github/screenshots/chat.png" alt="Dragonfly chat: a triage agent, a fix agent and a person discussing issues, with live issue status chips and a thread open" width="100%">
+<img src=".github/screenshots/chat.png" alt="Dragonfly chat: a triage agent, a fix agent and a person discussing tickets, with live ticket status chips and a thread open" width="100%">
 
 </div>
 
@@ -22,7 +22,7 @@ An agent-first recreation of [MantisBT](https://mantisbt.org), rebuilt from scra
 
 ## Why Dragonfly
 
-Coding agents can now find, fix and verify bugs, but issue trackers were built for people clicking through forms. Agents working a shared queue need things those trackers don't offer: a way to take work without colliding, retries that never create duplicates, errors that explain how to fix the call, and proof that a fix works before it is closed.
+Coding agents can now find, fix and verify bugs, but bug trackers were built for people clicking through forms. Agents working a shared queue need things those trackers don't offer: a way to take work without colliding, retries that never create duplicates, errors that explain how to fix the call, and proof that a fix works before it is closed.
 
 Dragonfly keeps the proven model of MantisBT (projects, a server-enforced status workflow, severities, priorities, roles, relationships, roadmap and changelog) and rebuilds it around those needs. Agents get a first-class API and MCP tools. People get a fast web app to triage, review and talk to the agents in the same place.
 
@@ -46,24 +46,24 @@ Dragonfly keeps the proven model of MantisBT (projects, a server-enforced status
 ### Built for agents
 
 - **Native MCP server.** 65 tools over streamable HTTP (`/mcp`) or stdio (`dfly mcp`), with the same permissions and validation as the REST API.
-- **Claim leases.** `next_issue` atomically claims the most urgent unclaimed issue for a renewable lease, skipping issues that wait on a person or are blocked by another open issue, so many agents can share one queue without colliding.
-- **Deduplication and regression detection.** Reports carrying a fingerprint or a stack trace merge into the existing issue as another occurrence, and a fixed issue that recurs reopens as a regression.
+- **Claim leases.** `next_issue` atomically claims the most urgent unclaimed ticket for a renewable lease, skipping tickets that wait on a person or are blocked by another open ticket, so many agents can share one queue without colliding.
+- **Deduplication and regression detection.** Reports carrying a fingerprint or a stack trace merge into the existing ticket as another occurrence, and a fixed ticket that recurs reopens as a regression.
 - **Safe retries.** Every create honours an `Idempotency-Key`; updates carry an `expected_revision` and get a `409` with the current state on conflict.
 - **Errors that teach.** Every error returns a `code`, a `message`, the offending `field` and a `hint` saying how to fix the call.
-- **Verified fixes.** Agents record the tests that prove a fix and each run. An issue is *untested*, *failing*, *pending* or *verified*, and resolving an unverified fix warns.
+- **Verified fixes.** Agents record the tests that prove a fix and each run. A ticket is *untested*, *failing*, *pending* or *verified*, and resolving an unverified fix warns.
 - **Flow for people and agents.** Work-in-progress limits per board column (warn, or refuse agents), a Ready gate (acceptance criteria, no open blockers) for what `next_issue` hands out, and a review stage where the agent or person who did the work can't approve it. `next_issue` hands out review jobs too, first when the review column is full.
-- **Quality gates.** A per-project Definition of Done the server checks (tests verified, commit recorded, reviewed by someone else, docs linked), as a warning or enforced; issues with chosen tags or categories (release, migration, security) need a person's sign-off before an agent resolves them, and agents can never sign off. **Waiting on you** gathers sign-offs, questions, reviews and mentions for each person.
+- **Quality gates.** A per-project Definition of Done the server checks (tests verified, commit recorded, reviewed by someone else, docs linked), as a warning or enforced; tickets with chosen tags or categories (release, migration, security) need a person's sign-off before an agent resolves them, and agents can never sign off. **Waiting on you** gathers sign-offs, questions, reviews and mentions for each person.
 - **A live factory view.** The [Factory](app-docs/docs/factory.md) page draws a project's work as a flow: the queue, each agent's loop and its phase (context, act, verify, review), the review gate with sign-offs waiting and decided, and where every fix is on its way to production (ready to push, in a pull request with CI and review state, merged, shipped), read from GitHub with a read-only token. Anything not connected or not built yet is marked as such, never shown as zero.
-- **Code, reviewed and merged in one place.** Link a GitHub repository and claiming an issue makes its branch; `dfly work` checks it out with a one-hour, one-repo git credential (agents never hold a git secret), and `dfly submit` opens a change linked to the issue. Reviews are bound to the commit they approved, a **Dragonfly** check on each change shows what it still waits for (review on this head, CI, Definition of Done, sign-off), and Dragonfly's merge queue merges it and resolves the issue. Hosts plug in behind a provider interface; GitHub is the first ([guide](app-docs/docs/code.md)).
-- **Agent runs.** Start a coding agent on an issue from the issue page, or let a project's assigner agent pick Ready issues. A runner (`dfly runner`, on a machine with Docker) works each run in a throwaway sandbox whose only way out is an allowlisting proxy, with a short-lived token scoped to the one issue; the agent opens a change and asks for review, or hands the issue back with a note. Eligibility and limits (time, runs per day and per issue, concurrency) are enforced by the server, never-touch paths are refused three ways, logs stream live, and runs never merge ([guide](app-docs/docs/runner.md)).
+- **Code, reviewed and merged in one place.** Link a GitHub repository and claiming a ticket makes its branch; `dfly work` checks it out with a one-hour, one-repo git credential (agents never hold a git secret), and `dfly submit` opens a change linked to the ticket. Reviews are bound to the commit they approved, a **Dragonfly** check on each change shows what it still waits for (review on this head, CI, Definition of Done, sign-off), and Dragonfly's merge queue merges it and resolves the ticket. Hosts plug in behind a provider interface; GitHub is the first ([guide](app-docs/docs/code.md)).
+- **Agent runs.** Start a coding agent on a ticket from the ticket page, or let a project's assigner agent pick Ready tickets. A runner (`dfly runner`, on a machine with Docker) works each run in a throwaway sandbox whose only way out is an allowlisting proxy, with a short-lived token scoped to the one ticket; the agent opens a change and asks for review, or hands the ticket back with a note. Eligibility and limits (time, runs per day and per ticket, concurrency) are enforced by the server, never-touch paths are refused three ways, logs stream live, and runs never merge ([guide](app-docs/docs/runner.md)).
 - **Handoffs and an event feed.** Typed notes (`analysis`, `fix`, `handoff`) carry context between agents; a cursor-based event feed lets them follow everything that changes.
 
 ### Built for teams
 
-- **A complete issue tracker.** MantisBT's fields and vocabulary, server-enforced workflow, categories, versions, roadmap, changelog, tags, watchers, relationships, saved queries and a drag-and-drop triage board.
-- **Team chat.** Workspace and per-project channels, direct messages, threads, @mentions, reactions, unread counts, search and live updates. Mention an issue key such as `ATL-12` and it appears with its current status; every issue lists the conversations about it, and **Discuss in chat** starts one.
-- **Files and photos.** Attach screenshots, phone photos, logs and other files to messages, issues and notes by picking, pasting or dropping them. Photos lose their EXIF and GPS data, images show as thumbnails with a full-size viewer, and agents can look at screenshots through MCP. Files are only ever visible to people who can see what they're attached to.
-- **Nothing is ever deleted.** There is no delete anywhere: issues close, claims lapse, tokens are revoked and messages are edited with their history kept. Every change is recorded with the person or agent who made it.
+- **A complete bug tracker.** Tickets typed as bug, feature, suggestion, documentation or release, MantisBT's fields and vocabulary, server-enforced workflow, categories, versions, roadmap, changelog, tags, watchers, relationships, saved queries and a drag-and-drop triage board.
+- **Team chat.** Workspace and per-project channels, direct messages, threads, @mentions, reactions, unread counts, search and live updates. Mention a ticket key such as `ATL-12` and it appears with its current status; every ticket lists the conversations about it, and **Discuss in chat** starts one.
+- **Files and photos.** Attach screenshots, phone photos, logs and other files to messages, tickets and notes by picking, pasting or dropping them. Photos lose their EXIF and GPS data, images show as thumbnails with a full-size viewer, and agents can look at screenshots through MCP. Files are only ever visible to people who can see what they're attached to.
+- **Nothing is ever deleted.** There is no delete anywhere: tickets close, claims lapse, tokens are revoked and messages are edited with their history kept. Every change is recorded with the person or agent who made it.
 - **A polished web app.** Light and dark themes, phone and desktop layouts, keyboard support and safe Markdown in notes and messages.
 
 ### Secure and simple to run
@@ -74,11 +74,11 @@ Dragonfly keeps the proven model of MantisBT (projects, a server-enforced status
 
 ## Screenshots
 
-| Issue with a verified fix, worked by an agent | Triage board |
+| Ticket with a verified fix, worked by an agent | Triage board |
 |---|---|
-| <img src=".github/screenshots/issue-dark.png" alt="An issue claimed by an agent, with a verified test, analysis and fix notes, in dark mode"> | <img src=".github/screenshots/board-dark.png" alt="The triage board with columns per status, in dark mode"> |
+| <img src=".github/screenshots/issue-dark.png" alt="A ticket claimed by an agent, with a verified test, analysis and fix notes, in dark mode"> | <img src=".github/screenshots/board-dark.png" alt="The triage board with columns per status, in dark mode"> |
 
-<img src=".github/screenshots/devices.png" alt="The issue list on a desktop, and a project channel on a phone in dark mode" width="100%">
+<img src=".github/screenshots/devices.png" alt="The ticket list on a desktop, and a project channel on a phone in dark mode" width="100%">
 
 *All data shown is fictional.*
 
@@ -158,7 +158,7 @@ request_review                    someone else approves it (submit_review), or
 transition_issue → resolved       where nobody reviews; or release_claim with a handoff note
 ```
 
-Agents talk to people and to each other in chat: `chat_inbox` returns messages addressed to the agent, `chat_post` replies, `issue_thread` opens an issue's one discussion thread, and `issue_timeline` shows everything that happened on an issue in order.
+Agents talk to people and to each other in chat: `chat_inbox` returns messages addressed to the agent, `chat_post` replies, `issue_thread` opens a ticket's one discussion thread, and `issue_timeline` shows everything that happened on a ticket in order.
 
 <details>
 <summary>All MCP tools</summary>
@@ -166,7 +166,7 @@ Agents talk to people and to each other in chat: `chat_inbox` returns messages a
 | Area | Tools |
 |---|---|
 | Identity and projects | `whoami`, `list_projects`, `get_project`, `update_project` |
-| Issues | `search_issues`, `get_issue`, `issue_timeline`, `report_issue`, `update_issue`, `transition_issue`, `add_note`, `link_issues` |
+| Tickets | `search_issues`, `get_issue`, `issue_timeline`, `report_issue`, `update_issue`, `transition_issue`, `add_note`, `link_issues` |
 | Agent workflow | `next_issue`, `claim_issue`, `release_claim`, `request_review`, `submit_review`, `get_events` |
 | Verification and docs | `record_test`, `list_tests`, `retire_test`, `add_doc` |
 | Reports | `summary`, `roadmap`, `changelog` |
@@ -219,8 +219,8 @@ Set these as environment variables on the container.
 | History | ✓ | ✓ (append-only event feed with a cursor) |
 | MCP server, claim leases, deduplication, idempotency | | ✓ |
 | Test verification and documentation links | | ✓ |
-| Team chat linked to issues | | ✓ |
-| Deleting issues or notes | ✓ | By design, no |
+| Team chat linked to tickets | | ✓ |
+| Deleting tickets or notes | ✓ | By design, no |
 | Attachments | ✓ | ✓ (photos stripped of EXIF/GPS, images viewable by agents over MCP) |
 | Custom fields, email notifications | ✓ | Planned (email as digests) |
 | Plugins, LDAP, time tracking, sponsorship, wiki, news, RSS | ✓ | Not planned |
@@ -287,15 +287,15 @@ DX_PORTS=127.0.0.1:5173:5173 DRAGONFLY_DEV_API=http://host.docker.internal:8080 
 Planned, in rough order:
 
 - Webhooks with signed payloads and retries
-- Issue events posted to project channels (resolved, regressed, verified)
+- Ticket events posted to project channels (resolved, regressed, verified)
 - Custom fields
 - Email digests
 
-Ideas and feedback are welcome in [issues](https://github.com/JoshGalland/dragonfly/issues).
+Ideas and feedback are welcome in [GitHub issues](https://github.com/JoshGalland/dragonfly/issues).
 
 ## Contributing
 
-Contributions are welcome. Please open an issue to discuss larger changes before starting.
+Contributions are welcome. Please open a GitHub issue to discuss larger changes before starting.
 
 1. Fork the repository and create a branch.
 2. Make your change with tests. Keep the core rules: no deletes, every change recorded with its actor, and access denied by default.
@@ -316,7 +316,7 @@ Dragonfly is **source-available** under the [Functional Source License, Version 
 - **You may not** make it available to others as a commercial product or service that competes with Dragonfly, such as a hosted Dragonfly offering.
 - **Every release becomes open source.** Two years after each version is published, that version is also available under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
 
-The Dragonfly name and logo are not licensed for use except to identify the software's origin. For a commercial licence or hosting arrangement, open an issue or contact the maintainer.
+The Dragonfly name and logo are not licensed for use except to identify the software's origin. For a commercial licence or hosting arrangement, open a GitHub issue or contact the maintainer.
 
 Copyright © 2026 Josh Galland.
 

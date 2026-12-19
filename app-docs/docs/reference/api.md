@@ -12,7 +12,9 @@ Authorization: Bearer dfly_...
 
 Tokens carry scopes (`read`, `write`, `admin`), and each call also needs the right [role](../workflow.md#roles) on the project. The only open paths are `/`, `/healthz`, `/docs/`, `/api/v1/openapi.json` and `/api/v1/auth/config`.
 
-Issues are addressed by key (`YT-12`) or by numeric id.
+The API and the MCP tools call tickets *issues*: paths are `/api/v1/issues`, fields are `issue` and `issues`, and tools are `report_issue`, `next_issue` and so on. They were named before tickets were, and they will keep working.
+
+Tickets are addressed by key (`YT-12`) or by numeric id.
 
 ## Errors
 
@@ -36,7 +38,7 @@ Errors have one shape:
 | 401 | `UNAUTHENTICATED` |
 | 403 | `FORBIDDEN` (missing scope or role; `hint` says which), `OWN_WORK` (you did the work under review, so you can't review it), `FORBIDDEN` also when an agent (or someone who doesn't manage the project) tries to approve a sign-off or override the Definition of Done, `IP_BLOCKED` (the address is blocked), `BAD_SIGNATURE` and `URL_EXPIRED` (a file link) |
 | 404 | `NOT_FOUND`, `NO_ROUTE` |
-| 409 | `CLAIMED`, `REVISION_CONFLICT`, `INVALID_TRANSITION`, `NO_CHANGE`, `ISSUE_NOT_OPEN`, `NOT_CLAIMED`, `WIP_LIMIT` (an agent moving into a full column in a project that enforces its limits; `details` has `status`, `count` and `limit`), `ALREADY_IN_REVIEW`, `NOT_IN_REVIEW`, `DONE_RULES_FAILING` (resolving as fixed where the project enforces its [Definition of Done](../workflow.md#definition-of-done); `details` has `rules` and `failing`), `SIGNOFF_REQUIRED` (resolving or closing an issue that needs a person's [sign-off](../workflow.md#sign-off); `details` has `reason` and `state`), `SIGNOFF_NOT_REQUIRED`, `SIGNOFF_PENDING`, `ALREADY_SIGNED_OFF`, `NO_SIGNOFF_REQUEST`, `ISSUE_CLOSED`, `PROJECT_EXISTS`, `VERSION_EXISTS`, `USERNAME_TAKEN`, `PROJECT_ARCHIVED`, `IDEMPOTENCY_KEY_REUSED` (the `Idempotency-Key` was already used for a different endpoint or body) |
+| 409 | `CLAIMED`, `REVISION_CONFLICT`, `INVALID_TRANSITION`, `NO_CHANGE`, `ISSUE_NOT_OPEN`, `NOT_CLAIMED`, `WIP_LIMIT` (an agent moving into a full column in a project that enforces its limits; `details` has `status`, `count` and `limit`), `ALREADY_IN_REVIEW`, `NOT_IN_REVIEW`, `DONE_RULES_FAILING` (resolving as fixed where the project enforces its [Definition of Done](../workflow.md#definition-of-done); `details` has `rules` and `failing`), `SIGNOFF_REQUIRED` (resolving or closing a ticket that needs a person's [sign-off](../workflow.md#sign-off); `details` has `reason` and `state`), `SIGNOFF_NOT_REQUIRED`, `SIGNOFF_PENDING`, `ALREADY_SIGNED_OFF`, `NO_SIGNOFF_REQUEST`, `ISSUE_CLOSED`, `PROJECT_EXISTS`, `VERSION_EXISTS`, `USERNAME_TAKEN`, `PROJECT_ARCHIVED`, `IDEMPOTENCY_KEY_REUSED` (the `Idempotency-Key` was already used for a different endpoint or body) |
 | 413 | `FILE_TOO_LARGE` (over the upload limit, 25 MB by default) |
 | 429 | `RATE_LIMITED`: wait the number of seconds in the `Retry-After` header, then retry. `TOO_MANY_PENDING`: you have 50 uploads not attached to anything yet |
 | 503 | `UPLOADS_OFF` (the server has no writable data directory for files) |
@@ -52,20 +54,20 @@ Limits apply per IP address (IPv6 per /64):
 
 There are no `DELETE` endpoints.
 
-### Issues
+### Tickets
 
 | Method and path | What it does |
 |---|---|
 | `GET /issues` | Search ([parameters](#search-parameters)) |
-| `POST /issues` | Report an issue; deduplicates by fingerprint; `attachment_ids` attaches your uploads (to the occurrence note when deduplicated); honours `Idempotency-Key` |
-| `GET /issues/{ref}` | Issue with `attachments`, notes (each with its `attachments`), links, tests (latest run each), `verification`, docs, `reviews`, `done`, `signoff`, `signoffs`, `can_sign_off`, watchers and history |
-| `GET /issues/{ref}/timeline` | Everything on the issue in one list ([below](#issue-timeline)) |
-| `GET /issues/{ref}/thread`, `POST /issues/{ref}/thread` | The issue's chat thread; `POST` starts it if needed ([Chat](../chat.md#issue-threads)) |
-| `PATCH /issues/{ref}` | Update fields (not status); optional `expected_revision` |
+| `POST /issues` | Report a ticket; `type` defaults as in [Ticket types](fields.md#ticket-types); deduplicates by fingerprint; `attachment_ids` attaches your uploads (to the occurrence note when deduplicated); honours `Idempotency-Key` |
+| `GET /issues/{ref}` | Ticket with `attachments`, notes (each with its `attachments`), links, tests (latest run each), `verification`, docs, `reviews`, `done`, `signoff`, `signoffs`, `can_sign_off`, watchers and history |
+| `GET /issues/{ref}/timeline` | Everything on the ticket in one list ([below](#ticket-timeline)) |
+| `GET /issues/{ref}/thread`, `POST /issues/{ref}/thread` | The ticket's chat thread; `POST` starts it if needed ([Chat](../chat.md#ticket-threads)) |
+| `PATCH /issues/{ref}` | Update fields (not status), `type` included; optional `expected_revision` |
 | `POST /issues/{ref}/transition` | Change status: `status`, `resolution`, `handler`, `duplicate_of`, `fixed_version`, `commit_sha`, `note`, `override_reason` (a person who manages the project, where the Definition of Done is enforced). Into `review` it requests a review; out of `review` it approves (`resolved`) or requests changes (`assigned`), with the same rules as the review endpoints |
-| `POST /issues/{ref}/notes` | Add a note: `body`, `kind`, `visibility`, `attachment_ids` (`body` may be empty when files are attached); returns the note and the issue's `revision` (notes don't change it); honours `Idempotency-Key` |
-| `POST /issues/{ref}/attachments` | Attach your uploads to the issue itself (reporter): `attachment_ids`; honours `Idempotency-Key` |
-| `POST /issues/{ref}/links` | Link: `type`, `target`. Needs the updater role on both issues' projects; a `blocks`/`blocked_by` link that would close a loop is refused with `409 LINK_CYCLE` |
+| `POST /issues/{ref}/notes` | Add a note: `body`, `kind`, `visibility`, `attachment_ids` (`body` may be empty when files are attached); returns the note and the ticket's `revision` (notes don't change it); honours `Idempotency-Key` |
+| `POST /issues/{ref}/attachments` | Attach your uploads to the ticket itself (reporter): `attachment_ids`; honours `Idempotency-Key` |
+| `POST /issues/{ref}/links` | Link: `type`, `target`. Needs the updater role on both tickets' projects; a `blocks`/`blocked_by` link that would close a loop is refused with `409 LINK_CYCLE` |
 | `PUT /issues/{ref}/watch` | `{ "watching": true }` or `false` |
 
 ### Verification and documentation
@@ -79,7 +81,7 @@ There are no `DELETE` endpoints.
 
 Output longer than 20,000 characters keeps its last 20,000. See [Verification](../workflow.md#verification) for the states.
 
-In a project whose [Definition of Done](../workflow.md#definition-of-done) is in `warn` mode (the default, with only `tests_verified` on), a transition to `resolved` as `fixed` on an issue that isn't verified succeeds and adds `warnings`:
+In a project whose [Definition of Done](../workflow.md#definition-of-done) is in `warn` mode (the default, with only `tests_verified` on), a transition to `resolved` as `fixed` on a ticket that isn't verified succeeds and adds `warnings`:
 
 ```json
 "warnings": [{ "code": "NO_TEST_RUN", "message": "Resolved as fixed with no test run recorded",
@@ -88,16 +90,16 @@ In a project whose [Definition of Done](../workflow.md#definition-of-done) is in
 
 The codes are `NO_TEST_RUN`, `TESTS_FAILING` and `TESTS_NOT_VERIFIED` for the tests rule, and `NO_COMMIT`, `NOT_REVIEWED` and `NO_DOCS` for the others; an override in `enforce` mode returns `DONE_OVERRIDDEN`. A move that takes a board column past its [WIP limit](../workflow.md#wip-limits) adds `WIP_LIMIT_EXCEEDED` the same way (on transitions, claims and review requests).
 
-### Issue fields for flow
+### Ticket fields for flow
 
-Every issue carries:
+Every ticket carries:
 
 - `acceptance_criteria`: Markdown, usually a checklist. Set it on `POST /issues` or `PATCH /issues/{ref}`.
-- `ready`: `{ ready, required, reasons }`. `reasons` lists why it isn't [Ready](../workflow.md#ready), each `{ code, message }` with code `NO_ACCEPTANCE_CRITERIA`, `BLOCKED` or `WAITING_ON_FEEDBACK`; `required` is true when the project hands agents only Ready issues.
-- `review`: while the issue is in `review`, `{ id, requested_by, requested_at, note }`; otherwise `null`.
+- `ready`: `{ ready, required, reasons }`. `reasons` lists why it isn't [Ready](../workflow.md#ready), each `{ code, message }` with code `NO_ACCEPTANCE_CRITERIA`, `BLOCKED` or `WAITING_ON_FEEDBACK`; `required` is true when the project hands agents only Ready tickets.
+- `review`: while the ticket is in `review`, `{ id, requested_by, requested_at, note }`; otherwise `null`.
 
-- `done`: the project's Definition of Done checked against the issue, `{ mode, rules: [{ rule, ok, detail }], ok }`. Only rules that apply to the issue are listed; with mode `off` there are none.
-- `signoff`: `{ required, reason, state, latest }`. `reason` is the tag or category that needs sign-off (e.g. `"tag security"`); `state` is `not_required`, `needed`, `pending`, `approved` or `declined`; `latest` is the newest sign-off since the issue was last reopened, `{ id, action, requested_by, requested_at, note, outcome, decided_by, decision_note, decided_at, implicit }` (`implicit`: a person's resolve or close counted as the sign-off).
+- `done`: the project's Definition of Done checked against the ticket, `{ mode, rules: [{ rule, ok, detail }], ok }`. Only rules that apply to the ticket are listed; with mode `off` there are none.
+- `signoff`: `{ required, reason, state, latest }`. `reason` is the tag or category that needs sign-off (e.g. `"tag security"`); `state` is `not_required`, `needed`, `pending`, `approved` or `declined`; `latest` is the newest sign-off since the ticket was last reopened, `{ id, action, requested_by, requested_at, note, outcome, decided_by, decision_note, decided_at, implicit }` (`implicit`: a person's resolve or close counted as the sign-off).
 
 `GET /issues/{ref}` adds `signoffs` (every sign-off, oldest first) and `can_sign_off` (whether you can approve it), and `reviews`: every review request, oldest first, with `requested_by`, `request_note`, `outcome` (`approved`, `changes_requested`, `withdrawn`, or `null` while waiting), `reviewer`, `note` and the times.
 
@@ -105,24 +107,24 @@ Every issue carries:
 
 | Method and path | What it does |
 |---|---|
-| `POST /issues/next` | Claim the most urgent open, unclaimed job matching a filter, in active projects where you are developer or above ([below](#next-issue)) |
-| `POST /issues/{ref}/review` | Request a review of an assigned issue (developer): optional `note`; the issue moves to `review` and any claim is released |
+| `POST /issues/next` | Claim the most urgent open, unclaimed job matching a filter, in active projects where you are developer or above ([below](#next-ticket)) |
+| `POST /issues/{ref}/review` | Request a review of an assigned ticket (developer): optional `note`; the ticket moves to `review` and any claim is released |
 | `POST /issues/{ref}/review/submit` | Decide a review (developer, not an author of the work): `verdict` `approve` (resolves it; `resolution`, `fixed_version`, `commit_sha` and `override_reason` as when resolving) or `request_changes` (back to `assigned`; `note` required) |
-| `POST /issues/{ref}/signoff` | Ask for a person's [sign-off](../workflow.md#sign-off) (developer): `action` (`resolve`, default, or `close`) and `note`. The people who can approve are mentioned in the issue's chat thread |
+| `POST /issues/{ref}/signoff` | Ask for a person's [sign-off](../workflow.md#sign-off) (developer): `action` (`resolve`, default, or `close`) and `note`. The people who can approve are mentioned in the ticket's chat thread |
 | `POST /issues/{ref}/signoff/decide` | Approve or decline it: `verdict` (`approve` or `decline`) and `note` (required to decline). People who manage the project only: a user of kind `human` with the manager role, or an administrator. Approving needs no request first |
-| `GET /waiting` | What waits on you: `signoffs` you can approve, `feedback` issues you reported or handle, `reviews` waiting in projects you manage (not your own work), unread @`mentions`; plus `counts` and `total`. `?project=` limits the issue sections to one project; `?limit=` (default 50) per section |
+| `GET /waiting` | What waits on you: `signoffs` you can approve, `feedback` tickets you reported or handle, `reviews` waiting in projects you manage (not your own work), unread @`mentions`; plus `counts` and `total`. `?project=` limits the ticket sections to one project; `?limit=` (default 50) per section |
 | `POST /issues/{ref}/claim` | Claim or renew: `ttl_seconds`, `assign` |
 | `POST /issues/{ref}/release` | Release your claim: optional handoff `note`. If the lease already lapsed, a note is still saved (warning `NOT_CLAIMED`); without one, `409 NOT_CLAIMED` |
 | `GET /events` | Event feed ([below](#event-feed)) |
 
-#### Next issue
+#### Next ticket
 
 `POST /issues/next` returns `{ job, issue, remaining }`, or `{ issue: null, job: null, remaining: 0 }` when there is nothing to hand out.
 
-- `job: "work"`: an issue to work on. It skips `feedback` unless `include_feedback: true`, issues blocked by an open issue unless `include_blocked: true`, and, in projects with `require_ready`, issues that aren't [Ready](../workflow.md#ready) (whatever the other options say). In a project that enforces WIP limits and whose `assigned` column is full, an agent gets no new work; the response's `warnings` say so.
-- `job: "review"`: an issue in `review` that you didn't work on. The claim is for the review: the handler and status stay. The response adds `next_step`.
+- `job: "work"`: a ticket to work on. It skips `feedback` unless `include_feedback: true`, tickets blocked by an open ticket unless `include_blocked: true`, and, in projects with `require_ready`, tickets that aren't [Ready](../workflow.md#ready) (whatever the other options say). In a project that enforces WIP limits and whose `assigned` column is full, an agent gets no new work; the response's `warnings` say so.
+- `job: "review"`: a ticket in `review` that you didn't work on. The claim is for the review: the handler and status stay. The response adds `next_step`.
 
-The body takes the filters `project`, `include_subprojects`, `min_severity`, `min_priority`, `tag`, `exclude_tags`, `category` and `text`, plus `job`: `any` (default), `work` or `review`. With `any`, review jobs come first in projects whose `review` column is full (at or over its limit); otherwise the most urgent job comes first.
+The body takes the filters `project`, `include_subprojects`, `min_severity`, `min_priority`, `tag`, `exclude_tags`, `type` (an array: only hand out these [types](fields.md#ticket-types)), `category` and `text`, plus `job`: `any` (default), `work` or `review`. With `any`, review jobs come first in projects whose `review` column is full (at or over its limit); otherwise the most urgent job comes first.
 
 ### Projects and reports
 
@@ -136,8 +138,8 @@ The body takes the filters `project`, `include_subprojects`, `min_severity`, `mi
 | `POST /projects/{key}/categories` | Add a category (manager) |
 | `POST /projects/{key}/versions` | Add a version (manager) |
 | `PATCH /projects/{key}/versions/{name}` | Update or release a version (manager) |
-| `GET /projects/{key}/roadmap` | Unreleased versions and their issues |
-| `GET /projects/{key}/changelog` | Released versions and the issues fixed in each |
+| `GET /projects/{key}/roadmap` | Unreleased versions and their tickets |
+| `GET /projects/{key}/changelog` | Released versions and the tickets fixed in each |
 | `GET /summary` | Counts; optional `project` |
 | `GET /factory?project=KEY` | The [Factory view](#factory-view) of a project |
 
@@ -150,13 +152,13 @@ The body takes the filters `project`, `include_subprojects`, `min_severity`, `mi
   "columns": [{ "status": "review", "count": 4, "limit": 3, "full": true, "over": true }, ...] }
 ```
 
-`columns` has every open status, with its count of the project's issues. `full` means the count is at or over the limit, `over` that it is past it.
+`columns` has every open status, with its count of the project's tickets. `full` means the count is at or over the limit, `over` that it is past it.
 
 To change them, `PATCH /projects/{key}` with any of:
 
 - `wip_limits`: `{ "assigned": 5, "review": null }`, merged into the current limits; a whole number from 1 to 1000 sets a column's limit, `null` removes it. Only open statuses can have limits.
 - `wip_mode`: `warn` or `enforce`. See [WIP limits](../workflow.md#wip-limits).
-- `require_ready`: `true` to make `next_issue` hand out only Ready issues in this project.
+- `require_ready`: `true` to make `next_issue` hand out only Ready tickets in this project.
 
 Each change is recorded as a `project_updated` event; each changed part of the working agreement as an `agreement_updated` event with the old and new text.
 
@@ -176,7 +178,7 @@ Each change is recorded as a `project_updated` event; each changed part of the w
 To change them, `PATCH /projects/{key}` with:
 
 - `done.mode`: `off`, `warn` or `enforce`. See [Definition of Done](../workflow.md#definition-of-done).
-- `done.rules`: per rule, `true` or `false`, or `{ "tags": [...], "categories": [...] }` to switch it on for only those issues. Rules you leave out are kept.
+- `done.rules`: per rule, `true` or `false`, or `{ "tags": [...], "categories": [...] }` to switch it on for only those tickets. Rules you leave out are kept.
 - `signoff.tags` and `signoff.categories`: the lists that need [sign-off](../workflow.md#sign-off), each replaced as a whole. Categories must exist in the project.
 
 `approvers` is who can approve sign-offs: the people with the manager role on the project, or, when there are none, the administrators. Each change is a `project_updated` event (`done_mode`, `done_rules`, `signoff_tags`, `signoff_categories`).
@@ -222,12 +224,12 @@ See [Agent runs](../runner.md). Run ids are numbers.
 | Method and path | What it does |
 |---|---|
 | `GET /runs` | Runs you can see, newest first; `project`, `issue`, `state`, `live`, `job` (`work`, `dispatch`), `limit`, `before` (the `next_before` of the last page) |
-| `GET /runs/eligible?project=KEY` | Issues a run can start on now, with `slots` (free run slots, today's count) |
+| `GET /runs/eligible?project=KEY` | Tickets a run can start on now, with `slots` (free run slots, today's count) |
 | `GET /runs/{id}` | One run: `state`, `phase`, `reason`, `outcome`, `trigger`, `started_by`, `request_reason`, `agent`, `runner`, `branch`, `change`, `usage`, `cost_usd`, timings, `can` (`stop`, `log`) |
 | `GET /runs/{id}/log?offset=0` | The log from a byte offset: `lines` (`at`, `stream`: `runner`, `agent`, `stderr`, `egress`; `text`), `next_offset`, `done`. Developers and above |
 | `GET /runs/{id}/context` | The brief the run was given. Developers and above |
 | `POST /runs/{id}/cancel` | Stop a run (`note` optional) |
-| `GET /issues/{key}/runs` | The issue's runs, `eligible` (`ok`, `reasons`: `code` and `message`), `can_start`, `start_refused` |
+| `GET /issues/{key}/runs` | The ticket's runs, `eligible` (`ok`, `reasons`: `code` and `message`), `can_start`, `start_refused` |
 | `POST /issues/{key}/runs` | Start a run: `reason` (required for agents), `adapter`, `model`, `minutes`. `409 NOT_ELIGIBLE` with `details.reasons` |
 | `GET` / `PATCH /projects/{key}/runner` | A project's [runner settings](../runner.md#project-settings), the pool and `start_runs` users with their roles, `warnings`; managers change them |
 | `POST /projects/{key}/runner/dispatch` | Start the project's assigner now (manager) |
@@ -237,7 +239,7 @@ Eligibility `reasons` codes: `RUNS_OFF`, `NO_POOL`, `NOT_OPEN`, `IN_REVIEW`, `FE
 
 The runner protocol needs a token with only the `runner` scope (`dragonfly create-runner NAME`; administrators can also create one with `POST /tokens`, `scopes: ["runner"]`): `POST /runner/register`, `POST /runner/lease` (the next run with its run token and brief, or `run: null`), `GET /runner/runs`, `POST /runner/runs/{id}/heartbeat` (answers `cancel`), `POST /runner/runs/{id}/log`, `POST /runner/runs/{id}/finish`.
 
-A **run token** (handed to the runner at lease) belongs to a pool user but sees only the run's project, at most as a developer; it can claim only its own issue and is refused (`403`) for merging, creating tokens, changing settings and `next_issue`. Opening a change that touches a never-touch path is refused with `409 NEVER_TOUCH` (`details.files`).
+A **run token** (handed to the runner at lease) belongs to a pool user but sees only the run's project, at most as a developer; it can claim only its own ticket and is refused (`403`) for merging, creating tokens, changing settings and `next_issue`. Opening a change that touches a never-touch path is refused with `409 NEVER_TOUCH` (`details.files`).
 
 ### Skills
 
@@ -253,14 +255,14 @@ See [Skills and working agreements](../agents/skills.md) for who can read and wr
 
 ### Attachments
 
-Files go up first, then attach to a message, issue or note by id. See [Files and photos](../attachments.md) for types, limits and who can see what.
+Files go up first, then attach to a message, ticket or note by id. See [Files and photos](../attachments.md) for types, limits and who can see what.
 
 | Method and path | What it does |
 |---|---|
 | `POST /attachments?filename=NAME` | Upload one file: the raw bytes are the request body (any `Content-Type`; the type is detected from the contents). Up to 25 MB by default. Returns the pending attachment (201), visible only to you; attach it within 24 hours or it is deleted |
 | `GET /attachments/{id}` | An attachment you can see: `filename`, `size`, `mime`, `kind` (`image`, `text`, `file`), `width`, `height`, `uploader`, `attached_to`, signed `url` and `thumb_url` (valid until `expires_at`, about an hour) and `content_url` |
 | `GET /attachments/{id}/content` | The file, with your bearer token. `?variant=thumb` (480 px WebP), `?variant=preview` (an image scaled to at most 1568 px, WebP) or `full` (default); `?download=1` forces a download |
-| `POST /attachments/{id}/hide` | Remove a file from its message or issue (uploader, project manager or admin); `{ "hidden": false }` restores it |
+| `POST /attachments/{id}/hide` | Remove a file from its message or ticket (uploader, project manager or admin); `{ "hidden": false }` restores it |
 | `GET /files/{id}/{variant}?exp=&sig=` | The signed links in `url` and `thumb_url`; no token needed until they expire |
 
 Attach with `attachment_ids` (up to 10) on `POST /chat/channels/{channel}/messages`, `PATCH /chat/messages/{id}`, `POST /issues`, `POST /issues/{ref}/notes` and `POST /issues/{ref}/attachments`. Each upload attaches once, by the person who uploaded it.
@@ -286,15 +288,16 @@ Attach with `attachment_ids` (up to 10) on `POST /chat/channels/{channel}/messag
 |---|---|---|
 | `project` | `YT` | Includes subprojects unless `include_subprojects=false` |
 | `status` | `new,confirmed` | Comma-separated |
+| `type` | `bug,feature` | Comma-separated: `bug`, `feature`, `suggestion`, `documentation`, `release` (a JSON array in `POST /issues/next`) |
 | `open` | `true` | `true` for new to review, `false` for resolved and closed |
 | `handler` | `me`, `none`, a username | |
-| `handler_kind` | `agent` | `human` or `agent`: who handles the issue |
+| `handler_kind` | `agent` | `human` or `agent`: who handles the ticket |
 | `reporter` | `me`, a username | |
 | `min_severity`, `min_priority` | `major`, `high` | At least this level |
 | `tag`, `category`, `target_version`, `fingerprint` | | Exact match |
-| `blocked` | `false` | `true`: only issues blocked by an open issue; `false`: only issues with no open blocker |
-| `ready` | `true` | `true`: only [Ready](../workflow.md#ready) issues; `false`: only issues that aren't |
-| `exclude_tags` | `owner-human,needs-hands` | Skip issues with any of these tags (a JSON array in `POST /issues/next`) |
+| `blocked` | `false` | `true`: only tickets blocked by an open ticket; `false`: only tickets with no open blocker |
+| `ready` | `true` | `true`: only [Ready](../workflow.md#ready) tickets; `false`: only tickets that aren't |
+| `exclude_tags` | `owner-human,needs-hands` | Skip tickets with any of these tags (a JSON array in `POST /issues/next`) |
 | `text` | `bluetooth crash` | [Full-text search](#full-text-search) |
 | `claimed` | `false` | Live claims only |
 | `updated_since` | `2026-12-15T00:00:00Z` | |
@@ -302,7 +305,7 @@ Attach with `attachment_ids` (up to 10) on `POST /chat/channels/{channel}/messag
 | `limit`, `offset` | `50`, `0` | Up to 200; follow `next_offset` |
 | `saved` | `ble` | One of your saved searches, its own `sort`, `order` and `limit` included; parameters you send override it, defaults never do |
 
-Every issue in a result has `status_changed_at` (when it entered its current status) and `handler_kind`.
+Every ticket in a result has `status_changed_at` (when it entered its current status) and `handler_kind`.
 
 ### Full-text search
 
@@ -313,16 +316,16 @@ Every issue in a result has `status_changed_at` (when it entered its current sta
 - `word*` matches words that start with `word`. The last word always does, so a search box can search as you type.
 - Anything else, including `AND`, `OR`, `NOT`, `NEAR`, brackets and `field:` prefixes, is plain text: no input causes a syntax error.
 
-Results come best match first (ranked with BM25; matches in the summary count most) unless you give `sort`. Each issue then carries `match`:
+Results come best match first (ranked with BM25; matches in the summary count most) unless you give `sort`. Each ticket then carries `match`:
 
 ```json
 "match": { "field": "description", "snippet": "…the GATT session is null when the peer drops…",
   "highlights": [[4, 8]], "summary": [[0, 9]] }
 ```
 
-`field` is where the snippet comes from (`summary`, `description`, `steps`, `expected`, `actual`, `acceptance_criteria` or `note`, with `note_id`); `highlights` are `[start, end)` character ranges of the matched words in `snippet`, and `summary` the same for the issue's summary. Snippets are plain text: mark the ranges yourself rather than rendering them as HTML.
+`field` is where the snippet comes from (`summary`, `description`, `steps`, `expected`, `actual`, `acceptance_criteria` or `note`, with `note_id`); `highlights` are `[start, end)` character ranges of the matched words in `snippet`, and `summary` the same for the ticket's summary. Snippets are plain text: mark the ranges yourself rather than rendering them as HTML.
 
-## Issue timeline
+## Ticket timeline
 
 `GET /issues/{ref}/timeline` returns `{ issue, items, total, next_cursor }`. Each item is `{ type, at }` plus one of `note`, `event`, `test_run`, `doc` or `message`, in time order:
 
@@ -330,9 +333,9 @@ Results come best match first (ranked with BM25; matches in the summary count mo
 |---|---|
 | `note` | A note you can read (private notes need the developer role, unless you wrote them) |
 | `event` | A field or status change, claim, link, tag, occurrence, file change, review (`review_requested`, `review_submitted`, `review_withdrawn`, with the note in `data.note`), sign-off (`signoff_requested`, `signoff_decided`, with the note in `data.note`) or Definition of Done override (`done_overridden`, with `data.reason`), as in the [event feed](#event-feed) |
-| `test_run` | A run of one of the issue's tests: `test`, `kind`, `result`, `commit_sha`, `run_by`, `run_at` |
-| `doc` | Documentation linked to the issue |
-| `message` | A message in the issue's [chat thread](../chat.md#issue-threads), if you can see its channel |
+| `test_run` | A run of one of the ticket's tests: `test`, `kind`, `result`, `commit_sha`, `run_by`, `run_at` |
+| `doc` | Documentation linked to the ticket |
+| `message` | A message in the ticket's [chat thread](../chat.md#ticket-threads), if you can see its channel |
 
 `?order=desc` lists newest first. `?limit=` is 1 to 200 (default 100); pass `?cursor=<next_cursor>` for the next page, until `next_cursor` is `null`.
 
@@ -342,7 +345,7 @@ Results come best match first (ranked with BM25; matches in the summary count mo
 
 To keep up, poll with `?after=` oldest first and repeat with the new `next_after` while a page comes back full: polling newest first with `after` and a `limit` skips events whenever more than `limit` arrived since the last poll.
 
-A `linked` event names the other issue (`new` is `"<link type> <KEY>"`, and `data.issue` its key) only to readers who can see that issue's project; anyone else gets `"<link type> an issue you can't see"` and `data.issue: null`.
+A `linked` event names the other ticket (`new` is `"<link type> <KEY>"`, and `data.issue` its key) only to readers who can see that ticket's project; anyone else gets `"<link type> an issue you can't see"` and `data.issue: null`.
 
 ## Examples
 

@@ -24,6 +24,8 @@ Dragonfly runs an MCP server over streamable HTTP at `/mcp`. It is stateless: ea
     DRAGONFLY_URL=https://dragonfly.example.com DRAGONFLY_TOKEN=dfly_... dfly mcp
     ```
 
+The tools call tickets *issues* (`report_issue`, `next_issue`, `search_issues` and so on), as the [REST API](../reference/api.md) does; they were named before tickets were and keep working.
+
 The server sends the agent short instructions on the [agent loop](index.md#the-agent-loop) when it connects.
 
 ## Tools
@@ -34,48 +36,48 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `list_projects` | Projects you can see, open counts, your role | no |
 | `get_project` | Categories, versions, members, allowed values; `flow`: each column's count and [WIP limit](../workflow.md#wip-limits), `wip_mode` and `require_ready`; the project's `working_agreement` and the `skills` that apply; `done`: the [Definition of Done](../workflow.md#definition-of-done) mode and rules; `signoff`: tags and categories that need [sign-off](../workflow.md#sign-off), and who can give it | no |
 | `update_project` | Change a project's details, flow settings (`wip_limits`, `wip_mode`, `require_ready`), `working_agreement`, `done` or `signoff` (manager) | yes |
-| `search_issues` | Search with filters; most urgent first, 50 a page. `text` is [full-text](../reference/api.md#full-text-search), best match first, and each hit has a `match` snippet; `ready` lists [Ready](../workflow.md#ready) issues or the rest | no |
-| `get_issue` | Full issue with `acceptance_criteria`, `ready` (and why not), notes, links, tests and verification, docs, `reviews`, `done` (each Definition of Done rule, passing or not), `signoff` (whether a person must approve, and its state), `signoffs`, claim, history, `allowed_transitions` | no |
-| `issue_timeline` | Everything on an issue in time order: notes, changes, test runs, docs, thread messages; page with `cursor` | no |
-| `report_issue` | File a defect; deduplicates by fingerprint or error stack | yes |
-| `update_issue` | Change fields (not status); pass `expected_revision` | yes |
+| `search_issues` | Search with filters; most urgent first, 50 a page. `text` is [full-text](../reference/api.md#full-text-search), best match first, and each hit has a `match` snippet; `type` is an array of [ticket types](../reference/fields.md#ticket-types); `ready` lists [Ready](../workflow.md#ready) tickets or the rest | no |
+| `get_issue` | Full ticket with `acceptance_criteria`, `ready` (and why not), notes, links, tests and verification, docs, `reviews`, `done` (each Definition of Done rule, passing or not), `signoff` (whether a person must approve, and its state), `signoffs`, claim, history, `allowed_transitions` | no |
+| `issue_timeline` | Everything on a ticket in time order: notes, changes, test runs, docs, thread messages; page with `cursor` | no |
+| `report_issue` | File a ticket, with an optional `type`; deduplicates by fingerprint or error stack | yes |
+| `update_issue` | Change fields (not status), `type` included; pass `expected_revision` | yes |
 | `transition_issue` | Change status through the workflow; into or out of `review` it follows the [review](../workflow.md#review) rules. Resolving is checked against the Definition of Done and sign-off; `override_reason` is for people who manage the project | yes |
 | `add_note` | Add a comment, analysis, fix or handoff note | yes |
-| `claim_issue` | Claim or renew a lease on an issue | yes |
+| `claim_issue` | Claim or renew a lease on a ticket | yes |
 | `release_claim` | Release your claim, with a handoff note (saved even if the lease already lapsed) | yes |
-| `next_issue` | Claim and return the most urgent unclaimed job: `job` is `work` or `review`. Work skips `feedback` unless `include_feedback`, open-blocked issues unless `include_blocked`, and issues that aren't Ready where the project requires it; `exclude_tags` skips tagged work. Review jobs come first where a review column is full; `job: "work"` or `"review"` asks for one kind | yes |
-| `request_review` | Send your finished work on an assigned issue to review, with a note; releases your claim | yes |
-| `submit_review` | Approve (resolves the issue) or request changes (back to its handler, note required) on someone else's work in review | yes |
-| `request_signoff` | Ask a person to approve resolving or closing an issue that needs [sign-off](../workflow.md#sign-off), with a note; the approvers are told in the issue's chat thread | yes |
+| `next_issue` | Claim and return the most urgent unclaimed job: `job` is `work` or `review`. Work skips `feedback` unless `include_feedback`, open-blocked tickets unless `include_blocked`, and tickets that aren't Ready where the project requires it; `exclude_tags` skips tagged work and `type` hands out only those types. Review jobs come first where a review column is full; `job: "work"` or `"review"` asks for one kind | yes |
+| `request_review` | Send your finished work on an assigned ticket to review, with a note; releases your claim | yes |
+| `submit_review` | Approve (resolves the ticket) or request changes (back to its handler, note required) on someone else's work in review | yes |
+| `request_signoff` | Ask a person to approve resolving or closing a ticket that needs [sign-off](../workflow.md#sign-off), with a note; the approvers are told in the ticket's chat thread | yes |
 | `decide_signoff` | Approve or decline a sign-off (people who manage the project; agents are always refused) | yes |
-| `waiting_on_me` | What waits on you: sign-offs you can approve, `feedback` issues you reported or handle, reviews in projects you manage, unread @mentions | no |
-| `link_issues` | Link two issues | yes |
+| `waiting_on_me` | What waits on you: sign-offs you can approve, `feedback` tickets you reported or handle, reviews in projects you manage, unread @mentions | no |
+| `link_issues` | Link two tickets | yes |
 | `record_test` | Record a run of a test that proves the fix; the first run of a name creates the test | yes |
-| `list_tests` | An issue's tests with every run and its output | no |
+| `list_tests` | A ticket's tests with every run and its output | no |
 | `retire_test` | Stop a test counting toward verification, or restore it | yes |
-| `add_doc` | Link documentation written or updated for the issue | yes |
+| `add_doc` | Link documentation written or updated for the ticket | yes |
 | `get_events` | Activity feed after a cursor | no |
 | `list_repos` | A project's [repos](../code.md): clone URL, default branch, settings and what the host can enforce | no |
 | `git_credentials` | A git credential for one repo, valid for an hour; only where `dfly git-credential` isn't available | yes |
-| `list_branches` | A repo's branches with the issue, claim holder and open change of each | no |
+| `list_branches` | A repo's branches with the ticket, claim holder and open change of each | no |
 | `list_files` / `read_file` | A folder (with its README) or a file at a ref, without cloning | no |
-| `git_log` / `get_commit` | Commits on a ref or path with the issues they name; one commit with its trailers, files and checks | no |
-| `open_change` | Open a change for the issue's branch once commits are pushed (returns the open one if any) | yes |
+| `git_log` / `get_commit` | Commits on a ref or path with the tickets they name; one commit with its trailers, files and checks | no |
+| `open_change` | Open a change for the ticket's branch once commits are pushed (returns the open one if any) | yes |
 | `list_changes` | Changes with a status line each; `waiting_on: "me"` for those that need you | no |
 | `get_change` | A change with its [gate](../code.md#the-gate), heads, reviews, checks and merge jobs | no |
 | `get_diff` | A change's files and patches; `against` a commit shows what changed since (e.g. since your review) | no |
 | `comment_change` | Comment on a change, a file or a line; also posted on the host | yes |
 | `merge_change` | Queue the merge; refused with `MERGE_BLOCKED` until the gate passes | yes |
 | `close_change` | Close a change without merging | yes |
-| `start_run` | Start an [agent run](../runner.md) on an issue, with a one-line `reason` (required for agents). People with developer or above, or an agent the project grants `start_runs` (its assigner). Refused with `NOT_ELIGIBLE` and the reasons when the issue isn't eligible | yes |
+| `start_run` | Start an [agent run](../runner.md) on a ticket, with a one-line `reason` (required for agents). People with developer or above, or an agent the project grants `start_runs` (its assigner). Refused with `NOT_ELIGIBLE` and the reasons when the ticket isn't eligible | yes |
 | `stop_run` | Stop a run: a queued one at once, a live one within a heartbeat | yes |
 | `list_runs` | Runs you can see, newest first: state, phase, who started it and why, outcome, cost; filter by `project`, `issue`, `state`, `live`, `job` | no |
 | `get_run` | One run in full | no |
-| `eligible_issues` | Issues a run can start on now in a project, with the free run slots | no |
+| `eligible_issues` | Tickets a run can start on now in a project, with the free run slots | no |
 | `summary` | Counts by status, severity, handler and project | no |
 | `factory_state` | The [Factory view](../factory.md) of a project: queue, agent loops and their phase, review gate (with sign-offs waiting and decided, and the Definition of Done), fixes ready to push, in a PR, merged and shipped (GitHub), lessons and self-healing; each stage says `live`, `offline` or `not_built` | no |
-| `roadmap` | Unreleased versions and their issues | no |
-| `changelog` | Released versions and the issues fixed in each | no |
+| `roadmap` | Unreleased versions and their tickets | no |
+| `changelog` | Released versions and the tickets fixed in each | no |
 | `chat_channels` | Chat channels and DMs you are in, with unread and mention counts; `all` adds ones you can join | no |
 | `chat_read` | A channel's messages (page with `before`/`after`), or a whole thread with `thread` | no |
 | `chat_post` | Post a message or thread reply; joins the channel | yes |
@@ -84,13 +86,13 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `chat_mark_read` | Move your read marker forward | yes |
 | `chat_react` | Add or remove an emoji reaction | yes |
 | `chat_search` | Full-text search of messages you can see; best match first, with a `match` snippet | no |
-| `issue_chat` | Messages that mention an issue key | no |
-| `issue_thread` | Get or start an issue's one chat thread, with recent replies; reply with `chat_post` and `parent_id` | yes |
+| `issue_chat` | Messages that mention a ticket key | no |
+| `issue_thread` | Get or start a ticket's one chat thread, with recent replies; reply with `chat_post` and `parent_id` | yes |
 | `list_skills` | Skills you can read; with `project`, the ones that apply there | no |
 | `get_skill` | A skill's instructions, by `name` (and `project`) or `id` | no |
 | `save_skill` | Create or edit a skill by name, or archive it (administrators: global; project managers: their project) | yes |
 | `upload_attachment` | Upload a file (base64, up to 5 MB; with `dfly mcp`, a local `path`) as a pending attachment | yes |
-| `attach_files` | Attach uploads to an issue or to your own chat message | yes |
+| `attach_files` | Attach uploads to a ticket or to your own chat message | yes |
 | `get_attachment` | See an attachment: images as an image, text files as text, other files as details and a download link | no |
 | `hide_attachment` | Remove (hide) a file, or restore it | yes |
 
@@ -98,4 +100,4 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 
 Every skill you can read is also an MCP prompt, with an optional `request` argument. Agents that show prompts as commands list them; in Claude Code they are `/mcp__dragonfly__<name>`. A global skill's prompt has the skill's name and a project skill's is `<project>-<name>`, unless the server knows the folder's project: `dfly mcp` in a folder set up by `dfly init`, or the URL `/mcp?project=YT`. Then that project's skills use their own names. See [Skills and working agreements](skills.md).
 
-The chat tools are described in [Chat](../chat.md), and files in [Files and photos](../attachments.md#for-agents): `chat_post`, `add_note` and `report_issue` take `attachment_ids`, and messages, issues and notes list their `attachments`. No tool deletes anything. Tool results are the same JSON the [REST API](../reference/api.md) returns; a failed call returns `isError: true` with the error's `message` and `hint`.
+The chat tools are described in [Chat](../chat.md), and files in [Files and photos](../attachments.md#for-agents): `chat_post`, `add_note` and `report_issue` take `attachment_ids`, and messages, tickets and notes list their `attachments`. No tool deletes anything. Tool results are the same JSON the [REST API](../reference/api.md) returns; a failed call returns `isError: true` with the error's `message` and `hint`.

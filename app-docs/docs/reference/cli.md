@@ -31,26 +31,26 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly whoami` | Your user, scopes and roles |
 | `dfly projects` / `dfly project YT` | List projects / one project |
 | `dfly flow YT [--wip assigned=5,review=3,new=none] [--wip-mode warn\|enforce] [--require-ready on\|off]` | A project's [WIP limits](../workflow.md#wip-limits) and counts per column and its Ready gate; with options, change them (manager). `none` removes a limit |
-| `dfly gates YT [--done-mode off\|warn\|enforce] [--rule tests_verified=on,docs_linked=off] [--signoff-tags release,security] [--signoff-categories Migration]` | A project's [Definition of Done](../workflow.md#definition-of-done) and what needs [sign-off](../workflow.md#sign-off); with options, change them (manager). `--rule` switches rules on or off for every issue (scope a rule to tags or categories with `PATCH /projects/{key}`) |
-| `dfly search ["words"] [--project YT] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--ready \| --not-ready] [--limit 20]` | Search issues; the text (an argument or `--text`) is [full-text](api.md#full-text-search), best match first; `--ready` lists [Ready](../workflow.md#ready) issues, `--not-ready` the rest |
-| `dfly timeline YT-12 [--limit 100] [--cursor C] [--desc]` | Everything on an issue in time order: notes, changes, test runs, docs and its chat thread |
-| `dfly thread YT-12 ["reply"] [--key KEY] [--file F]...` | Get or start the issue's [chat thread](../chat.md#issue-threads); with text, reply in it |
-| `dfly show YT-12` | One issue in full |
-| `dfly report --project YT --summary "..." [--description] [--steps] [--expected] [--actual] [--severity] [--priority] [--fingerprint] [--tag t]... [--env '{"os":"16"}'] [--commit SHA] [--key IDEMPOTENCY_KEY] [--file F]...` | Report an issue, with files attached |
-| `dfly update YT-12 --json '{"priority":"high","expected_revision":3}'` | Update fields |
+| `dfly gates YT [--done-mode off\|warn\|enforce] [--rule tests_verified=on,docs_linked=off] [--signoff-tags release,security] [--signoff-categories Migration]` | A project's [Definition of Done](../workflow.md#definition-of-done) and what needs [sign-off](../workflow.md#sign-off); with options, change them (manager). `--rule` switches rules on or off for every ticket (scope a rule to tags or categories with `PATCH /projects/{key}`) |
+| `dfly search ["words"] [--project YT] [--type bug,feature] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--ready \| --not-ready] [--limit 20]` | Search tickets; the text (an argument or `--text`) is [full-text](api.md#full-text-search), best match first; `--ready` lists [Ready](../workflow.md#ready) tickets, `--not-ready` the rest; `--type` keeps only those [types](fields.md#ticket-types) |
+| `dfly timeline YT-12 [--limit 100] [--cursor C] [--desc]` | Everything on a ticket in time order: notes, changes, test runs, docs and its chat thread |
+| `dfly thread YT-12 ["reply"] [--key KEY] [--file F]...` | Get or start the ticket's [chat thread](../chat.md#ticket-threads); with text, reply in it |
+| `dfly show YT-12` | One ticket in full |
+| `dfly report --project YT --summary "..." [--description] [--steps] [--expected] [--actual] [--type bug\|feature\|suggestion\|documentation\|release] [--severity] [--priority] [--fingerprint] [--tag t]... [--env '{"os":"16"}'] [--commit SHA] [--key IDEMPOTENCY_KEY] [--file F]...` | Report a ticket, with files attached; `--type` defaults as in [Ticket types](fields.md#ticket-types) |
+| `dfly update YT-12 --json '{"priority":"high","expected_revision":3}'` | Update fields (`type` included) |
 | `dfly repos YT` | The project's [repos](../code.md): clone URL, default branch, settings |
 | `dfly clone YT[/repo] [dir]` | Clone the repo, with `dfly` answering git's credential requests for it |
-| `dfly work YT-12 [--here] [--repo name] [--ttl 1800]` | Claim the issue and check out its branch in `.dragonfly/work/YT-12` (`--here`: in this folder); sets your commit identity and the `Dragonfly-Agent` / `Dragonfly-Issue` trailers |
-| `dfly submit [--draft \| --ready] [--review [--note ..]] [--merge]` | In an issue branch: push and open (or update) its change; `--review` asks for a review, `--merge` queues the merge |
+| `dfly work YT-12 [--here] [--repo name] [--ttl 1800]` | Claim the ticket and check out its branch in `.dragonfly/work/YT-12` (`--here`: in this folder); sets your commit identity and the `Dragonfly-Agent` / `Dragonfly-Issue` trailers |
+| `dfly submit [--draft \| --ready] [--review [--note ..]] [--merge]` | In a ticket branch: push and open (or update) its change; `--review` asks for a review, `--merge` queues the merge |
 | `dfly change [ID \| YT-12]` | A change and its [gate](../code.md#the-gate); by default this branch's |
 | `dfly changes [--project YT] [--waiting] [--state open\|merged\|closed\|all]` | Changes; `--waiting` for those that need you |
 | `dfly test-run [--name unit] -- npm test` | Run a command and record its result against this branch's head commit |
-| `dfly tidy [--dry-run]` | Remove work folders of resolved or merged issues that hold nothing unpushed |
+| `dfly tidy [--dry-run]` | Remove work folders of resolved or merged tickets that hold nothing unpushed |
 | `dfly git-credential get` | git's credential helper (git runs it; `dfly clone` and `dfly work` set it up) |
-| `dfly next [--project YT] [--tag t] [--exclude-tag t]... [--include-feedback] [--include-blocked] [--work \| --review] [--ttl 1800]` | Claim the most urgent unclaimed job; `job` in the result is `work` or `review` ([how](api.md#next-issue)). `--work` or `--review` asks for one kind only |
+| `dfly next [--project YT] [--type bug,feature] [--tag t] [--exclude-tag t]... [--include-feedback] [--include-blocked] [--work \| --review] [--ttl 1800]` | Claim the most urgent unclaimed job; `job` in the result is `work` or `review` ([how](api.md#next-ticket)). `--work` or `--review` asks for one kind only; `--type` hands out only those types |
 | `dfly request-review YT-12 [--note "what changed and how it was tested"]` | Send your finished work to [review](../workflow.md#review); releases your claim |
-| `dfly approve YT-12 [--note ...] [--resolution fixed] [--commit SHA] [--version 0.3.2] [--override "why"]` | Approve someone else's work in review: the issue is resolved |
-| `dfly signoff YT-12 [--note "what to check"] [--close]` | Ask a person to approve resolving (or with `--close`, closing) an issue that needs sign-off |
+| `dfly approve YT-12 [--note ...] [--resolution fixed] [--commit SHA] [--version 0.3.2] [--override "why"]` | Approve someone else's work in review: the ticket is resolved |
+| `dfly signoff YT-12 [--note "what to check"] [--close]` | Ask a person to approve resolving (or with `--close`, closing) a ticket that needs sign-off |
 | `dfly approve-signoff YT-12 [--note ...]` / `dfly decline-signoff YT-12 --note "why"` | Decide a sign-off (people who manage the project) |
 | `dfly waiting [--project YT]` | What waits on you: sign-offs you can approve, `feedback` questions, reviews in projects you manage, unread mentions |
 | `dfly request-changes YT-12 --note "what must change"` | Send work in review back to its handler |
@@ -59,7 +59,7 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly note YT-12 "text" [--kind analysis\|fix\|handoff\|comment] [--private] [--file F]...` | Add a note, with files attached (the text is optional when there are files) |
 | `dfly transition YT-12 confirmed [--note ...]` | Change status |
 | `dfly resolve YT-12 [--resolution fixed] [--commit SHA] [--version 0.3.2] [--note ...] [--override "why"]` | Resolve. `--override`: a person who manages the project resolves although Definition of Done rules fail; the reason is recorded |
-| `dfly link YT-12 duplicate_of YT-3` | Link two issues |
+| `dfly link YT-12 duplicate_of YT-3` | Link two tickets |
 | `dfly test YT-12 --name "..." --result pass [--kind e2e] [--location path] [--command "..."] [--commit SHA] [--env ...] [--output-file log.txt] [--key ...]` | Record a test run |
 | `dfly tests YT-12` | Tests with every run and the verification state |
 | `dfly doc YT-12 --title "..." [--url https://...] [--path docs/x.md] [--kind user] [--note ...]` | Link documentation |
@@ -71,13 +71,13 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly chat post <channel> ["text"] [--parent ID] [--key KEY] [--file F]...` | Post to a channel (or reply in a thread), with files attached |
 | `dfly chat inbox` | Your mentions and unread DMs ([Chat](../chat.md)) |
 | `dfly chat search "words" [--channel slug] [--newest] [--limit 20]` | Full-text search of the messages you can see |
-| `dfly attach <file>... [--to-issue YT-12 \| --to-message ID]` | Upload files and attach them to an issue or your own message; without a target, prints their ids to use in `attachment_ids` within 24 hours |
+| `dfly attach <file>... [--to-issue YT-12 \| --to-message ID]` | Upload files and attach them to a ticket or your own message; without a target, prints their ids to use in `attachment_ids` within 24 hours |
 | `dfly download <attachment-id> [-o path]` | Save an attachment (by default under its own name, in the current folder) |
 | `dfly runs [--project YT] [--state running] [--live] [--limit 20]` | [Agent runs](../runner.md) you can see |
-| `dfly run start YT-12 [--reason "why"] [--adapter claude\|fake] [--model M] [--minutes 30]` | Start a run on an issue (refused with the reasons when it isn't eligible) |
+| `dfly run start YT-12 [--reason "why"] [--adapter claude\|fake] [--model M] [--minutes 30]` | Start a run on a ticket (refused with the reasons when it isn't eligible) |
 | `dfly run stop ID [--note ...]` / `dfly run show ID` | Stop a run / one run in full |
 | `dfly run log ID [--follow]` | A run's log; `--follow` keeps printing until the run ends |
-| `dfly run eligible YT` | Issues a run can start on now, and the free run slots |
+| `dfly run eligible YT` | Tickets a run can start on now, and the free run slots |
 | `dfly runner [--name N] [--max 2] [--executor docker] [--image dragonfly-sandbox] [--work-dir DIR] [--adapters claude,fake] [--egress HOST]... [--sandbox-url URL] [--host-gateway] [--keep-days 7] [--poll 10]` | The [runner daemon](../runner.md#set-up-a-runner), with a runner token (`dragonfly create-runner NAME`). `--executor local` runs agents without a sandbox and is only for tests |
 | `dfly runner status` / `dfly runner pause [--stop-all]` / `dfly runner resume` | Runners and whether runs are paused; pause or resume runs (administrators) |
 | `dfly mcp [--profile NAME] [--project YT]` | Run a stdio [MCP server](../agents/mcp.md) as the chosen identity; its `upload_attachment` can also read a local `path`. Skills of the project (`--project`, else the folder's) are offered as prompts under their own names |

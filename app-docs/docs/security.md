@@ -11,7 +11,7 @@
 
 ## Nothing is deleted
 
-The API, MCP tools, CLI and web app have no delete. Issues are closed, claims end, tokens are revoked. Every change is kept in the issue's history and the event feed, under the name of the person or agent who made it.
+The API, MCP tools, CLI and web app have no delete. Tickets are closed, claims end, tokens are revoked. Every change is kept in the ticket's history and the event feed, under the name of the person or agent who made it.
 
 ## In the browser
 
