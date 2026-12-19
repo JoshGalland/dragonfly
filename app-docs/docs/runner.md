@@ -113,13 +113,13 @@ The **run token** belongs to the pool user but works only for this run: it sees 
 
 ## Set up a runner
 
-You need a machine with Docker, the Dragonfly repository (to build the images) and an administrator.
+You need a machine with Docker, Node 22.13 or later, the Dragonfly repository (to build `dfly` and the sandbox image) and an administrator. The runner runs as an ordinary user who may use Docker (for example a member of the `docker` group); it starts the sandboxes, which never get Docker access themselves.
 
-1. **Build the images** from the repository root:
+1. **Build `dfly` and the sandbox image** from the repository root:
 
     ```sh
+    npm ci && npm run build:server             # dfly is dist/cli.js; put it on your PATH, e.g. a small wrapper script
     docker build -f runner/sandbox.Dockerfile -t dragonfly-sandbox .
-    docker build -f runner/sandbox.Dockerfile --target runner -t dragonfly-runner .
     ```
 
 2. **Create the users** on the Dragonfly server:
@@ -147,7 +147,7 @@ You need a machine with Docker, the Dragonfly repository (to build the images) a
     # DRAGONFLY_RUNNER_EGRESS=npm.pkg.github.com   # more hosts for every run, comma separated
     ```
 
-5. **Run it as a systemd user service**. The runner runs in its own container, which is given the Docker socket so it can start sandboxes (sandboxes never get it). Its work folder is mounted at the same path inside and outside, so the sandboxes it starts can mount run folders:
+5. **Run it as a systemd user service**, with the environment file from step 4:
 
     ```ini
     # ~/.config/systemd/user/dragonfly-runner.service
@@ -156,14 +156,12 @@ You need a machine with Docker, the Dragonfly repository (to build the images) a
     After=network-online.target
 
     [Service]
-    ExecStartPre=-/usr/bin/docker rm -f dragonfly-runner
-    ExecStart=/bin/sh -c 'exec /usr/bin/docker run --rm --name dragonfly-runner \
-      --user %U:%G --env-file %h/.config/dragonfly-runner/env \
-      -v /var/run/docker.sock:/var/run/docker.sock --group-add $(stat -c %%g /var/run/docker.sock) \
-      -v %h/.local/share/dragonfly-runner:%h/.local/share/dragonfly-runner \
-      dragonfly-runner runner --name runner-1 --image dragonfly-sandbox --max 2 \
-      --work-dir %h/.local/share/dragonfly-runner/runs'
-    ExecStop=/usr/bin/docker stop -t 120 dragonfly-runner
+    EnvironmentFile=%h/.config/dragonfly-runner/env
+    ExecStart=%h/.local/bin/dfly runner --name runner-1 --image dragonfly-sandbox --max 2 \
+      --work-dir %h/.local/share/dragonfly-runner/runs
+    # SIGTERM goes to dfly runner only: it stops its live runs and reports them before it exits.
+    KillMode=mixed
+    TimeoutStopSec=150
     Restart=on-failure
     RestartSec=30
 
@@ -179,6 +177,15 @@ You need a machine with Docker, the Dragonfly repository (to build the images) a
     ```
 
     To keep it running when you are signed out: `loginctl enable-linger $USER`.
+
+    **Alternative: the runner in a container.** On a machine without Node, build the runner image too (`docker build -f runner/sandbox.Dockerfile --target runner -t dragonfly-runner .`) and run it with the Docker socket. Only the runner container gets the socket; sandboxes never do. Mount its work folder at the same path inside and outside, so the sandboxes it starts can mount run folders:
+
+    ```sh
+    docker run --rm --name dragonfly-runner --user "$(id -u):$(id -g)" --env-file ~/.config/dragonfly-runner/env \
+      -v /var/run/docker.sock:/var/run/docker.sock --group-add "$(stat -c %g /var/run/docker.sock)" \
+      -v ~/.local/share/dragonfly-runner:$HOME/.local/share/dragonfly-runner \
+      dragonfly-runner runner --name runner-1 --image dragonfly-sandbox --max 2 --work-dir $HOME/.local/share/dragonfly-runner/runs
+    ```
 
 6. **Turn runs on** for a project (Setup → Agent runs): add the pool, set the never-touch paths, and start with the `fake` adapter to check the loop end to end. The fake agent edits a file, records a test and opens a change, without a model. Then switch to `claude`.
 

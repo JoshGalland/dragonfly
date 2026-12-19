@@ -6,7 +6,8 @@
 # sandbox: Node 22, git, ripgrep, dfly and Claude Code, run as an unprivileged user with nothing else. The runner
 #   starts one per run (read-only root, no capabilities, only the run's folder mounted) and uses the same image for
 #   the run's egress proxy (dfly egress-proxy).
-# runner: dfly and the Docker CLI, for running `dfly runner` in a container that is given the Docker socket. Only the
+# runner (optional, for machines without Node): dfly and the Docker CLI, for running `dfly runner` in a container that
+#   is given the Docker socket. Usually dfly runner runs on the host instead. Only the
 #   runner gets the socket; sandboxes never do.
 FROM node:22.24.0-bookworm AS build
 WORKDIR /app
