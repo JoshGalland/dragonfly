@@ -116,8 +116,21 @@ export interface Waiting {
   feedback: { key: string; project: string; summary: string; status: Status; as: 'reporter' | 'handler'; since: string }[];
   reviews: { key: string; project: string; summary: string; status: Status; note: string; requested_by: string; requested_at: string }[];
   mentions: { id: number; channel: string; parent_id: number | null; author: string; body: string; created_at: string }[];
-  counts: { signoffs: number; feedback: number; reviews: number; mentions: number };
+  /** Failed agent runs that need a person (0.15.0). */
+  runs?: WaitingRun[];
+  counts: { signoffs: number; feedback: number; reviews: number; mentions: number; runs?: number };
   total: number;
+}
+export interface WaitingRun {
+  key: string;
+  project: string;
+  summary: string;
+  status: Status;
+  run: number;
+  state: RunState;
+  reason: string | null;
+  detail: string | null;
+  finished_at: string;
 }
 export interface Note {
   id: number;
@@ -761,4 +774,191 @@ export const git = {
   retry: (name: string, id: number) => api.post<{ connection: string; deliveries: GitDelivery[] }>(`/git/connections/${enc(name)}/deliveries/${id}/retry`),
   identities: () => api.get<{ identities: GitIdentity[] }>('/git/identities'),
   setIdentity: (body: { username: string; connection?: string; login: string | null }) => api.put<{ identities: GitIdentity[] }>('/git/identities', body),
+};
+
+// ------------------------------------------------------------------ agent runs (/runs, 0.15.0)
+
+export const RUN_STATES = ['queued', 'starting', 'running', 'succeeded', 'failed', 'cancelled', 'timed_out'] as const;
+export const LIVE_RUN_STATES: readonly RunState[] = ['queued', 'starting', 'running'];
+export const RUN_ADAPTERS = ['claude', 'fake'] as const;
+export type RunState = (typeof RUN_STATES)[number];
+export type RunPhase = 'context' | 'act' | 'verify' | 'finishing';
+export type RunOutcome = 'review_requested' | 'change_opened' | 'released' | 'dispatched' | 'none';
+export type RunTrigger = 'manual' | 'assigner' | 'schedule';
+export type RunJob = 'work' | 'dispatch';
+export type LogStream = 'runner' | 'agent' | 'stderr' | 'egress';
+
+export interface RunUsage {
+  cost_usd?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+  turns?: number;
+  tool_calls?: number;
+  egress_refused?: number;
+}
+export interface Run {
+  id: number;
+  public_id: string;
+  project: string;
+  issue: { key: string; summary: string; status: Status } | null;
+  job: RunJob;
+  adapter: string;
+  model: string | null;
+  state: RunState;
+  live: boolean;
+  phase: RunPhase | null;
+  reason: string | null;
+  reason_detail: string | null;
+  outcome: RunOutcome | null;
+  trigger: RunTrigger;
+  started_by: string | null;
+  started_by_kind: 'human' | 'agent' | null;
+  request_reason: string;
+  agent: string | null;
+  runner: string | null;
+  attempt: number;
+  branch: string | null;
+  change: { id: number; url: string; state: ChangeState } | null;
+  budget: { max_minutes: number | null; max_usd: number | null };
+  usage: RunUsage;
+  cost_usd: number | null;
+  cost_aud: number | null;
+  exit_code: number | null;
+  summary: string | null;
+  log_bytes: number;
+  log_truncated: boolean;
+  cancel_requested: boolean;
+  cancel_requested_by: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  deadline_at: string | null;
+  last_heartbeat_at: string | null;
+  elapsed_seconds: number;
+  can: { stop: boolean; log: boolean };
+}
+export interface RunLogLine {
+  at: string | null;
+  stream: LogStream;
+  text: string;
+}
+export interface RunLogPage {
+  run: number;
+  lines: RunLogLine[];
+  next_offset: number;
+  size: number;
+  truncated: boolean;
+  done: boolean;
+  state: RunState;
+}
+export interface RunRefusal {
+  code: string;
+  message: string;
+}
+export interface IssueRuns {
+  issue: string;
+  runs: Run[];
+  eligible: { ok: boolean; reasons: RunRefusal[] };
+  can_start: boolean;
+  /** Why the signed-in user may not start runs here (null: they may). */
+  start_refused: string | null;
+  enabled: boolean;
+  adapters: string[];
+  max_minutes: number;
+  paused: boolean;
+}
+export interface RunnerSettings {
+  enabled: boolean;
+  adapters: string[];
+  model: string | null;
+  pool: string[];
+  start_runs: string[];
+  assigner: { username: string | null; enabled: boolean; every_minutes: number; model: string | null };
+  eligible: {
+    require_ready: boolean;
+    tags: string[];
+    exclude_tags: string[];
+    severities: string[];
+    categories: string[];
+    agent_reports_need_tag: string | null;
+  };
+  max_concurrent: number;
+  max_runs_per_day: number;
+  max_minutes: number;
+  max_attempts: number;
+  max_usd: number | null;
+  never_touch: string[];
+  allowed_tools: string[] | null;
+  egress: string[];
+  image: string | null;
+}
+export interface RunnerPerson {
+  username: string;
+  exists: boolean;
+  kind: 'human' | 'agent' | null;
+  role: string | null;
+  busy: boolean;
+}
+export interface ProjectRunner {
+  project: string;
+  settings: RunnerSettings;
+  pool: RunnerPerson[];
+  start_runs: RunnerPerson[];
+  today: number;
+  can_edit: boolean;
+  can_start: boolean;
+  warnings: string[];
+}
+export type RunnerSettingsPatch = Partial<Omit<RunnerSettings, 'assigner' | 'eligible'>> & {
+  assigner?: Partial<RunnerSettings['assigner']>;
+  eligible?: Partial<RunnerSettings['eligible']>;
+};
+export interface RunnerInfo {
+  name: string;
+  version: string | null;
+  adapters: string[];
+  max: number;
+  executor: string | null;
+  state: string;
+  last_seen_at: string | null;
+  up: boolean;
+  live: number;
+}
+export interface GlobalRunner {
+  paused: boolean;
+  max_concurrent: number;
+  time_zone: string;
+  aud_per_usd: number;
+  live: number;
+  queued: number;
+  runners: RunnerInfo[];
+  can_edit: boolean;
+}
+export interface RunsQuery {
+  project?: string;
+  issue?: string;
+  state?: RunState;
+  live?: boolean;
+  job?: RunJob;
+  limit?: number;
+  before?: number;
+}
+
+/** Agent run calls. Paths follow the server's route table (src/http.ts, tag runs). */
+export const runs = {
+  list: (q: RunsQuery = {}) => api.get<{ runs: Run[]; next_before: number | null; paused: boolean }>('/runs', { ...q }),
+  get: (id: number | string) => api.get<{ run: Run }>(`/runs/${enc(String(id))}`),
+  log: (id: number | string, offset = 0) => api.get<RunLogPage>(`/runs/${enc(String(id))}/log`, { offset }),
+  context: (id: number | string) => api.get<{ run: number; context: string | null }>(`/runs/${enc(String(id))}/context`),
+  cancel: (id: number | string, note?: string) => api.post<{ run: Run }>(`/runs/${enc(String(id))}/cancel`, note ? { note } : {}),
+  forIssue: (key: string) => api.get<IssueRuns>(`/issues/${enc(key)}/runs`),
+  start: (key: string, body: { reason?: string; adapter?: string; model?: string; minutes?: number }) => api.post<Run>(`/issues/${enc(key)}/runs`, body),
+  project: (key: string) => api.get<ProjectRunner>(`/projects/${enc(key)}/runner`),
+  updateProject: (key: string, body: RunnerSettingsPatch) => api.patch<ProjectRunner>(`/projects/${enc(key)}/runner`, body),
+  dispatch: (key: string) => api.post<{ run: Run }>(`/projects/${enc(key)}/runner/dispatch`),
+  global: () => api.get<GlobalRunner>('/runner/settings'),
+  updateGlobal: (body: { paused?: boolean; stop_all?: boolean; max_concurrent?: number; time_zone?: string; aud_per_usd?: number }) =>
+    api.patch<GlobalRunner & { stopped: number[] }>('/runner/settings', body),
 };

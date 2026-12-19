@@ -35,6 +35,53 @@ export interface Loop {
   signals: { notes: number; code: boolean; test_runs: number };
   last_activity_at: string | null;
   stale: boolean;
+  /** The live agent run behind this claim (0.15.0), when the claim belongs to one. */
+  run?: LoopRun | null;
+}
+export interface LoopRun {
+  id: number;
+  adapter: string;
+  state: string;
+  phase: string | null;
+  elapsed_seconds: number;
+  cost_usd: number | null;
+  cost_aud: number | null;
+  started_by: string | null;
+  started_by_kind: 'human' | 'agent' | null;
+  trigger: string;
+  /** Why it was started (the starter's one line). */
+  reason: string;
+  deadline_at: string | null;
+  cancel_requested: boolean;
+  log_url: string;
+}
+/** A run in the runner panel's queue or running list (the run DTO, the parts the Factory uses). */
+export interface FactoryRun {
+  id: number;
+  issue: { key: string; summary: string; status: string } | null;
+  job: 'work' | 'dispatch';
+  state: string;
+  phase: string | null;
+  trigger: string;
+  started_by: string | null;
+  request_reason: string;
+  agent: string | null;
+  runner: string | null;
+  created_at: string;
+  started_at: string | null;
+  elapsed_seconds: number;
+  cancel_requested: boolean;
+}
+/** The agent runner part of the Act stage (0.15.0); older servers send a bare not-built Part. */
+export interface RunnerPart extends Part {
+  paused?: boolean;
+  enabled?: boolean;
+  runners?: { name: string; last_seen_at: string | null; up: boolean; live: number; max: number; version: string | null }[];
+  max_concurrent?: number;
+  queued?: FactoryRun[];
+  running?: FactoryRun[];
+  today?: { runs: number; limit: number; succeeded: number; failed: number; cost_usd: number; cost_aud: number };
+  assigner?: { username: string; enabled: boolean; every_minutes: number; last_dispatch_at: string | null } | null;
 }
 /** An issue's Definition of Done check in brief (null when the project's Definition of Done is off). */
 export interface DoneBrief {
@@ -99,7 +146,7 @@ export interface FactoryState {
     lapsed: { issue: { key: string; summary: string }; holder: string; holder_kind: string; expired_at: string }[];
     wip: { status: string; count: number; limit: number; full: boolean; over: boolean }[];
     wip_mode: 'warn' | 'enforce';
-    runner: Part;
+    runner: RunnerPart;
   };
   review: Part & {
     items: {

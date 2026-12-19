@@ -1,8 +1,9 @@
 import { For, Show, onMount, type JSX } from 'solid-js';
 import { A } from '@solidjs/router';
-import { AtSign, ChevronRight, CircleHelp, Inbox, ScanEye, ShieldCheck } from 'lucide-solid';
+import { AtSign, Bot, ChevronRight, CircleHelp, Inbox, ScanEye, ShieldCheck } from 'lucide-solid';
 import { messageLink } from '../lib/chat';
 import { ago, dateTime, plural } from '../lib/format';
+import { runReasonText, runStateText } from '../lib/runs';
 import { now } from '../lib/store';
 import { waiting } from '../lib/waiting';
 import { EmptyState, ErrorBox, Group, PageHeader, Skeleton } from '../components/ui';
@@ -50,7 +51,7 @@ export function WaitingPage() {
                   <EmptyState
                     icon={<Inbox class="size-7" aria-hidden="true" />}
                     title="Nothing is waiting on you"
-                    body="Sign-offs you can approve, questions on issues you reported or handle, reviews in projects you manage, and @mentions show up here."
+                    body="Sign-offs you can approve, questions on issues you reported or handle, reviews in projects you manage, agent runs that need a person, and @mentions show up here."
                   />
                 </Group>
               }
@@ -97,6 +98,22 @@ export function WaitingPage() {
                         meta={`${r.requested_by} asked for review`}
                         note={r.note}
                         at={r.requested_at}
+                      />
+                    )}
+                  </For>
+                </Group>
+              </Show>
+              <Show when={d().runs?.length}>
+                <Group title="Runs that need you" footer="Agent runs that failed or ran out of time on an open issue (tagged runner-failed): look at the run, then retry or take it over.">
+                  <For each={d().runs ?? []}>
+                    {(r) => (
+                      <Item
+                        href={`/runs/${r.run}`}
+                        icon={<Bot class="size-4.5" />}
+                        title={<>{key(r.key)} {r.summary}</>}
+                        meta={`Run ${r.run} ${runStateText(r.state).toLowerCase()}${r.reason && r.reason !== r.state ? `: ${runReasonText(r.reason)}` : ''}`}
+                        note={r.detail ?? undefined}
+                        at={r.finished_at}
                       />
                     )}
                   </For>

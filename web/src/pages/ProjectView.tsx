@@ -1,6 +1,7 @@
 import { For, Show, createResource, createSignal, type JSX } from 'solid-js';
 import { GitHubSettings } from '../components/GitHubSettings';
 import { ProjectRepos } from '../components/git/ProjectRepos';
+import { RunnerSettings } from '../components/runs/RunnerSettings';
 import { A, useParams, useSearchParams } from '@solidjs/router';
 import { ChevronLeft, ChevronRight, Pencil, Plus, Rocket, Sparkles } from 'lucide-solid';
 import {
@@ -361,6 +362,7 @@ function Setup(props: { project: Project; onChange: (p: Partial<Project>) => voi
           </Show>
         </Group>
         <ProjectRepos project={props.project} manager={manager()} />
+        <RunnerSettings project={props.project} />
       </div>
 
       <div class="flex flex-col gap-6">

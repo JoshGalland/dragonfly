@@ -1,6 +1,6 @@
 import { For, Show, onMount, type ParentProps } from 'solid-js';
 import { A, useLocation } from '@solidjs/router';
-import { Activity, BookOpen, Factory as FactoryIcon, FolderKanban, GitPullRequest, Inbox, LayoutList, MessagesSquare, Plus, Sparkles, SquareKanban, UserRound } from 'lucide-solid';
+import { Activity, BookOpen, Bot, Factory as FactoryIcon, FolderKanban, GitPullRequest, Inbox, LayoutList, MessagesSquare, Plus, Sparkles, SquareKanban, UserRound } from 'lucide-solid';
 import { store } from '../lib/store';
 import { chat } from '../lib/chatStore';
 import { waiting } from '../lib/waiting';
@@ -12,6 +12,8 @@ const NAV = [
   { href: '/board', label: 'Board', icon: SquareKanban, match: (p: string) => p.startsWith('/board') },
   // Phones reach the Factory view from the Board (the tab bar is full).
   { href: '/factory', label: 'Factory', icon: FactoryIcon, match: (p: string) => p.startsWith('/factory'), desktopOnly: true },
+  // Phones reach Runs from an issue's Agent runs section and the Factory (the tab bar is full).
+  { href: '/runs', label: 'Runs', icon: Bot, match: (p: string) => p.startsWith('/runs'), desktopOnly: true },
   // Phones reach Git from the Board (the tab bar is full).
   { href: '/git', label: 'Git', icon: GitPullRequest, match: (p: string) => p.startsWith('/git'), desktopOnly: true },
   { href: '/chat', label: 'Chat', icon: MessagesSquare, match: (p: string) => p.startsWith('/chat'), badge: true },

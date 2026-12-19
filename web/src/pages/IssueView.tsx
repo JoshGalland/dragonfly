@@ -26,6 +26,8 @@ import { Occurrences } from '../components/IssueRow';
 import { IssueTests, testEventText } from '../components/IssueTests';
 import { IssueDocs } from '../components/IssueDocs';
 import { IssueCode } from '../components/git/IssueCode';
+import { IssueRuns } from '../components/runs/IssueRuns';
+import { runEventText } from '../lib/runs';
 import { DiscussInChat, MentionedInChat } from '../components/IssueChat';
 import { safe } from '../lib/resource';
 
@@ -251,6 +253,7 @@ export function IssueView() {
                     <Show when={it().code}>
                       <IssueCode issue={it()} />
                     </Show>
+                    <IssueRuns issue={it()} />
                     <IssueDocs issue={it()} />
                     <Timeline issue={it()} onAdded={refetch} />
                     <MentionedInChat issueKey={it().key} />
@@ -1065,7 +1068,7 @@ function describeEvent(e: IssueDetail['history'][number]): string {
     case 'check_failed':
       return `saw a failing check${e.data?.check ? ` (${e.data.check})` : ''}`;
     default:
-      return testEventText(e) ?? label(e.type).toLowerCase();
+      return testEventText(e) ?? runEventText(e) ?? label(e.type).toLowerCase();
   }
 }
 

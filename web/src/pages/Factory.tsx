@@ -1,7 +1,7 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
 import { A, useSearchParams } from '@solidjs/router';
 import {
-  Brain, CircleAlert, CircleCheck, CircleX, Construction, ExternalLink, GitBranch, GitMerge, GitPullRequest, Inbox, Loader, Pause, Play, PlugZap, RefreshCw,
+  Bot, Brain, CircleAlert, CircleCheck, CirclePause, CircleX, Construction, ExternalLink, GitBranch, GitMerge, GitPullRequest, Inbox, Loader, Pause, Play, PlugZap, RefreshCw,
   Rocket, ShieldCheck, Upload, UsersRound,
 } from 'lucide-solid';
 import { api, enc } from '../lib/api';
@@ -10,8 +10,9 @@ import { now, store } from '../lib/store';
 import { chat } from '../lib/chatStore';
 import {
   CHECK_TEXT, DETAIL_TEXT, PART_LABEL, PHASES, PHASE_HELP, REVIEW_TEXT, STAGE_TEXT, doneText, widthClass, type DoneBrief, type FactoryState, type Loop, type Part,
-  type Phase, type ShipItem, type ShipStage, type SignoffPart,
+  type FactoryRun, type LoopRun, type Phase, type RunnerPart, type ShipItem, type ShipStage, type SignoffPart,
 } from '../lib/factory';
+import { createTicker, duration, money, runStateText } from '../lib/runs';
 import { Avatar, Button, EmptyState, ErrorBox, PageHeader, Segmented, SelectChip, Skeleton, cx } from '../components/ui';
 
 const POLL_MS = 15_000;
@@ -442,7 +443,7 @@ function Act(props: { s: FactoryState }) {
         }
       >
         <ul class={cx('grid grid-cols-1 gap-3 sm:grid-cols-2', a().loops.length >= 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3')} aria-label="Active claims">
-          <For each={a().loops}>{(l) => <LoopCard l={l} />}</For>
+          <For each={a().loops}>{(l) => <LoopCard l={l} at={props.s.generated_at} />}</For>
         </ul>
       </Show>
       <div class="mt-3 flex flex-col gap-2">
@@ -481,7 +482,9 @@ function Act(props: { s: FactoryState }) {
             </For>
           </div>
         </Show>
-        <Missing part={a().runner} title="Agent runner" />
+        <Show when={Array.isArray(a().runner.runners)} fallback={<Missing part={a().runner} title="Agent runner" />}>
+          <RunnerPanel r={a().runner} project={props.s.project.key} at={props.s.generated_at} />
+        </Show>
       </div>
     </section>
   );
@@ -533,7 +536,7 @@ function LoopRing(props: { phase: Phase; progress: number; class?: string }) {
   );
 }
 
-function LoopCard(props: { l: Loop }) {
+function LoopCard(props: { l: Loop; at: string }) {
   const l = () => props.l;
   const review = () => l().job === 'review';
   return (
@@ -555,6 +558,7 @@ function LoopCard(props: { l: Loop }) {
             {l().holder} · {review() ? 'reviewing' : 'working'} · {timeLeft(l().expires_at, now())}
           </span>
         </p>
+        <Show when={l().run}>{(run) => <LoopRunBadge run={run()} at={props.at} />}</Show>
         <p class={cx('font-mono text-[13px] font-semibold', review() ? 'text-orange-700 dark:text-orange-300' : 'text-accent-text')} title={PHASE_HELP[l().phase]}>
           <span class="sr-only">Phase: </span>
           {l().phase}
@@ -1012,6 +1016,176 @@ function HealingLoop(props: { s: FactoryState }) {
   );
 }
 
+/** Seconds a run has been going, from the Factory's snapshot plus the time since it was taken. */
+function liveSeconds(elapsed: number, at: string, nowMs: number): number {
+  const t = new Date(at).getTime();
+  return elapsed + (Number.isFinite(t) ? Math.max(0, Math.round((nowMs - t) / 1000)) : 0);
+}
+
+const starter = (r: { trigger: string; started_by: string | null }) =>
+  r.trigger === 'schedule' ? 'the schedule' : r.trigger === 'assigner' ? `${r.started_by ?? 'the assigner'} (assigner)` : (r.started_by ?? 'someone');
+
+/** A loop that is an agent run: a robot badge linking to the run, with its phase, time, cost and who started it and why. */
+function LoopRunBadge(props: { run: LoopRun; at: string }) {
+  const r = () => props.run;
+  const tick = createTicker(1000);
+  const cost = () => money(r().cost_aud, r().cost_usd);
+  return (
+    <div class="flex min-w-0 flex-col gap-0.5 sm:items-center" data-loop-run={r().id}>
+      <A
+        href={r().log_url || `/runs/${r().id}`}
+        class="inline-flex min-h-6 max-w-full items-center gap-1 self-start rounded-xl bg-violet-50 px-2 py-0.5 text-[12px] font-medium text-violet-800 hover:underline sm:self-center dark:bg-violet-400/15 dark:text-violet-200"
+        title={`Run ${r().id} (${r().adapter}): open its live log`}
+      >
+        <Bot class="size-3.5 shrink-0" aria-hidden="true" />
+        <span class="min-w-0">
+          Run {r().id}
+          {r().phase ? ` · ${r().phase}` : ''} · <span class="tabular-nums">{duration(r().state === 'queued' ? 0 : liveSeconds(r().elapsed_seconds, props.at, tick()))}</span>
+          {cost() ? ` · ${cost()}` : ''}
+        </span>
+      </A>
+      <Show when={r().cancel_requested}>
+        <span class="text-[12px] font-medium text-rose-700 dark:text-rose-300">Stopping</span>
+      </Show>
+      <p class="line-clamp-2 text-[12px] text-ink-3">
+        Started by {starter(r())}
+        {r().reason ? `: “${r().reason}”` : ''}
+      </p>
+    </div>
+  );
+}
+
+/** The agent runner: live or offline (and why), paused, runners, the queue, today's runs and spend, the assigner. */
+function RunnerPanel(props: { r: RunnerPart; project: string; at: string }) {
+  const r = () => props.r;
+  const t = () => r().today;
+  const queued = () => r().queued ?? [];
+  const running = () => r().running ?? [];
+  const offline = () => r().status !== 'live';
+  return (
+    <div
+      data-part-status={r().status}
+      data-testid="runner-panel"
+      class={cx('rounded-xl px-3 py-2.5 text-[13px] ring-1', offline() ? 'border border-dashed border-line-strong bg-fill/50 text-ink-3 ring-transparent' : 'bg-surface ring-line')}
+    >
+      <div class="flex flex-wrap items-center gap-1.5">
+        <Show when={offline()} fallback={<Bot class="size-4 shrink-0 text-accent-text" aria-hidden="true" />}>
+          <PlugZap class="size-4 shrink-0" aria-hidden="true" />
+        </Show>
+        <span
+          class={cx(
+            'inline-flex h-5 items-center rounded-full px-1.5 font-mono text-[10.5px] font-semibold tracking-wider uppercase',
+            offline() ? 'bg-fill-strong text-ink-2' : 'bg-emerald-50 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-300',
+          )}
+        >
+          {PART_LABEL[r().status]}
+        </span>
+        <Show when={r().paused}>
+          <span class="inline-flex h-5 items-center gap-1 rounded-full bg-amber-50 px-1.5 font-mono text-[10.5px] font-semibold tracking-wider text-amber-800 uppercase dark:bg-amber-400/15 dark:text-amber-300">
+            <CirclePause class="size-3" aria-hidden="true" /> Paused
+          </span>
+        </Show>
+        <span class="font-medium text-ink-2">Agent runner</span>
+        <A href={`/runs?project=${encodeURIComponent(props.project)}`} class="ml-auto text-accent-text hover:underline">
+          All runs
+        </A>
+      </div>
+      <Show when={r().reason}>
+        <p class="mt-1">{r().reason}</p>
+      </Show>
+      <Show when={r().enabled === false}>
+        <p class="mt-1 text-ink-3">Runs are off in {props.project}: a project manager turns them on under Setup → Agent runs.</p>
+      </Show>
+      <div class="mt-1.5 flex flex-col gap-1 text-ink-2">
+        <Show when={(r().runners ?? []).length}>
+          <p class="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span class="text-ink-3">Runners</span>
+            <For each={r().runners}>
+              {(x) => (
+                <span class="inline-flex items-center gap-1" title={x.last_seen_at ? `Last seen ${dateTime(x.last_seen_at)}` : 'Never seen'}>
+                  <span class={cx('size-1.5 rounded-full', x.up ? 'bg-emerald-500' : 'bg-zinc-400')} aria-hidden="true" />
+                  <span class="font-medium">{x.name}</span>
+                  <span class="text-ink-3">
+                    {x.up ? `${x.live}/${x.max} running` : `down, last seen ${x.last_seen_at ? ago(x.last_seen_at, now()) : 'never'}`}
+                  </span>
+                </span>
+              )}
+            </For>
+            <Show when={r().max_concurrent}>
+              <span class="text-ink-3">· {r().max_concurrent} at once overall</span>
+            </Show>
+          </p>
+        </Show>
+        <Show when={t()}>
+          {(d) => (
+            <p>
+              <span class="text-ink-3">Today</span> <span class="tabular-nums">{d().runs} of {d().limit} runs</span> · {d().succeeded} succeeded · {d().failed} failed ·{' '}
+              {money(d().cost_aud, d().cost_usd) || 'A$0.00'}
+            </p>
+          )}
+        </Show>
+        <Show when={r().assigner}>
+          {(a) => (
+            <p>
+              <span class="text-ink-3">Assigner</span> {a().username} · {a().enabled ? `every ${a().every_minutes} min` : 'off'}
+              {a().last_dispatch_at ? ` · last ran ${ago(a().last_dispatch_at, now())}` : ' · not run yet'}
+            </p>
+          )}
+        </Show>
+        <Show when={running().some((x) => x.job === 'dispatch')}>
+          <p>
+            <span class="text-ink-3">Running</span>{' '}
+            <For each={running().filter((x) => x.job === 'dispatch')}>
+              {(x) => (
+                <A href={`/runs/${x.id}`} class="text-accent-text hover:underline">
+                  assigner (run {x.id})
+                </A>
+              )}
+            </For>
+          </p>
+        </Show>
+        <Show when={queued().length}>
+          <div>
+            <span class="text-ink-3">Queued ({queued().length})</span>
+            <ul class="mt-0.5 flex flex-col gap-0.5">
+              <For each={queued()}>{(q) => <QueuedRun q={q} />}</For>
+            </ul>
+          </div>
+        </Show>
+      </div>
+    </div>
+  );
+}
+
+function QueuedRun(props: { q: FactoryRun }) {
+  const q = () => props.q;
+  return (
+    <li class="min-w-0 truncate">
+      <A href={`/runs/${q().id}`} class="font-mono font-medium text-accent-text hover:underline">
+        {q().issue?.key ?? `run ${q().id}`}
+      </A>{' '}
+      <span class="text-ink-3">
+        {q().job === 'dispatch' ? 'assigner' : ''} by {starter(q())}
+        {q().request_reason ? `: “${q().request_reason}”` : ''} · {ago(q().created_at, now())}
+      </span>
+    </li>
+  );
+}
+
+/** One line on the runner for the table version. */
+function runnerLine(r: RunnerPart): string {
+  if (!Array.isArray(r.runners)) return '';
+  const bits = [
+    r.paused ? 'paused' : 'running',
+    r.enabled === false ? 'runs off in this project' : '',
+    r.runners.length ? `runners: ${r.runners.map((x) => `${x.name} ${x.up ? `up (${x.live}/${x.max})` : 'down'}`).join(', ')}` : 'no runner registered',
+    r.today ? `today ${r.today.runs} of ${r.today.limit} runs, ${r.today.succeeded} succeeded, ${r.today.failed} failed, ${money(r.today.cost_aud, r.today.cost_usd) || 'A$0.00'}` : '',
+    `queued: ${(r.queued ?? []).map((q) => `${q.issue?.key ?? `run ${q.id}`} by ${starter(q)}${q.request_reason ? ` (“${q.request_reason}”)` : ''}`).join(', ') || 'none'}`,
+    r.assigner ? `assigner ${r.assigner.username}, ${r.assigner.enabled ? `every ${r.assigner.every_minutes} min` : 'off'}${r.assigner.last_dispatch_at ? `, last ran ${dateTime(r.assigner.last_dispatch_at)}` : ''}` : 'no assigner',
+  ].filter(Boolean);
+  return bits.join('; ');
+}
+
 // ---------------------------------------------------------------- the table version (text alternative)
 
 function Status(props: { part: Part }) {
@@ -1094,10 +1268,11 @@ function FactoryTable(props: { s: FactoryState }) {
               <th class={th} scope="col">Job</th>
               <th class={th} scope="col">Phase</th>
               <th class={th} scope="col">Lease</th>
+              <th class={th} scope="col">Agent run</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-line">
-            <For each={s().act.loops} fallback={<tr><td class={td} colspan="5">No active claims.</td></tr>}>
+            <For each={s().act.loops} fallback={<tr><td class={td} colspan="6">No active claims.</td></tr>}>
               {(l) => (
                 <tr>
                   <td class={td}><Key k={l.issue.key} /> {l.issue.summary}</td>
@@ -1105,6 +1280,22 @@ function FactoryTable(props: { s: FactoryState }) {
                   <td class={td}>{l.job}</td>
                   <td class={td}>{l.phase}{l.stale ? ' (stale)' : ''}</td>
                   <td class={td}>{timeLeft(l.expires_at, now())}</td>
+                  <td class={td}>
+                    <Show when={l.run} fallback="None">
+                      {(r) => (
+                        <>
+                          <A href={`/runs/${r().id}`} class="font-medium text-accent-text hover:underline">
+                            Run {r().id}
+                          </A>{' '}
+                          {runStateText(r().state).toLowerCase()}
+                          {r().phase ? `, ${r().phase}` : ''}, {duration(r().elapsed_seconds)}
+                          {money(r().cost_aud, r().cost_usd) ? `, ${money(r().cost_aud, r().cost_usd)}` : ''}
+                          {r().cancel_requested ? ', stopping' : ''}; started by {starter(r())}
+                          {r().reason ? ` (“${r().reason}”)` : ''}
+                        </>
+                      )}
+                    </Show>
+                  </td>
                 </tr>
               )}
             </For>
@@ -1112,6 +1303,7 @@ function FactoryTable(props: { s: FactoryState }) {
         </table>
         <p class="px-4 py-3 text-[13px] text-ink-3">
           Lapsed claims: {s().act.lapsed.map((l) => `${l.issue.key} (${l.holder})`).join(', ') || 'none'}. WIP: {s().act.wip.map((w) => `${label(w.status)} ${w.count}/${w.limit}`).join(', ') || 'no limits'}. Agent runner: <Status part={s().act.runner} />
+          {runnerLine(s().act.runner) ? ` (${runnerLine(s().act.runner)})` : ''}
         </p>
       </Section>
       <Section title="Review gate" part={s().review}>

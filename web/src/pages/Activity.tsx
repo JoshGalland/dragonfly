@@ -7,6 +7,7 @@ import { isAgent, now, store } from '../lib/store';
 import { Avatar, Button, EmptyState, ErrorBox, Group, PageHeader, SelectChip, Skeleton, Spinner } from '../components/ui';
 import { testEventText } from '../components/IssueTests';
 import { createFeedPoller, prependNew } from '../lib/feed';
+import { runEventText } from '../lib/runs';
 
 interface Page {
   events: DfEvent[];
@@ -63,7 +64,7 @@ function sentence(e: DfEvent): string {
           ? e.new === 'enforce' ? 'made full columns refuse agents' : 'made full columns only warn'
           : e.new === 'true' ? 'made next_issue hand out only Ready issues' : 'turned off the Ready gate';
     default:
-      return testEventText(e) ?? label(e.type).toLowerCase();
+      return testEventText(e) ?? runEventText(e) ?? label(e.type).toLowerCase();
   }
 }
 
