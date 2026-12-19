@@ -345,7 +345,7 @@ Results come best match first (ranked with BM25; matches in the summary count mo
 
 To keep up, poll with `?after=` oldest first and repeat with the new `next_after` while a page comes back full: polling newest first with `after` and a `limit` skips events whenever more than `limit` arrived since the last poll.
 
-A `linked` event names the other ticket (`new` is `"<link type> <KEY>"`, and `data.issue` its key) only to readers who can see that ticket's project; anyone else gets `"<link type> an issue you can't see"` and `data.issue: null`.
+A `linked` event names the other ticket (`new` is `"<link type> <KEY>"`, and `data.issue` its key) only to readers who can see that ticket's project; anyone else gets `"<link type> a ticket you can't see"` and `data.issue: null`.
 
 ## Examples
 

@@ -185,7 +185,7 @@ describe('the runner protocol', () => {
     expect((await asRun('GET', '/me')).body.username).toBe('run-1');
     expect((await asRun('GET', '/me')).body.projects).toEqual([{ key: 'YT', role: 'developer' }]);
     expect((await asRun('GET', '/projects/OT')).status).toBe(404);
-    expect((await asRun('POST', `/issues/${other}/claim`, {})).body.error.message).toContain("only the run's own issue");
+    expect((await asRun('POST', `/issues/${other}/claim`, {})).body.error.message).toContain("only the run's own ticket");
     expect((await asRun('POST', '/issues/next', {})).status).toBe(403);
     expect((await asRun('POST', '/tokens', { name: 'x' })).status).toBe(403);
     expect((await asRun('PATCH', '/projects/YT', { description: 'x' })).status).toBe(403);

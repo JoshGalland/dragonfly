@@ -267,7 +267,7 @@ export class RunService {
       if (!u) out.push(`start_runs user ${n} doesn't exist.`);
       else if (u.kind !== 'agent') out.push(`start_runs is for agent users (${n} is a person; people with developer or above can start runs anyway).`);
       else if (this.memberRole(u.id, p.id) >= ROLES.developer) out.push(`${n} has the developer role or above, so outside its runs it could code. Give it updater: it only needs to read, comment and tag.`);
-      else if (this.memberRole(u.id, p.id) < ROLES.reporter) out.push(`${n} needs a role on ${p.key} (updater) to read issues and comment.`);
+      else if (this.memberRole(u.id, p.id) < ROLES.reporter) out.push(`${n} needs a role on ${p.key} (updater) to read tickets and comment.`);
     }
     if (s.assigner.enabled && !s.assigner.username) out.push('The assigner is on but no agent user is set.');
     if (s.enabled && !s.pool.length) out.push('Runs are on but the pool is empty: add agent users runs can act as.');
@@ -418,7 +418,7 @@ export class RunService {
     else if (status === 'feedback') add('FEEDBACK', 'It is waiting on a person (feedback)');
     if (s.eligible.require_ready) {
       if (!String(row.acceptance_criteria ?? '').trim()) add('NOT_READY', 'No acceptance criteria');
-      if ((row.open_blockers ?? 0) > 0) add('BLOCKED', 'Blocked by an open issue');
+      if ((row.open_blockers ?? 0) > 0) add('BLOCKED', 'Blocked by an open ticket');
     }
     const tags = (JSON.parse(row.tags_json ?? '[]') as string[]).map((t) => t.toLowerCase());
     const excluded = s.eligible.exclude_tags.filter((t) => tags.includes(t.toLowerCase()));
@@ -982,7 +982,7 @@ export class RunService {
       if (held && i.status !== 'review') {
         const why = hits.length
           ? `Run ${r.id} stopped without opening a change: it changed paths runs must not touch (${hits.slice(0, 30).join(', ')}). A person decides what happens to the branch.`
-          : `Run ${r.id} ended (${state}${reason && reason !== state ? `, ${reason}` : ''}) without handing the issue on.`;
+          : `Run ${r.id} ended (${state}${reason && reason !== state ? `, ${reason}` : ''}) without handing the ticket on.`;
         const last = input.summary?.trim() ? `\n\nThe agent's last message:\n\n${input.summary.trim().slice(0, 3000)}` : '';
         try {
           this.svc.release(agentActor, key, { note: why + last });

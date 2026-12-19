@@ -450,7 +450,7 @@ export class GitService {
           .run(p.id, c.id, remote.external_id, remote.full_name, name, remote.default_branch, remote.visibility, remote.sha_format, JSON.stringify(settings), JSON.stringify(caps), actor.id, this.ts(), this.ts()).lastInsertRowid,
       );
       this.svc.projectEvent(actor, p.id, 'repo_linked', 'repo', null, remote.full_name, { repo_id: id, name });
-      return { repo: this.repoDto(this.repoRow(actor, id)), ...(remote.empty ? { warnings: [{ code: 'REPO_EMPTY', message: `${remote.full_name} has no commits yet`, hint: 'Push a first commit to its default branch; branches for issues start from it.' }] } : {}) };
+      return { repo: this.repoDto(this.repoRow(actor, id)), ...(remote.empty ? { warnings: [{ code: 'REPO_EMPTY', message: `${remote.full_name} has no commits yet`, hint: 'Push a first commit to its default branch; branches for tickets start from it.' }] } : {}) };
     });
   }
 
@@ -1013,7 +1013,7 @@ export class GitService {
       const ap = ch.issue_id
         ? (this.db.prepare(`SELECT rv.*, u.username FROM reviews rv LEFT JOIN users u ON u.id = rv.reviewer_id WHERE rv.issue_id = ? ORDER BY rv.id DESC LIMIT 1`).get(ch.issue_id) as Row | undefined)
         : undefined;
-      if (!ch.issue_id) items.push({ rule: 'reviewed', ok: false, detail: 'Not linked to an issue, so it has no review' });
+      if (!ch.issue_id) items.push({ rule: 'reviewed', ok: false, detail: 'Not linked to a ticket, so it has no review' });
       else if (ap?.outcome === 'approved' && ap.head_sha === ch.head_sha) items.push({ rule: 'reviewed', ok: true, detail: `Approved by ${ap.username}` });
       else if (ap?.outcome === 'approved') items.push({ rule: 'reviewed', ok: false, detail: `Approved by ${ap.username} before the latest commits: needs another look` });
       else if (ap?.outcome === 'changes_requested') items.push({ rule: 'reviewed', ok: false, detail: `Changes requested by ${ap.username}` });
@@ -1099,7 +1099,7 @@ export class GitService {
     const mark = (ok: boolean | null) => (ok === true ? '✅' : ok === false ? '❌' : '⏳');
     const lines = g.items.map((i) => `- ${mark(i.ok)} ${i.detail}`);
     const issue = ch.issue_id ? (this.db.prepare('SELECT i.number, p.key FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.id = ?').get(ch.issue_id) as Row) : null;
-    return [`**${g.title}**`, '', issue ? `Issue ${issue.key}-${issue.number}.` : 'Not linked to an issue.', '', ...lines].join('\n');
+    return [`**${g.title}**`, '', issue ? `Ticket ${issue.key}-${issue.number}.` : 'Not linked to a ticket.', '', ...lines].join('\n');
   }
 
   /** Read the host's checks for the change's head into change_checks (and CI results into test runs). */
@@ -1255,7 +1255,7 @@ export class GitService {
     const tip = await prov.getBranch(this.ref(r), name).catch((e) => {
       throw this.wrap(e, 'Reading the branch');
     });
-    if (!tip) throw new DfError(409, 'NO_BRANCH', `${key} has no branch ${name} on ${r.full_name}`, `Claim the issue (it creates the branch), or push one: dfly work ${key}.`);
+    if (!tip) throw new DfError(409, 'NO_BRANCH', `${key} has no branch ${name} on ${r.full_name}`, `Claim the ticket (it creates the branch), or push one: dfly work ${key}.`);
     // A run's change must not touch the project's never-touch paths (0.15.0): refused here, so it waits on a person.
     if (actor.run) {
       const globs = this.svc.runs.neverTouch(issue.project_id);
@@ -1268,13 +1268,13 @@ export class GitService {
         }
         const hits = matchAny(files, globs);
         if (hits.length)
-          throw new DfError(409, 'NEVER_TOUCH', `${name} changes paths runs must not touch: ${hits.slice(0, 20).join(', ')}`, 'Undo those changes, or release the issue with a handoff note saying what a person needs to do.', undefined, { files: hits });
+          throw new DfError(409, 'NEVER_TOUCH', `${name} changes paths runs must not touch: ${hits.slice(0, 20).join(', ')}`, 'Undo those changes, or release the ticket with a handoff note saying what a person needs to do.', undefined, { files: hits });
       }
     }
     const crit = String(issue.acceptance_criteria ?? '').trim();
     const body =
       input.body ??
-      [`Issue: ${key}${this.opts.publicUrl ? ` (${this.opts.publicUrl}/issues/${key})` : ''}`, crit ? `\n**Acceptance criteria**\n\n${crit}` : '', '\n---\n_Opened through Dragonfly. The **Dragonfly** check shows what this change waits for._'].join('\n');
+      [`Ticket: ${key}${this.opts.publicUrl ? ` (${this.opts.publicUrl}/issues/${key})` : ''}`, crit ? `\n**Acceptance criteria**\n\n${crit}` : '', '\n---\n_Opened through Dragonfly. The **Dragonfly** check shows what this change waits for._'].join('\n');
     let rc: RemoteChange;
     try {
       rc = await prov.openChange(this.ref(r), { branch: name, target: r.default_branch, title: input.title ?? `${key}: ${issue.summary}`.slice(0, 250), body, draft: input.draft });

@@ -62,7 +62,7 @@ export const gitBranch = z
 export const AGREEMENT_MAX = 20_000;
 export const WorkingAgreement = z.object({
   instructions: text(AGREEMENT_MAX).optional().describe('How to work on this project (Markdown)'),
-  definition_of_done: text(AGREEMENT_MAX).optional().describe('What must be true before an issue counts as done, as a Markdown checklist'),
+  definition_of_done: text(AGREEMENT_MAX).optional().describe('What must be true before a ticket counts as done, as a Markdown checklist'),
   no_go_areas: text(AGREEMENT_MAX).optional().describe('What agents must not touch or do (Markdown)'),
 });
 
@@ -72,8 +72,8 @@ const DoneRuleSetting = z.union([
   z.boolean(),
   z.object({
     enabled: z.boolean().default(true),
-    tags: z.array(tagName).max(50).optional().describe('Only issues with any of these tags (with categories: either matches)'),
-    categories: z.array(name).max(50).optional().describe('Only issues in any of these categories'),
+    tags: z.array(tagName).max(50).optional().describe('Only tickets with any of these tags (with categories: either matches)'),
+    categories: z.array(name).max(50).optional().describe('Only tickets in any of these categories'),
   }),
 ]);
 export const DoneSettings = z.object({
@@ -84,11 +84,11 @@ export const DoneSettings = z.object({
   rules: z
     .partialRecord(z.enum(DONE_RULES), DoneRuleSetting)
     .optional()
-    .describe(`Rules to switch on (true, or {tags, categories} to apply only to some issues) or off (false); others are kept. Rules: ${DONE_RULES.join(', ')}`),
+    .describe(`Rules to switch on (true, or {tags, categories} to apply only to some tickets) or off (false); others are kept. Rules: ${DONE_RULES.join(', ')}`),
 });
 export const SignoffSettings = z.object({
-  tags: z.array(tagName).max(50).optional().describe("Issues with any of these tags need a person's sign-off before an agent resolves or closes them (replaces the list)"),
-  categories: z.array(name).max(50).optional().describe('The same, for issues in any of these categories (replaces the list)'),
+  tags: z.array(tagName).max(50).optional().describe("Tickets with any of these tags need a person's sign-off before an agent resolves or closes them (replaces the list)"),
+  categories: z.array(name).max(50).optional().describe('The same, for tickets in any of these categories (replaces the list)'),
 });
 
 export const UpdateProject = z.object({
@@ -100,10 +100,10 @@ export const UpdateProject = z.object({
     .enum(WIP_MODES)
     .optional()
     .describe('warn (default): moving past a limit succeeds with a warning. enforce: agents are refused (claims, next_issue, transitions into a full column); people still get only a warning, so they can move a card in an emergency'),
-  require_ready: z.boolean().optional().describe('When true, next_issue hands out only Ready issues: acceptance criteria present, no open blockers, not in feedback'),
+  require_ready: z.boolean().optional().describe('When true, next_issue hands out only Ready tickets: acceptance criteria present, no open blockers, not in feedback'),
   working_agreement: WorkingAgreement.optional().describe('Set any of the three parts; omitted parts are kept (manager)'),
   done: DoneSettings.optional().describe('Definition of Done checked by the server: mode and rules (manager)'),
-  signoff: SignoffSettings.optional().describe("Tags and categories whose issues need a person's sign-off (manager)"),
+  signoff: SignoffSettings.optional().describe("Tags and categories whose tickets need a person's sign-off (manager)"),
   github_repo: githubRepo.nullable().optional().describe('The GitHub repository the project ships from, "owner/name" (read-only use: the Factory view); null or "" removes it'),
   github_default_branch: gitBranch.nullable().optional().describe('The branch releases come from; omit or null to use the repository\'s default branch'),
 });
@@ -126,7 +126,7 @@ export const ReportIssue = z.object({
   steps: text(20000).default('').describe('Steps to reproduce'),
   expected: text(10000).default(''),
   actual: text(10000).default(''),
-  acceptance_criteria: text(20000).default('').describe('What must be true for the issue to be done, as a Markdown checklist ("- [ ] ..."). Needed for the issue to be Ready'),
+  acceptance_criteria: text(20000).default('').describe('What must be true for the ticket to be done, as a Markdown checklist ("- [ ] ..."). Needed for the ticket to be Ready'),
   environment: z.record(z.string(), z.unknown()).optional().describe('e.g. {"platform":"android","os":"16","app_version":"0.3.1","device":"Nothing Phone (2a)"}'),
   type: z
     .enum(TICKET_TYPES)
@@ -138,22 +138,22 @@ export const ReportIssue = z.object({
   category: name.optional(),
   target_version: name.optional(),
   tags: z.array(name).max(20).default([]),
-  fingerprint: z.string().trim().min(1).max(200).optional().describe('Stable identity of this defect; a repeat report adds an occurrence instead of a new issue'),
+  fingerprint: z.string().trim().min(1).max(200).optional().describe('Stable identity of this defect; a repeat report adds an occurrence instead of a new ticket'),
   error: ErrorInfo.optional().describe('Crash details; used to derive a fingerprint when none is given'),
   commit_sha: sha.optional(),
   branch: text(200).optional(),
   handler: username.optional(),
-  attachment_ids: attachmentIds.optional().describe('Files you uploaded, attached to the issue (to the occurrence note when the report is deduplicated)'),
+  attachment_ids: attachmentIds.optional().describe('Files you uploaded, attached to the ticket (to the occurrence note when the report is deduplicated)'),
 });
 
 export const UpdateIssue = z.object({
-  expected_revision: z.number().int().optional().describe('Fail with 409 if the issue changed since this revision'),
+  expected_revision: z.number().int().optional().describe('Fail with 409 if the ticket changed since this revision'),
   summary: z.string().trim().min(3).max(255).optional(),
   description: text(50000).optional(),
   steps: text(20000).optional(),
   expected: text(10000).optional(),
   actual: text(10000).optional(),
-  acceptance_criteria: text(20000).optional().describe('Markdown checklist of what must be true for the issue to be done; needed for it to be Ready'),
+  acceptance_criteria: text(20000).optional().describe('Markdown checklist of what must be true for the ticket to be done; needed for it to be Ready'),
   environment: z.record(z.string(), z.unknown()).nullable().optional(),
   type: z.enum(TICKET_TYPES).optional().describe('bug, feature, suggestion, documentation or release'),
   severity: z.enum(SEVERITIES).optional(),
@@ -171,7 +171,7 @@ export const Transition = z.object({
   status: z.enum(STATUSES).describe('Moving to review requests a review; moving out of review is a review decision (resolved approves, assigned requests changes or, for the author, withdraws)'),
   resolution: z.enum(RESOLUTIONS).optional().describe('For resolved/closed; defaults to "fixed"'),
   handler: username.optional().describe('For assigned; defaults to the current handler, then you'),
-  duplicate_of: z.string().optional().describe('Issue key; required when resolution is "duplicate"'),
+  duplicate_of: z.string().optional().describe('Ticket key; required when resolution is "duplicate"'),
   fixed_version: name.optional(),
   commit_sha: sha.optional(),
   note: text(50000).optional(),
@@ -198,7 +198,7 @@ export const TEST_OUTPUT_KEEP = 20_000;
 const testName = z.string().trim().min(1).max(200);
 
 export const RecordTest = z.object({
-  name: testName.describe('Names the test within this issue, e.g. "drops call after 30s keepalive". Reuse the same name to record another run.'),
+  name: testName.describe('Names the test within this ticket, e.g. "drops call after 30s keepalive". Reuse the same name to record another run.'),
   result: z.enum(TEST_RESULTS).describe('pass, fail or skipped'),
   kind: z.enum(TEST_KINDS).optional().describe('unit, integration, e2e or manual. A new test defaults to unit; given for an existing test, it updates it.'),
   location: z.string().trim().min(1).max(500).optional().describe('File path or test id, e.g. "test/call.test.ts > keepalive"'),
@@ -208,7 +208,7 @@ export const RecordTest = z.object({
     .union([z.string().trim().min(1).max(500), z.record(z.string(), z.unknown())])
     .refine((v) => JSON.stringify(v).length <= 5000, 'at most 5000 characters as JSON')
     .optional()
-    .describe('Where it ran: short text ("CI, node 22") or JSON like an issue environment'),
+    .describe('Where it ran: short text ("CI, node 22") or JSON like a ticket environment'),
   output: z.string().max(200_000).optional().describe(`Test output; the last ${TEST_OUTPUT_KEEP.toLocaleString('en')} characters are kept`),
 });
 
@@ -230,8 +230,8 @@ export const AddDoc = z
 
 export const Claim = z.object({
   ttl_seconds: z.number().int().min(60).max(86400).default(1800),
-  assign: z.boolean().default(true).describe('Also make you the handler and move the issue to "assigned"'),
-  repo: z.string().max(64).optional().describe("Where the project has several repos: which one the issue's branch goes in (default: the first)"),
+  assign: z.boolean().default(true).describe('Also make you the handler and move the ticket to "assigned"'),
+  repo: z.string().max(64).optional().describe("Where the project has several repos: which one the ticket's branch goes in (default: the first)"),
 });
 
 export const RequestReview = z.object({
@@ -241,7 +241,7 @@ export const RequestReview = z.object({
 
 export const SubmitReview = z
   .object({
-    verdict: z.enum(REVIEW_VERDICTS).describe('approve (the issue is resolved) or request_changes (it goes back to assigned, to its handler)'),
+    verdict: z.enum(REVIEW_VERDICTS).describe('approve (the ticket is resolved) or request_changes (it goes back to assigned, to its handler)'),
     note: text(50000).default('').describe('What you checked, or what must change; required for request_changes'),
     resolution: z.enum(RESOLUTIONS).optional().describe('For approve; defaults to "fixed"'),
     fixed_version: name.optional().describe('For approve'),
@@ -252,13 +252,13 @@ export const SubmitReview = z
   .refine((r) => r.verdict !== 'request_changes' || r.note.trim().length > 0, { message: 'say what must change', path: ['note'] });
 
 export const RequestSignoff = z.object({
-  action: z.enum(['resolve', 'close']).default('resolve').describe('What needs approving: resolving or closing the issue'),
+  action: z.enum(['resolve', 'close']).default('resolve').describe('What needs approving: resolving or closing the ticket'),
   note: text(20000).default('').describe('What to look at and why it is ready: the change, its risk, and how it was tested'),
 });
 
 export const DecideSignoff = z
   .object({
-    verdict: z.enum(SIGNOFF_VERDICTS).describe('approve (an agent may then resolve or close the issue) or decline (it may not; say why)'),
+    verdict: z.enum(SIGNOFF_VERDICTS).describe('approve (an agent may then resolve or close the ticket) or decline (it may not; say why)'),
     note: text(20000).default('').describe('Why; required to decline'),
   })
   .refine((r) => r.verdict !== 'decline' || r.note.trim().length > 0, { message: 'say why it is declined', path: ['note'] });
@@ -270,7 +270,7 @@ export const WaitingQuery = z.object({
 
 export const Release = z.object({ note: text(50000).optional().describe('Handoff note for whoever picks it up next') });
 
-export const Link = z.object({ type: z.enum(LINK_TYPES), target: z.string().describe('Issue key, e.g. YT-12') });
+export const Link = z.object({ type: z.enum(LINK_TYPES), target: z.string().describe('Ticket key, e.g. YT-12') });
 
 /**
  * Search filters as a caller sends them: nothing filled in, so a saved query's own sort, order and limit survive when
@@ -282,13 +282,13 @@ export const SearchFilters = z.object({
   status: z.array(z.enum(STATUSES)).optional(),
   open: bool.optional().describe('true = new..review, false = resolved/closed'),
   handler: z.string().optional().describe('username, "me" or "none"'),
-  handler_kind: z.enum(USER_KINDS).optional().describe('Only issues handled by a person (human) or by an agent'),
+  handler_kind: z.enum(USER_KINDS).optional().describe('Only tickets handled by a person (human) or by an agent'),
   reporter: z.string().optional().describe('username or "me"'),
   type: z.array(z.enum(TICKET_TYPES)).optional().describe('Only tickets of these types (bug, feature, suggestion, documentation, release)'),
   min_severity: z.enum(SEVERITIES).optional(),
   min_priority: z.enum(PRIORITIES).optional(),
   tag: z.string().optional(),
-  exclude_tags: z.array(z.string()).optional().describe('Skip issues carrying any of these tags, e.g. ["owner-human","needs-hands"]'),
+  exclude_tags: z.array(z.string()).optional().describe('Skip tickets carrying any of these tags, e.g. ["owner-human","needs-hands"]'),
   category: z.string().optional(),
   target_version: z.string().optional(),
   text: z
@@ -299,8 +299,8 @@ export const SearchFilters = z.object({
       'Full-text search over summary, description, steps, expected, actual, acceptance criteria and the notes you can read. Words must all match (any order); "quoted phrases" match in order; word* matches a prefix (the last word always does). Results carry match: the field, a snippet and highlight ranges. Sorted by relevance unless sort is given.',
     ),
   claimed: bool.optional(),
-  blocked: bool.optional().describe('true = only issues blocked by an open issue (a blocked_by link to one not resolved or closed), false = only issues with no such blocker'),
-  ready: bool.optional().describe('true = only Ready issues (acceptance criteria present, no open blockers, not in feedback); false = only issues that are not Ready. Each issue says why in ready.reasons'),
+  blocked: bool.optional().describe('true = only tickets blocked by an open ticket (a blocked_by link to one not resolved or closed), false = only tickets with no such blocker'),
+  ready: bool.optional().describe('true = only Ready tickets (acceptance criteria present, no open blockers, not in feedback); false = only tickets that are not Ready. Each ticket says why in ready.reasons'),
   fingerprint: z.string().optional(),
   updated_since: z.string().datetime({ offset: true }).optional(),
   sort: z
@@ -326,12 +326,12 @@ export const SavedSearch = SearchFilters.omit({ saved: true }).strict();
 export const NextIssue = SearchQuery.pick({
   project: true, include_subprojects: true, type: true, min_severity: true, min_priority: true, tag: true, exclude_tags: true, category: true, text: true,
 }).extend({
-  include_feedback: bool.default(false).describe('Also hand out issues in "feedback" (waiting on someone outside the agent loop); skipped by default'),
-  include_blocked: bool.default(false).describe('Also hand out issues blocked by an open issue (blocked_by link); skipped by default. Ignored in projects that require Ready issues'),
+  include_feedback: bool.default(false).describe('Also hand out tickets in "feedback" (waiting on someone outside the agent loop); skipped by default'),
+  include_blocked: bool.default(false).describe('Also hand out tickets blocked by an open ticket (blocked_by link); skipped by default. Ignored in projects that require Ready tickets'),
   job: z
     .enum(['any', 'work', 'review'])
     .default('any')
-    .describe('any (default): work or a review job, most urgent first, but review jobs first where a review column is full (at or over its WIP limit); work: only issues to work on; review: only issues waiting for review that you did not work on'),
+    .describe('any (default): work or a review job, most urgent first, but review jobs first where a review column is full (at or over its WIP limit); work: only tickets to work on; review: only tickets waiting for review that you did not work on'),
   ttl_seconds: z.number().int().min(60).max(86400).default(1800),
 });
 
@@ -399,7 +399,7 @@ export const PostMessage = z
   .object({
     body: messageBody
       .default('')
-      .describe('Markdown. @username mentions a person or agent, @channel everyone in the channel; issue keys like YT-12 are linked. May be empty when attachment_ids are given'),
+      .describe('Markdown. @username mentions a person or agent, @channel everyone in the channel; ticket keys like YT-12 are linked. May be empty when attachment_ids are given'),
     parent_id: messageId.optional().describe('Reply in the thread of this message (a reply to a reply goes to its root)'),
     attachment_ids: attachmentIds.optional().describe('Files you uploaded, shown with the message (at most 10 per message)'),
   })

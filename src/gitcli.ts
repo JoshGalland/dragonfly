@@ -173,13 +173,13 @@ exit 0
 }
 
 export async function work(call: Caller, key: string, o: Opts, dragonflyUrl: string): Promise<CallResult> {
-  if (!KEY_RE.test(key)) return fail(`${key} is not an issue key`, 'e.g. dfly work YT-142');
+  if (!KEY_RE.test(key)) return fail(`${key} is not a ticket key`, 'e.g. dfly work YT-142');
   const root = mainCheckout();
   if (!root) return fail('Not in a git checkout', 'Run dfly clone <KEY> first, then dfly work inside it.');
   const claim = await call('POST', `/api/v1/issues/${enc(key)}/claim`, { ...(o.ttl ? { ttl_seconds: o.ttl } : {}), ...(o.repo ? { repo: o.repo } : {}) });
   if (claim.status >= 400) return claim;
   const repo = claim.json.repo;
-  if (!repo?.branch) return { status: 200, json: { issue: key, claimed: true, warnings: claim.json.warnings ?? [], message: 'No issue branch: the project has no repo, or the branch could not be made (see warnings)' } };
+  if (!repo?.branch) return { status: 200, json: { issue: key, claimed: true, warnings: claim.json.warnings ?? [], message: 'No ticket branch: the project has no repo, or the branch could not be made (see warnings)' } };
   const origin = originUrl(root);
   if (!origin || origin.replace(/\.git$/, '').toLowerCase() !== repo.clone_url.replace(/\.git$/, '').toLowerCase())
     return fail(`This checkout's origin (${origin ?? 'none'}) is not ${repo.full_name}`, `Clone it with dfly clone ${key.split('-')[0]}${repo.name ? `/${repo.name}` : ''}.`);
@@ -238,7 +238,7 @@ function currentIssue(cwd = process.cwd()): { branch: string; key: string } | nu
 
 export async function submit(call: Caller, o: Opts): Promise<CallResult> {
   const here = currentIssue();
-  if (!here) return fail('This branch is not named after an issue', 'Run it inside a folder made by dfly work.');
+  if (!here) return fail('This branch is not named after a ticket', 'Run it inside a folder made by dfly work.');
   const dirty = git(['status', '--porcelain', '--untracked-files=no']);
   const warnings: string[] = [];
   if (dirty) warnings.push('You have uncommitted changes; only commits are pushed.');
@@ -275,7 +275,7 @@ export async function change(call: Caller, ref: string | undefined): Promise<Cal
     if (!pick) return fail(`${key} has no change yet`, 'Push and open one with dfly submit.');
     id = String(pick.id);
   }
-  if (!id) return fail('Give a change id or an issue key, or run it in an issue branch');
+  if (!id) return fail('Give a change id or a ticket key, or run it in a ticket branch');
   return call('GET', `/api/v1/changes/${id}?refresh=true`);
 }
 
@@ -342,7 +342,7 @@ export async function tidy(call: Caller, o: Opts): Promise<CallResult> {
 export async function testRun(call: Caller, argv: string[], o: Opts): Promise<CallResult> {
   if (!argv.length) return fail('Give the command after --', 'e.g. dfly test-run --name unit -- npm test');
   const here = currentIssue();
-  if (!here) return fail('This branch is not named after an issue', 'Run it inside a folder made by dfly work.');
+  if (!here) return fail('This branch is not named after a ticket', 'Run it inside a folder made by dfly work.');
   const sha = git(['rev-parse', 'HEAD']);
   const r = spawnSync(argv[0]!, argv.slice(1), { stdio: ['inherit', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   process.stdout.write(r.stdout ?? '');

@@ -21,16 +21,16 @@ const toolSpec = z.string().trim().min(1).max(200).regex(/^[A-Za-z0-9_*:().\-\s/
 
 /** Which issues a run may take. Every start is checked against it on the server, whoever starts the run. */
 export const Eligibility = z.object({
-  require_ready: z.boolean().optional().describe('Only Ready issues: acceptance criteria present, no open blocker, not in feedback (default true)'),
-  tags: z.array(tagName).max(50).optional().describe('Only issues with any of these tags (empty: any)'),
-  exclude_tags: z.array(tagName).max(50).optional().describe('Never issues with any of these tags (default needs-human, runner-failed)'),
+  require_ready: z.boolean().optional().describe('Only Ready tickets: acceptance criteria present, no open blocker, not in feedback (default true)'),
+  tags: z.array(tagName).max(50).optional().describe('Only tickets with any of these tags (empty: any)'),
+  exclude_tags: z.array(tagName).max(50).optional().describe('Never tickets with any of these tags (default needs-human, runner-failed)'),
   types: z.array(z.enum(TICKET_TYPES)).max(TICKET_TYPES.length).optional().describe('Only these ticket types (empty: any)'),
   severities: z.array(z.enum(SEVERITIES)).max(SEVERITIES.length).optional().describe('Only these severities (empty: any)'),
   categories: z.array(z.string().trim().min(1).max(100)).max(50).optional().describe('Only these categories (empty: any)'),
   agent_reports_need_tag: tagName
     .nullable()
     .optional()
-    .describe('Issues reported by an agent are eligible only once a person adds this tag (default agent-ok); null: no extra rule'),
+    .describe('Tickets reported by an agent are eligible only once a person adds this tag (default agent-ok); null: no extra rule'),
 });
 
 export const AssignerSettings = z.object({
@@ -52,7 +52,7 @@ export const UpdateRunnerSettings = z.object({
   max_concurrent: z.number().int().min(1).max(20).optional().describe('Live runs in this project at once (default 2)'),
   max_runs_per_day: z.number().int().min(1).max(500).optional().describe('Runs started per day, in the server time zone (default 5)'),
   max_minutes: z.number().int().min(5).max(600).optional().describe('Wall-clock limit per run (default 45)'),
-  max_attempts: z.number().int().min(1).max(20).optional().describe('Runs per issue before it needs a person (default 2)'),
+  max_attempts: z.number().int().min(1).max(20).optional().describe('Runs per ticket before it needs a person (default 2)'),
   max_usd: z.number().min(0.1).max(1000).nullable().optional().describe('Optional dollar cap per run (Claude only); off by default'),
   never_touch: z.array(glob).max(100).optional().describe('Path globs a run must not change; a run whose diff touches one opens no change and waits on a person'),
   allowed_tools: z.array(toolSpec).max(100).nullable().optional().describe('Claude Code --allowedTools rules; null: the default set'),
@@ -80,7 +80,7 @@ export const StopRun = z.object({ note: z.string().trim().max(500).optional() })
 
 export const RunsQuery = z.object({
   project: z.string().optional(),
-  issue: z.string().optional().describe('Issue key'),
+  issue: z.string().optional().describe('Ticket key'),
   state: z.enum(RUN_STATES).optional(),
   live: z.boolean().optional().describe(`Only live runs (${LIVE_RUN_STATES.join(', ')})`),
   job: z.enum(['work', 'dispatch']).optional(),

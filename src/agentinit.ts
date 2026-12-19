@@ -163,23 +163,24 @@ export function agentsBlock(project: string, agreement?: Agreement): string {
 ## Dragonfly
 
 Work in this folder is tracked in Dragonfly project **${project}**. Use the \`dragonfly\` MCP server; if your tool has no
-MCP, the \`dfly\` command does the same (\`dfly --help\`) and picks up this folder's \`.dragonfly.json\`.
+MCP, the \`dfly\` command does the same (\`dfly --help\`) and picks up this folder's \`.dragonfly.json\`. Tools and
+fields call tickets issues (\`next_issue\`, \`report_issue\`); they are the same thing.
 
 - **Start of a session:** \`whoami\`, then \`chat_inbox\` for mentions and direct messages, then \`next_issue\` with
-  project \`${project}\` (or \`claim_issue\` for an issue you were given). \`next_issue\` says which job it gave you:
-  \`work\` (do the issue) or \`review\` (check someone else's work, then \`submit_review\`).
+  project \`${project}\` (or \`claim_issue\` for a ticket you were given). \`next_issue\` says which job it gave you:
+  \`work\` (do the ticket) or \`review\` (check someone else's work, then \`submit_review\`).
 - **Before filing:** \`search_issues\`, or \`report_issue\` with a \`fingerprint\`, which deduplicates for you.
 - **While working:** follow the project's working agreement (below when set; \`get_project\` returns it) and the
-  issue's \`acceptance_criteria\` (they say when it is done; \`ready.reasons\` says why an issue isn't Ready). Record
+  ticket's \`acceptance_criteria\` (they say when it is done; \`ready.reasons\` says why a ticket isn't Ready). Record
   findings with \`add_note\` (kind \`analysis\` or \`fix\`). A claim is a lease: claim again to renew it before
   \`expires_at\`. If a column's WIP limit is reached, finish or review work in progress instead of starting more.
 - **Finishing:** \`record_test\` with the commit that proves the fix, \`add_doc\` for docs you changed, then check the
-  issue's \`done\`: the project's Definition of Done as the server checks it (tests verified, commit recorded, reviewed,
+  ticket's \`done\`: the project's Definition of Done as the server checks it (tests verified, commit recorded, reviewed,
   docs linked). Where the project enforces it, resolving as fixed is refused (\`DONE_RULES_FAILING\`) until every rule
   passes. Then \`request_review\` with a note on what changed and how it was tested (someone else approves it; you
   never review your own work), or \`transition_issue\` to \`resolved\` where the project doesn't review. If you stop
   early, \`release_claim\` with a handoff note.
-- **Sign-off:** when an issue's \`signoff.required\` is true (tags or categories such as release, migration, security),
+- **Sign-off:** when a ticket's \`signoff.required\` is true (tags or categories such as release, migration, security),
   a person must approve before you resolve or close it: \`request_signoff\` with a note on what to check, then move on
   until \`signoff.state\` is \`approved\`. You can never sign off or override the Definition of Done yourself.
   \`waiting_on_me\` lists what waits on you.

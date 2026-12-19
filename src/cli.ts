@@ -44,7 +44,7 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
   dfly update YT-12 --json '{"priority":"high","expected_revision":3}' [--type feature]
   dfly next [--project YT] [--type bug,feature] [--tag lane-web] [--exclude-tag t]... [--include-feedback] [--include-blocked] [--work | --review] [--ttl 1800]
               job in the result is "work" or "review"; --work or --review asks for one kind only
-  dfly search ... [--ready | --not-ready]    only Ready issues (acceptance criteria, no open blockers, not feedback), or the rest
+  dfly search ... [--ready | --not-ready]    only Ready tickets (acceptance criteria, no open blockers, not feedback), or the rest
   dfly gates KEY [--done-mode off|warn|enforce] [--rule tests_verified=on,docs_linked=off,...] [--signoff-tags release,security] [--signoff-categories Billing]
               shows (and, as a manager, changes) the Definition of Done the server checks and the tags/categories needing sign-off
   dfly request-review YT-12 [--note "what changed and how it was tested"]
@@ -55,7 +55,7 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
   dfly transition YT-12 confirmed [--note ..]
   dfly resolve YT-12 [--resolution fixed] [--commit SHA] [--version 0.3.2] [--note ..] [--override "why"]
               --override: a person who manages the project resolves although Definition of Done rules fail (recorded)
-  dfly signoff YT-12 [--note "what to check"] [--close]     ask a person to approve resolving (or closing) the issue
+  dfly signoff YT-12 [--note "what to check"] [--close]     ask a person to approve resolving (or closing) the ticket
   dfly approve-signoff YT-12 [--note ..] | dfly decline-signoff YT-12 --note "why"   (people who manage the project)
   dfly waiting [--project YT]   what waits on you: sign-offs, feedback questions, reviews, unread mentions
   dfly link YT-12 duplicate_of YT-3
@@ -64,7 +64,7 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
   dfly tests YT-12            tests with every run and the verification state
   dfly timeline YT-12 [--limit 100] [--cursor C] [--desc]   notes, changes, test runs, docs and thread messages in order
   dfly thread YT-12 ["reply text"] [--key IDEMPOTENCY_KEY] [--file F]...
-              gets or starts the issue's chat thread; with text, posts it as a reply there
+              gets or starts the ticket's chat thread; with text, posts it as a reply there
   dfly doc YT-12 --title "..." [--url https://..] [--path docs/x.md] [--kind user|api|runbook|changelog|design|other] [--note ..]
   dfly events [--after N] [--project YT]
   dfly summary [--project YT]
@@ -83,21 +83,21 @@ Code (projects with a linked repo; git runs on this machine, Dragonfly hands it 
   dfly repos KEY                             the project's repos: clone URL, default branch, settings
   dfly clone KEY[/repo] [dir]                clones the repo, with dfly as git's credential helper for it
   dfly work YT-12 [--here] [--repo name] [--ttl 1800]
-              claims the issue, fetches its branch and checks it out in .dragonfly/work/YT-12 (--here: in this folder);
+              claims the ticket, fetches its branch and checks it out in .dragonfly/work/YT-12 (--here: in this folder);
               sets your commit name and the Dragonfly-Agent / Dragonfly-Issue trailers
   dfly submit [--draft | --ready] [--review [--note ..]] [--merge]
-              in an issue branch: pushes it and opens (or updates) its change; --review asks for a review, --merge queues the merge
+              in a ticket branch: pushes it and opens (or updates) its change; --review asks for a review, --merge queues the merge
   dfly change [ID | YT-12]                   a change and its gate (default: this branch's)
   dfly changes [--project YT] [--waiting] [--state open|merged|closed]
   dfly test-run [--name "unit"] -- npm test  runs the command and records the result against this branch's head commit
-  dfly tidy [--dry-run]                      removes work folders of merged or resolved issues that hold nothing unpushed
+  dfly tidy [--dry-run]                      removes work folders of merged or resolved tickets that hold nothing unpushed
   dfly git-credential get                    (git calls this; you don't)
 
-Agent runs (a runner works an issue in a sandbox; see the runner guide):
+Agent runs (a runner works a ticket in a sandbox; see the runner guide):
   dfly runs [--project YT] [--state running] [--live] [--limit 20]
   dfly run start YT-12 [--reason "why"] [--adapter claude|fake] [--model M] [--minutes 30]
   dfly run stop ID [--note ..] | dfly run show ID | dfly run log ID [--follow]
-  dfly run eligible YT                       issues a run can start on now, and free run slots
+  dfly run eligible YT                       tickets a run can start on now, and free run slots
   dfly runner [--name N] [--max 2] [--executor docker|local] [--image dragonfly-sandbox] [--work-dir DIR]
               [--adapters claude,fake] [--egress host]... [--sandbox-url URL] [--keep-days 7] [--poll 10]
                                              the runner daemon (a runner token: dragonfly create-runner NAME)
@@ -341,7 +341,7 @@ async function main() {
     project: () => call('GET', `/api/v1/projects/${enc(need(a1, 'project key'))}`),
     search: () =>
       call('GET', `/api/v1/issues${qs({ project: o.project, type: o.type, status: o.status, open: o.open, text: o.text ?? a1, handler: o.handler, tag: o.tag?.[0], exclude_tags: o['exclude-tag']?.join(','), ready: o.ready ? true : o['not-ready'] ? false : undefined, limit: o.limit, offset: o.offset })}`),
-    show: () => call('GET', `/api/v1/issues/${enc(need(a1, 'issue key'))}`),
+    show: () => call('GET', `/api/v1/issues/${enc(need(a1, 'ticket key'))}`),
     report: () =>
       withFiles((ids) =>
         call(
@@ -408,22 +408,22 @@ async function main() {
       const res = Object.keys(body).length ? await call('PATCH', `/api/v1/projects/${enc(key)}`, body) : await call('GET', `/api/v1/projects/${enc(key)}`);
       return res.status >= 400 ? res : { status: res.status, json: { project: res.json.key, done: res.json.done, signoff: res.json.signoff } };
     },
-    signoff: () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/signoff`, clean({ note: o.note, action: o.close ? 'close' : undefined })),
-    'approve-signoff': () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/signoff/decide`, clean({ verdict: 'approve', note: o.note })),
+    signoff: () => call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/signoff`, clean({ note: o.note, action: o.close ? 'close' : undefined })),
+    'approve-signoff': () => call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/signoff/decide`, clean({ verdict: 'approve', note: o.note })),
     'decline-signoff': () =>
-      call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/signoff/decide`, { verdict: 'decline', note: need(o.note, '--note (why it is declined)') }),
+      call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/signoff/decide`, { verdict: 'decline', note: need(o.note, '--note (why it is declined)') }),
     waiting: () => call('GET', `/api/v1/waiting${qs({ project: o.project, limit: o.limit })}`),
-    'request-review': () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/review`, clean({ note: o.note })),
+    'request-review': () => call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/review`, clean({ note: o.note })),
     approve: () =>
-      call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/review/submit`,
+      call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/review/submit`,
         clean({ verdict: 'approve', note: o.note, resolution: o.resolution, commit_sha: o.commit, fixed_version: o.version, override_reason: o.override })),
     'request-changes': () =>
-      call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/review/submit`, { verdict: 'request_changes', note: need(o.note, '--note (what must change)') }),
-    claim: () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/claim`, clean({ ttl_seconds: ttl })),
-    release: () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/release`, clean({ note: o.note })),
+      call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/review/submit`, { verdict: 'request_changes', note: need(o.note, '--note (what must change)') }),
+    claim: () => call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/claim`, clean({ ttl_seconds: ttl })),
+    release: () => call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/release`, clean({ note: o.note })),
     note: () =>
       withFiles((ids) =>
-        call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/notes`,
+        call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/notes`,
           clean({ body: ids?.length ? (a2 ?? '') : need(a2, 'note text'), kind: o.kind, visibility: o.private ? 'private' : undefined, attachment_ids: ids }),
           o.key ? { 'idempotency-key': o.key } : undefined),
       ),
@@ -448,15 +448,15 @@ async function main() {
       writeFileSync(out, res.bytes, { flag: o.out ? 'w' : 'wx' });
       return { status: 200, json: { saved: out, bytes: res.bytes.length, mime: meta.json.mime } };
     },
-    transition: () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/transition`, clean({ status: need(a2, 'status'), resolution: o.resolution, note: o.note, commit_sha: o.commit })),
+    transition: () => call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/transition`, clean({ status: need(a2, 'status'), resolution: o.resolution, note: o.note, commit_sha: o.commit })),
     resolve: () =>
-      call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/transition`,
+      call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/transition`,
         clean({ status: 'resolved', resolution: o.resolution ?? 'fixed', commit_sha: o.commit, fixed_version: o.version, note: o.note, override_reason: o.override })),
-    link: () => call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/links`, { type: need(a2, 'link type'), target: need(a3, 'target issue') }),
+    link: () => call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/links`, { type: need(a2, 'link type'), target: need(a3, 'target ticket') }),
     test: () =>
       call(
         'POST',
-        `/api/v1/issues/${enc(need(a1, 'issue key'))}/tests`,
+        `/api/v1/issues/${enc(need(a1, 'ticket key'))}/tests`,
         clean({
           name: need(o.name, '--name'), result: need(o.result, '--result'), kind: o.kind, location: o.location, command: o.command,
           commit_sha: o.commit, environment: o.env ? (/^\s*\{/.test(o.env) ? JSON.parse(o.env) : o.env) : undefined,
@@ -464,10 +464,10 @@ async function main() {
         }),
         o.key ? { 'idempotency-key': o.key } : undefined,
       ),
-    tests: () => call('GET', `/api/v1/issues/${enc(need(a1, 'issue key'))}/tests`),
-    timeline: () => call('GET', `/api/v1/issues/${enc(need(a1, 'issue key'))}/timeline${qs({ limit: o.limit, cursor: o.cursor, order: o.desc ? 'desc' : undefined })}`),
+    tests: () => call('GET', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/tests`),
+    timeline: () => call('GET', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/timeline${qs({ limit: o.limit, cursor: o.cursor, order: o.desc ? 'desc' : undefined })}`),
     thread: async () => {
-      const t = await call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/thread${qs({ limit: o.limit })}`);
+      const t = await call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/thread${qs({ limit: o.limit })}`);
       if (t.status >= 400 || (a2 === undefined && !o.file?.length)) return t;
       const th = t.json.thread;
       const msg = await withFiles((ids) =>
@@ -477,7 +477,7 @@ async function main() {
       return msg.status >= 400 ? msg : { status: msg.status, json: { issue: t.json.issue, channel: th.channel.slug, root_id: th.root.id, message: msg.json } };
     },
     doc: () =>
-      call('POST', `/api/v1/issues/${enc(need(a1, 'issue key'))}/docs`,
+      call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/docs`,
         clean({ title: need(o.title, '--title'), url: o.url, path: o.path, kind: o.kind, note: o.note }), o.key ? { 'idempotency-key': o.key } : undefined),
     skills: () => call('GET', `/api/v1/skills${qs({ project: o.project, archived: o.archived })}`),
     skill: async () => {
@@ -489,7 +489,7 @@ async function main() {
     },
     repos: () => call('GET', `/api/v1/projects/${enc(need(a1 ?? o.project, 'project key'))}/repos`),
     clone: () => G.clone(call, need(a1, 'project key (KEY or KEY/repo)'), a2, gitOpts),
-    work: () => G.work(call, need(a1, 'issue key'), gitOpts, url),
+    work: () => G.work(call, need(a1, 'ticket key'), gitOpts, url),
     submit: () => G.submit(call, gitOpts),
     change: () => G.change(call, a1),
     changes: () => call('GET', `/api/v1/changes${qs({ project: o.project, waiting_on: o.waiting ? 'me' : undefined, state: o.state, limit: o.limit })}`),
@@ -500,7 +500,7 @@ async function main() {
       const id = () => need(a2, 'run id');
       switch (a1) {
         case 'start':
-          return call('POST', `/api/v1/issues/${enc(need(a2, 'issue key'))}/runs`, clean({ reason: o.reason, adapter: o.adapter, model: o.model, minutes: num(o.minutes) }));
+          return call('POST', `/api/v1/issues/${enc(need(a2, 'ticket key'))}/runs`, clean({ reason: o.reason, adapter: o.adapter, model: o.model, minutes: num(o.minutes) }));
         case 'stop':
           return call('POST', `/api/v1/runs/${enc(id())}/cancel`, clean({ note: o.note }));
         case 'show':

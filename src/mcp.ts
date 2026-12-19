@@ -26,7 +26,7 @@ export const MCP_UPLOAD_MAX = 5 * 1024 * 1024;
 /** Text attachments are returned up to this many characters. */
 const MCP_TEXT_MAX = 100_000;
 
-const issueRef = z.string().describe('Issue key, e.g. YT-12');
+const issueRef = z.string().describe('Ticket key, e.g. YT-12');
 const idemKey = z.string().max(200).optional().describe('Reuse the same key only when retrying the identical call, so a retry never creates a duplicate; a key reused with different arguments fails with IDEMPOTENCY_KEY_REUSED');
 const enc = encodeURIComponent;
 
@@ -61,18 +61,18 @@ export function mcpHints(json: any): any {
   return out;
 }
 
-const INSTRUCTIONS =`Dragonfly is the defect tracker. Workflow for agents:
+const INSTRUCTIONS =`Dragonfly is the ticket tracker. Tool names and fields call tickets issues (report_issue, next_issue, issue keys like YT-12): they are the same thing. Each ticket has a type: bug, feature, suggestion, documentation or release. Workflow for agents:
 1. search_issues (text is full-text: words, "quoted phrases", prefix*) or report_issue with a fingerprint/error, which deduplicates for you, before filing anything new.
-2. To work on something: next_issue (claims the most urgent unclaimed job; skips status "feedback", which means waiting on a person, and issues blocked_by an open issue; filter with tag and exclude_tags) or claim_issue. Claims are leases: re-claim to renew before expires_at. next_issue says which job it gave you: "work" (do the issue) or "review" (check someone else's work, then submit_review). Where a review column is full, reviews come first; job: "work" or "review" asks for one kind only.
-3. Before starting, get_project once for the project's working_agreement (instructions, definition_of_done, no_go_areas) and follow it. Read the issue's acceptance_criteria: they say when it is done. Some projects hand out only Ready issues (acceptance criteria present, no open blockers, not in feedback); ready.reasons says why an issue isn't. Record findings with add_note (kind: analysis | fix | handoff). Update fields with update_issue, passing expected_revision (notes, claim renewals and releases don't change the revision; field and status changes do).
-4. Record the test that proves the fix with record_test (name, result, commit_sha) before or when resolving; add_doc for any docs you wrote or updated. Check the issue's done (the project's Definition of Done, checked by the server: tests verified, commit recorded, reviewed by someone else, docs linked); where the project enforces it, resolving as fixed is refused (DONE_RULES_FAILING) until every rule passes. Then finish with request_review (a note saying what changed and how it was tested; your claim is released and someone else approves it), or transition_issue status=resolved (resolution, commit_sha, fixed_version) where the project doesn't review, or release_claim with a handoff note if you stop. You can never approve a review of your own work. If a review requests changes, the issue comes back to you as assigned with the reviewer's note in reviews.
-Sign-off: where the issue's signoff.required is true (tags or categories such as release, migration, security), a person must approve before you resolve or close it: request_signoff with a note saying what to check, then work on something else until signoff.state is approved (refused with SIGNOFF_REQUIRED meanwhile). You can never approve a sign-off. waiting_on_me lists what waits on you.
+2. To work on something: next_issue (claims the most urgent unclaimed job; skips status "feedback", which means waiting on a person, and tickets blocked_by an open ticket; filter with tag and exclude_tags) or claim_issue. Claims are leases: re-claim to renew before expires_at. next_issue says which job it gave you: "work" (do the ticket) or "review" (check someone else's work, then submit_review). Where a review column is full, reviews come first; job: "work" or "review" asks for one kind only.
+3. Before starting, get_project once for the project's working_agreement (instructions, definition_of_done, no_go_areas) and follow it. Read the ticket's acceptance_criteria: they say when it is done. Some projects hand out only Ready tickets (acceptance criteria present, no open blockers, not in feedback); ready.reasons says why a ticket isn't. Record findings with add_note (kind: analysis | fix | handoff). Update fields with update_issue, passing expected_revision (notes, claim renewals and releases don't change the revision; field and status changes do).
+4. Record the test that proves the fix with record_test (name, result, commit_sha) before or when resolving; add_doc for any docs you wrote or updated. Check the ticket's done (the project's Definition of Done, checked by the server: tests verified, commit recorded, reviewed by someone else, docs linked); where the project enforces it, resolving as fixed is refused (DONE_RULES_FAILING) until every rule passes. Then finish with request_review (a note saying what changed and how it was tested; your claim is released and someone else approves it), or transition_issue status=resolved (resolution, commit_sha, fixed_version) where the project doesn't review, or release_claim with a handoff note if you stop. You can never approve a review of your own work. If a review requests changes, the ticket comes back to you as assigned with the reviewer's note in reviews.
+Sign-off: where the ticket's signoff.required is true (tags or categories such as release, migration, security), a person must approve before you resolve or close it: request_signoff with a note saying what to check, then work on something else until signoff.state is approved (refused with SIGNOFF_REQUIRED meanwhile). You can never approve a sign-off. waiting_on_me lists what waits on you.
 WIP limits: a board column can have a limit. Going past it warns; in projects that enforce limits, agents are refused (code WIP_LIMIT), so finish or review work in progress instead.
-5. Chat: chat_inbox is how to find messages addressed to you (@mentions and unread DMs); handle them, reply with chat_post (parent_id to answer in the thread) or chat_dm, then chat_mark_read. Posting joins the channel. To discuss one issue, use its single thread: issue_thread (gets or starts it), then chat_post with parent_id = thread.root.id. issue_timeline shows everything on an issue (notes, changes, test runs, docs, thread messages) in order.
+5. Chat: chat_inbox is how to find messages addressed to you (@mentions and unread DMs); handle them, reply with chat_post (parent_id to answer in the thread) or chat_dm, then chat_mark_read. Posting joins the channel. To discuss one ticket, use its single thread: issue_thread (gets or starts it), then chat_post with parent_id = thread.root.id. issue_timeline shows everything on a ticket (notes, changes, test runs, docs, thread messages) in order.
 6. Skills: list_skills shows the skills that apply to a project (get_project lists them too); get_skill loads one when its description matches your task.
-7. Code: where a project has a repo, claiming an issue makes its branch (repo in the result). Work in it with dfly work KEY-n (git credentials come from dfly git-credential), commit, then dfly submit (or open_change) to open a change. Record tests against the change's head, request_review; a push after approval needs another review. When get_change's gate passes, merge_change; merging resolves the issue. list_changes with waiting_on "me" shows changes that need you.
-8. Files: messages, issues and notes list their attachments (id, filename, kind). get_attachment shows an image (screenshots included) or a text file's contents. To share a file: upload_attachment, then pass its id in attachment_ids on chat_post, add_note or report_issue, or attach_files to an issue or your own message.
-9. Runs: start_run puts an agent run on an issue (people with developer or above, or an agent granted start_runs, such as a project's assigner, giving a reason); eligible_issues lists what can start, list_runs and get_run show runs, stop_run stops one. Runs never merge.
+7. Code: where a project has a repo, claiming a ticket makes its branch (repo in the result). Work in it with dfly work KEY-n (git credentials come from dfly git-credential), commit, then dfly submit (or open_change) to open a change. Record tests against the change's head, request_review; a push after approval needs another review. When get_change's gate passes, merge_change; merging resolves the ticket. list_changes with waiting_on "me" shows changes that need you.
+8. Files: messages, tickets and notes list their attachments (id, filename, kind). get_attachment shows an image (screenshots included) or a text file's contents. To share a file: upload_attachment, then pass its id in attachment_ids on chat_post, add_note or report_issue, or attach_files to a ticket or your own message.
+9. Runs: start_run puts an agent run on a ticket (people with developer or above, or an agent granted start_runs, such as a project's assigner, giving a reason); eligible_issues lists what can start, list_runs and get_run show runs, stop_run stops one. Runs never merge.
 Nothing can be deleted. Every error includes a hint saying how to fix the call.`;
 
 export interface McpOptions {
@@ -104,95 +104,95 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
     );
 
   tool('whoami', 'Your user, token scopes and role in each project', {}, true, () => call('GET', '/api/v1/me'));
-  tool('list_projects', 'Projects you can see, with open issue counts and your role', {}, true, () => call('GET', '/api/v1/projects'));
-  tool('get_project', "A project with its categories, versions, members, allowed field values, flow (WIP limit and count per board column, wip_mode, require_ready), working_agreement, skills, done (the Definition of Done the server checks: mode off, warn or enforce, and its rules) and signoff (tags and categories whose issues need a person's sign-off, and who can give it)", { project: z.string() }, true, (a) =>
+  tool('list_projects', 'Projects you can see, with open ticket counts and your role', {}, true, () => call('GET', '/api/v1/projects'));
+  tool('get_project', "A project with its categories, versions, members, allowed field values, flow (WIP limit and count per board column, wip_mode, require_ready), working_agreement, skills, done (the Definition of Done the server checks: mode off, warn or enforce, and its rules) and signoff (tags and categories whose tickets need a person's sign-off, and who can give it)", { project: z.string() }, true, (a) =>
     call('GET', `/api/v1/projects/${enc(a.project)}`),
   );
   tool(
     'update_project',
-    "Change a project's details, flow settings, working agreement or quality gates (manager): WIP limits per column, wip_mode (warn, or enforce: agents are refused moves into a full column), require_ready (next_issue hands out only Ready issues), working_agreement (instructions, definition_of_done, no_go_areas; omitted parts are kept), done (Definition of Done: mode off|warn|enforce and rules tests_verified, commit_recorded, reviewed, docs_linked, each optionally only for some tags or categories) and signoff (tags and categories that need a person's sign-off).",
+    "Change a project's details, flow settings, working agreement or quality gates (manager): WIP limits per column, wip_mode (warn, or enforce: agents are refused moves into a full column), require_ready (next_issue hands out only Ready tickets), working_agreement (instructions, definition_of_done, no_go_areas; omitted parts are kept), done (Definition of Done: mode off|warn|enforce and rules tests_verified, commit_recorded, reviewed, docs_linked, each optionally only for some tags or categories) and signoff (tags and categories that need a person's sign-off).",
     { project: z.string(), ...S.UpdateProject.shape },
     false,
     ({ project, ...body }) => call('PATCH', `/api/v1/projects/${enc(project)}`, body),
   );
-  tool('search_issues', 'Search issues. Defaults: most urgent first (best match first when text is given), 50 per page; follow next_offset to page. text is full-text search over fields and the notes you can read; each hit then has match (field, snippet, highlights).', S.SearchFilters.shape, true, (a) =>
+  tool('search_issues', 'Search tickets. Defaults: most urgent first (best match first when text is given), 50 per page; follow next_offset to page. text is full-text search over fields and the notes you can read; each hit then has match (field, snippet, highlights).', S.SearchFilters.shape, true, (a) =>
     call('GET', `/api/v1/issues${qs(a)}`),
   );
-  tool('get_issue', "Full issue: fields (acceptance_criteria included), readiness, notes, links, tests (latest run each) and verification, docs, reviews, done (the project's Definition of Done checked against it: each rule ok or not), signoff (whether a person must approve before an agent resolves or closes it, and its state), watchers, claim, history and allowed_transitions", { issue: issueRef }, true, (a) =>
+  tool('get_issue', "Full ticket: fields (acceptance_criteria included), readiness, notes, links, tests (latest run each) and verification, docs, reviews, done (the project's Definition of Done checked against it: each rule ok or not), signoff (whether a person must approve before an agent resolves or closes it, and its state), watchers, claim, history and allowed_transitions", { issue: issueRef }, true, (a) =>
     call('GET', `/api/v1/issues/${enc(a.issue)}`),
   );
   tool(
     'report_issue',
-    'File a defect. With a fingerprint or error stack, a repeat report adds an occurrence to the existing issue (deduplicated: true) and reopens it if it was fixed (regression: true).',
+    'File a ticket: a bug, feature, suggestion, documentation or release (type; default from a type:<value> tag, else feature for severity feature, else bug). With a fingerprint or error stack, a repeat report adds an occurrence to the existing ticket (deduplicated: true) and reopens it if it was fixed (regression: true).',
     { ...S.ReportIssue.shape, idempotency_key: idemKey },
     false,
     ({ idempotency_key, ...body }) => call('POST', '/api/v1/issues', body, idempotency_key ? { 'idempotency-key': idempotency_key } : undefined),
   );
-  tool('update_issue', 'Change issue fields (not status). Pass expected_revision to avoid overwriting someone else.', { issue: issueRef, ...S.UpdateIssue.shape }, false, ({ issue, ...body }) =>
+  tool('update_issue', 'Change ticket fields (not status). Pass expected_revision to avoid overwriting someone else.', { issue: issueRef, ...S.UpdateIssue.shape }, false, ({ issue, ...body }) =>
     call('PATCH', `/api/v1/issues/${enc(issue)}`, body),
   );
-  tool('transition_issue', 'Move an issue through the workflow (see allowed_transitions on the issue). Moving to review requests a review; moving out of review approves (resolved) or requests changes (assigned), with the same rules as submit_review.', { issue: issueRef, ...S.Transition.shape }, false, ({ issue, ...body }) =>
+  tool('transition_issue', 'Move a ticket through the workflow (see allowed_transitions on the ticket). Moving to review requests a review; moving out of review approves (resolved) or requests changes (assigned), with the same rules as submit_review.', { issue: issueRef, ...S.Transition.shape }, false, ({ issue, ...body }) =>
     call('POST', `/api/v1/issues/${enc(issue)}/transition`, body),
   );
   tool('add_note', 'Add a note: comment, analysis, fix or handoff.', { issue: issueRef, ...S.AddNote.shape, idempotency_key: idemKey }, false, ({ issue, idempotency_key, ...body }) =>
     call('POST', `/api/v1/issues/${enc(issue)}/notes`, body, idempotency_key ? { 'idempotency-key': idempotency_key } : undefined),
   );
-  tool('claim_issue', "Claim an issue for a lease (default 30 min) so no other agent works on it; call again to renew. Where the project has a repo, the issue's branch is made and repo says where it is (clone_url, branch; then dfly work KEY-n).", { issue: issueRef, ...S.Claim.shape }, false, ({ issue, ...body }) =>
+  tool('claim_issue', "Claim a ticket for a lease (default 30 min) so no other agent works on it; call again to renew. Where the project has a repo, the ticket's branch is made and repo says where it is (clone_url, branch; then dfly work KEY-n).", { issue: issueRef, ...S.Claim.shape }, false, ({ issue, ...body }) =>
     call('POST', `/api/v1/issues/${enc(issue)}/claim`, body),
   );
   tool('release_claim', 'Release your claim, leaving a handoff note for the next agent.', { issue: issueRef, ...S.Release.shape }, false, ({ issue, ...body }) =>
     call('POST', `/api/v1/issues/${enc(issue)}/release`, body),
   );
-  tool('next_issue', 'Claim and return the most urgent open, unclaimed job matching the filter; issue is null when none is left. job in the result is "work" (do the issue) or "review" (review work someone else did, then submit_review). Work skips "feedback" issues (waiting on a person) unless include_feedback, issues blocked_by an open issue unless include_blocked, and issues that are not Ready in projects that require it; exclude_tags skips issues with any of those tags. Review jobs come first where a review column is full.', S.NextIssue.shape, false, (a) =>
+  tool('next_issue', 'Claim and return the most urgent open, unclaimed job matching the filter; issue (the ticket) is null when none is left. job in the result is "work" (do the ticket) or "review" (review work someone else did, then submit_review). Work skips "feedback" tickets (waiting on a person) unless include_feedback, tickets blocked_by an open ticket unless include_blocked, and tickets that are not Ready in projects that require it; exclude_tags skips tickets with any of those tags. Review jobs come first where a review column is full.', S.NextIssue.shape, false, (a) =>
     call('POST', '/api/v1/issues/next', a),
   );
   tool(
     'request_review',
-    'Ask for a review of your finished work on an assigned issue: it moves to review, your claim is released, and someone else (never you) approves it or requests changes. Record your tests first; the note says what changed and how it was tested.',
+    'Ask for a review of your finished work on an assigned ticket: it moves to review, your claim is released, and someone else (never you) approves it or requests changes. Record your tests first; the note says what changed and how it was tested.',
     { issue: issueRef, ...S.RequestReview.shape },
     false,
     ({ issue, ...body }) => call('POST', `/api/v1/issues/${enc(issue)}/review`, body),
   );
   tool(
     'submit_review',
-    "Decide a review of someone else's work on an issue in review: verdict approve resolves it (resolution defaults to fixed; give commit_sha and fixed_version as when resolving), request_changes sends it back to its handler as assigned and needs a note saying what must change. The work's author can't review it, with any token.",
+    "Decide a review of someone else's work on a ticket in review: verdict approve resolves it (resolution defaults to fixed; give commit_sha and fixed_version as when resolving), request_changes sends it back to its handler as assigned and needs a note saying what must change. The work's author can't review it, with any token.",
     { issue: issueRef, ...S.SubmitReview.shape },
     false,
     ({ issue, ...body }) => call('POST', `/api/v1/issues/${enc(issue)}/review/submit`, body),
   );
   tool(
     'request_signoff',
-    "Ask a person to approve resolving or closing an issue that needs sign-off (signoff.required on the issue: its tags or category are on the project's list). Until a person approves, agents can't resolve or close it (SIGNOFF_REQUIRED). The approvers are told in the issue's chat thread; the note says what to check.",
+    "Ask a person to approve resolving or closing a ticket that needs sign-off (signoff.required on the ticket: its tags or category are on the project's list). Until a person approves, agents can't resolve or close it (SIGNOFF_REQUIRED). The approvers are told in the ticket's chat thread; the note says what to check.",
     { issue: issueRef, ...S.RequestSignoff.shape },
     false,
     ({ issue, ...body }) => call('POST', `/api/v1/issues/${enc(issue)}/signoff`, body),
   );
   tool(
     'decide_signoff',
-    "Approve or decline an issue's sign-off. Only a person (user kind human) who manages the project, or an administrator, can: agents are always refused, whatever their role. Declining needs a note saying why.",
+    "Approve or decline a ticket's sign-off. Only a person (user kind human) who manages the project, or an administrator, can: agents are always refused, whatever their role. Declining needs a note saying why.",
     { issue: issueRef, ...S.DecideSignoff.shape },
     false,
     ({ issue, ...body }) => call('POST', `/api/v1/issues/${enc(issue)}/signoff/decide`, body),
   );
   tool(
     'waiting_on_me',
-    'What waits on you, in one list: sign-offs you can approve, issues in feedback you reported or handle, reviews waiting in projects you manage, and your unread @mentions in chat; counts per section and a total.',
+    'What waits on you, in one list: sign-offs you can approve, tickets in feedback you reported or handle, reviews waiting in projects you manage, and your unread @mentions in chat; counts per section and a total.',
     S.WaitingQuery.partial().shape,
     true,
     (a) => call('GET', `/api/v1/waiting${qs(a)}`),
   );
-  tool('link_issues', 'Link two issues (duplicate_of, related_to, parent_of, child_of, blocks, blocked_by).', { issue: issueRef, ...S.Link.shape }, false, ({ issue, ...body }) =>
+  tool('link_issues', 'Link two tickets (duplicate_of, related_to, parent_of, child_of, blocks, blocked_by).', { issue: issueRef, ...S.Link.shape }, false, ({ issue, ...body }) =>
     call('POST', `/api/v1/issues/${enc(issue)}/links`, body),
   );
   tool(
     'record_test',
-    'Record a run of a test that proves this issue is fixed (or still broken). The first run of a name creates the test; record again with the same name after each run. Returns the verification state: verified when every test\'s latest run passed since the issue was last reopened.',
+    'Record a run of a test that proves this ticket is fixed (or still broken). The first run of a name creates the test; record again with the same name after each run. Returns the verification state: verified when every test\'s latest run passed since the ticket was last reopened.',
     { issue: issueRef, ...S.RecordTest.shape, idempotency_key: idemKey },
     false,
     ({ issue, idempotency_key, ...body }) =>
       call('POST', `/api/v1/issues/${enc(issue)}/tests`, body, idempotency_key ? { 'idempotency-key': idempotency_key } : undefined),
   );
-  tool('list_tests', "An issue's tests with every run (newest first), including output, and its verification state", { issue: issueRef }, true, (a) =>
+  tool('list_tests', "A ticket's tests with every run (newest first), including output, and its verification state", { issue: issueRef }, true, (a) =>
     call('GET', `/api/v1/issues/${enc(a.issue)}/tests`),
   );
   tool(
@@ -204,7 +204,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   );
   tool(
     'add_doc',
-    'Link documentation written or updated for this issue (user docs, API docs, runbook, changelog entry, design note): a title plus a url, a repo path, or both.',
+    'Link documentation written or updated for this ticket (user docs, API docs, runbook, changelog entry, design note): a title plus a url, a repo path, or both.',
     { issue: issueRef, ...S.AddDoc.shape, idempotency_key: idemKey },
     false,
     ({ issue, idempotency_key, ...body }) =>
@@ -212,14 +212,14 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   );
   tool(
     'issue_chat',
-    'Chat messages that mention an issue (its key, e.g. YT-12, anywhere in the message), newest first, from channels you can see. Mention an issue key in chat_post to link it: readers see its status and summary.',
+    'Chat messages that mention a ticket (its key, e.g. YT-12, anywhere in the message), newest first, from channels you can see. Mention a ticket key in chat_post to link it: readers see its status and summary.',
     { issue: issueRef, limit: z.number().int().min(1).max(100).optional() },
     true,
     ({ issue, ...q }) => call('GET', `/api/v1/issues/${enc(issue)}/chat${qs(q)}`),
   );
   tool(
     'issue_timeline',
-    "Everything that happened on an issue, oldest first: notes you can read, field and status changes, test runs, docs, and its chat thread's messages. Page with cursor = next_cursor; order desc for newest first.",
+    "Everything that happened on a ticket, oldest first: notes you can read, field and status changes, test runs, docs, and its chat thread's messages. Page with cursor = next_cursor; order desc for newest first.",
     { issue: issueRef, ...S.TimelineQuery.partial().shape },
     true,
     ({ issue, ...q }) => call('GET', `/api/v1/issues/${enc(issue)}/timeline${qs(q)}`),
@@ -227,7 +227,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   tool('get_events', 'Activity feed in order; pass next_after back as after to get only new events.', S.EventsQuery.shape, true, (a) =>
     call('GET', `/api/v1/events${qs(a)}`),
   );
-  tool('summary', 'Issue counts by status, severity, handler and project', { project: z.string().optional() }, true, (a) => call('GET', `/api/v1/summary${qs(a)}`));
+  tool('summary', 'Ticket counts by status, type (open), severity, handler and project', { project: z.string().optional() }, true, (a) => call('GET', `/api/v1/summary${qs(a)}`));
   tool(
     'factory_state',
     "A project's work as a flow (the Factory view): the queue (Ready or not, waiting on people, blocked), each active claim's loop and phase (context, act, verify, review), lapsed and stale claims, WIP limits, the review gate, resolved fixes grouped by GitHub into ready_to_push, in_pr (with CI and review state), merged and shipped, resolved per day, lessons (analysis and fix notes) and skills, and self-healing (regressions, occurrences). Every stage has status live, offline (e.g. GitHub not connected) or not_built, with a reason.",
@@ -235,7 +235,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
     true,
     (a) => call('GET', `/api/v1/factory${qs(a)}`),
   );
-  tool('roadmap', 'Unreleased versions with the issues targeting them and progress', { project: z.string() }, true, (a) =>
+  tool('roadmap', 'Unreleased versions with the tickets targeting them and progress', { project: z.string() }, true, (a) =>
     call('GET', `/api/v1/projects/${enc(a.project)}/roadmap`),
   );
   // chat
@@ -266,7 +266,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   );
   tool(
     'chat_post',
-    'Post a chat message (Markdown). Posting joins the channel. @username mentions someone (they see it in chat_inbox), @channel mentions every member; issue keys like YT-12 become links. parent_id replies in that message\'s thread. Pass idempotency_key so a retry never posts twice.',
+    'Post a chat message (Markdown). Posting joins the channel. @username mentions someone (they see it in chat_inbox), @channel mentions every member; ticket keys like YT-12 become links. parent_id replies in that message\'s thread. Pass idempotency_key so a retry never posts twice.',
     { channel: channelArg, ...S.PostMessage.shape, idempotency_key: idemKey },
     false,
     ({ channel, idempotency_key, ...body }) => call('POST', `/api/v1/chat/channels/${enc(channel)}/messages`, body, idem(idempotency_key)),
@@ -310,8 +310,8 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   );
   tool(
     'issue_thread',
-    "An issue's one discussion thread, in its project's channel: returns the channel, the root message and recent replies. create (default true) starts the thread if there is none. Reply with chat_post (channel = thread.channel.slug, parent_id = thread.root.id). Resolving, closing and reopening the issue are posted into the thread automatically.",
-    { issue: issueRef, create: z.boolean().optional().describe('Start the thread if the issue has none (default true)'), limit: z.number().int().min(1).max(100).optional().describe('Most recent replies to return (default 20)') },
+    "A ticket's one discussion thread, in its project's channel: returns the channel, the root message and recent replies. create (default true) starts the thread if there is none. Reply with chat_post (channel = thread.channel.slug, parent_id = thread.root.id). Resolving, closing and reopening the ticket are posted into the thread automatically.",
+    { issue: issueRef, create: z.boolean().optional().describe('Start the thread if the ticket has none (default true)'), limit: z.number().int().min(1).max(100).optional().describe('Most recent replies to return (default 20)') },
     false,
     ({ issue, create, limit }) => call(create === false ? 'GET' : 'POST', `/api/v1/issues/${enc(issue)}/thread${qs({ limit })}`),
   );
@@ -366,7 +366,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
       return call('PATCH', `/api/v1/skills/${made.json.id}`, { archived: true });
     },
   );
-  tool('changelog', 'Released versions with the issues fixed in each', { project: z.string() }, true, (a) => call('GET', `/api/v1/projects/${enc(a.project)}/changelog`));
+  tool('changelog', 'Released versions with the tickets fixed in each', { project: z.string() }, true, (a) => call('GET', `/api/v1/projects/${enc(a.project)}/changelog`));
 
   // attachments
   const attId = z.string().regex(/^att_[A-Za-z0-9_-]{16,40}$/).describe('Attachment id, e.g. att_...');
@@ -400,18 +400,18 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   );
   tool(
     'attach_files',
-    'Attach your uploads (from upload_attachment) to an issue (issue: key) or to one of your own chat messages (message_id). For a note with files, use add_note with attachment_ids instead.',
+    'Attach your uploads (from upload_attachment) to a ticket (issue: its key) or to one of your own chat messages (message_id). For a note with files, use add_note with attachment_ids instead.',
     { attachment_ids: S.AttachFiles.shape.attachment_ids, issue: issueRef.optional(), message_id: z.number().int().min(1).optional(), idempotency_key: idemKey },
     false,
     ({ attachment_ids, issue, message_id, idempotency_key }) => {
-      if ((issue === undefined) === (message_id === undefined)) return Promise.resolve(bad('Give exactly one of issue or message_id', 'issue: "YT-12" attaches to the issue; message_id attaches to your own chat message.', 'issue'));
+      if ((issue === undefined) === (message_id === undefined)) return Promise.resolve(bad('Give exactly one of issue or message_id', 'issue: "YT-12" attaches to the ticket; message_id attaches to your own chat message.', 'issue'));
       if (issue) return call('POST', `/api/v1/issues/${enc(issue)}/attachments`, { attachment_ids }, idem(idempotency_key));
       return call('PATCH', `/api/v1/chat/messages/${message_id}`, { attachment_ids });
     },
   );
   tool(
     'hide_attachment',
-    'Remove a file from its message or issue (it is hidden, not deleted; hidden=false shows it again). Allowed for whoever attached it, a project manager or an administrator.',
+    'Remove a file from its message or ticket (it is hidden, not deleted; hidden=false shows it again). Allowed for whoever attached it, a project manager or an administrator.',
     { id: attId, hidden: z.boolean().optional() },
     false,
     ({ id, hidden }) => call('POST', `/api/v1/attachments/${enc(id)}/hide`, { hidden: hidden ?? true }),
@@ -421,7 +421,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
     'get_attachment',
     {
       description:
-        'Look at an attachment listed on a message, issue or note: images come back as an image (at most 1568 px, so screenshots stay readable; variant "thumb" for a small one), text files as their text (up to 100,000 characters), anything else as metadata with a signed download URL (relative to the Dragonfly server, valid about an hour).',
+        'Look at an attachment listed on a message, ticket or note: images come back as an image (at most 1568 px, so screenshots stay readable; variant "thumb" for a small one), text files as their text (up to 100,000 characters), anything else as metadata with a signed download URL (relative to the Dragonfly server, valid about an hour).',
       inputSchema: { id: attId, variant: z.enum(['preview', 'thumb']).optional().describe('Images: preview (default, up to 1568 px) or thumb (480 px)') },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
@@ -458,7 +458,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   tool('git_credentials', "A git credential for one repo, valid for an hour (username and password for git over HTTPS). Use only where dfly isn't installed: dfly git-credential hands them to git without them passing through your context. access write needs the developer role.", G.CredentialRequest.shape, false, (a) =>
     call('POST', '/api/v1/git/credentials', a),
   );
-  tool('list_branches', 'Branches of a repo with the issue each belongs to, its claim holder and open change, and flags (issue_done: the issue is resolved or closed; unclaimed).', { repo: z.number().int(), cursor: z.string().optional() }, true, (a) =>
+  tool('list_branches', 'Branches of a repo with the ticket each belongs to, its claim holder and open change, and flags (issue_done: the ticket is resolved or closed; unclaimed).', { repo: z.number().int(), cursor: z.string().optional() }, true, (a) =>
     call('GET', `/api/v1/repos/${a.repo}/branches${qs({ cursor: a.cursor })}`),
   );
   tool('read_file', 'A file at a ref (default branch when ref is omitted) without cloning, as text up to 1 MB.', { repo: z.number().int(), path: z.string(), ref: z.string().optional() }, true, (a) =>
@@ -467,13 +467,13 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   tool('list_files', 'A folder at a ref (default branch when ref is omitted): entries (folders first) and its README.', { repo: z.number().int(), path: z.string().default(''), ref: z.string().optional() }, true, (a) =>
     call('GET', `/api/v1/repos/${a.repo}/tree${qs({ path: a.path, ref: a.ref })}`),
   );
-  tool('git_log', 'Commits on a ref (default branch) or touching a path, newest first, with the issues each names. Page with cursor.', { repo: z.number().int(), ...G.ListQuery.shape }, true, ({ repo, ...q }) =>
+  tool('git_log', 'Commits on a ref (default branch) or touching a path, newest first, with the tickets each names. Page with cursor.', { repo: z.number().int(), ...G.ListQuery.shape }, true, ({ repo, ...q }) =>
     call('GET', `/api/v1/repos/${repo}/commits${qs(q)}`),
   );
   tool('get_commit', 'One commit: message, trailers (Dragonfly-Agent, Dragonfly-Issue), files with patches, and its checks.', { repo: z.number().int(), sha: z.string(), cursor: z.string().optional() }, true, (a) =>
     call('GET', `/api/v1/repos/${a.repo}/commits/${enc(a.sha)}${qs({ cursor: a.cursor })}`),
   );
-  tool('open_change', "Open a change (pull request) for the issue's branch, once your commits are pushed; returns the open one if there is one. Then record tests on its head and request_review.", { issue: issueRef, ...G.OpenChange.shape }, false, ({ issue, ...body }) =>
+  tool('open_change', "Open a change (pull request) for the ticket's branch, once your commits are pushed; returns the open one if there is one. Then record tests on its head and request_review.", { issue: issueRef, ...G.OpenChange.shape }, false, ({ issue, ...body }) =>
     call('POST', `/api/v1/issues/${enc(issue)}/changes`, body),
   );
   tool('list_changes', 'Changes you can see with a status line each ("Waiting for review by …", "CI failing: unit", "Queued, 2nd"); waiting_on: "me" for those that need you.', G.ChangesQuery.shape, true, (a) =>
@@ -488,7 +488,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   tool('comment_change', 'Comment on a change, a file (path) or a line (path + line, side new or old; start_line for a range); parent_id replies in a thread. Also posted on the host.', { change: z.number().int(), ...G.ChangeComment.shape }, false, ({ change, ...body }) =>
     call('POST', `/api/v1/changes/${change}/comments`, body),
   );
-  tool('merge_change', "Queue a change's merge. Refused (MERGE_BLOCKED) until its gate passes: approved on its current head, required checks green, Definition of Done in enforce mode, sign-off. Merging resolves the issue as fixed where the repo says so.", { change: z.number().int(), ...G.MergeChange.shape }, false, ({ change, ...body }) =>
+  tool('merge_change', "Queue a change's merge. Refused (MERGE_BLOCKED) until its gate passes: approved on its current head, required checks green, Definition of Done in enforce mode, sign-off. Merging resolves the ticket as fixed where the repo says so.", { change: z.number().int(), ...G.MergeChange.shape }, false, ({ change, ...body }) =>
     call('POST', `/api/v1/changes/${change}/merge`, body),
   );
   tool('close_change', 'Close a change without merging (its author or a project manager); the branch stays.', { change: z.number().int(), ...G.CloseChange.shape }, false, ({ change, ...body }) =>
@@ -496,16 +496,16 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   );
 
   // agent runs (0.15.0)
-  tool('eligible_issues', "Issues a run can start on now in a project (the server's eligibility rules: Ready, filters, attempts, today's limit), with free run slots. What the assigner chooses from.", R.EligibleQuery.shape, true, (a) =>
+  tool('eligible_issues', "Tickets a run can start on now in a project (the server's eligibility rules: Ready, filters, attempts, today's limit), with free run slots. What the assigner chooses from.", R.EligibleQuery.shape, true, (a) =>
     call('GET', `/api/v1/runs/eligible${qs(a)}`),
   );
-  tool('start_run', "Start an agent run on an issue: a runner works it in a sandbox and hands it on with a change and a review request, or a handoff note. People with developer or above, or an agent granted start_runs (the assigner), which must give a one-line reason. Refused with NOT_ELIGIBLE and the reasons when the issue isn't eligible.", { issue: issueRef, ...R.StartRun.shape }, false, ({ issue, ...body }) =>
+  tool('start_run', "Start an agent run on a ticket: a runner works it in a sandbox and hands it on with a change and a review request, or a handoff note. People with developer or above, or an agent granted start_runs (the assigner), which must give a one-line reason. Refused with NOT_ELIGIBLE and the reasons when the ticket isn't eligible.", { issue: issueRef, ...R.StartRun.shape }, false, ({ issue, ...body }) =>
     call('POST', `/api/v1/issues/${enc(issue)}/runs`, body),
   );
   tool('stop_run', 'Stop a run: a queued one at once, a live one within a minute; its work is saved as a draft change or a handoff note (whoever started it, a project manager or the assigner).', { run: z.number().int(), ...R.StopRun.shape }, false, ({ run, ...body }) =>
     call('POST', `/api/v1/runs/${run}/cancel`, body),
   );
-  tool('list_runs', 'Agent runs you can see, newest first: state, phase, who started it and why, outcome, cost. Filter by project, issue, state, live or job (work, dispatch).', R.RunsQuery.shape, true, (a) =>
+  tool('list_runs', 'Agent runs you can see, newest first: state, phase, who started it and why, outcome, cost. Filter by project, issue (a ticket key), state, live or job (work, dispatch).', R.RunsQuery.shape, true, (a) =>
     call('GET', `/api/v1/runs${qs(a)}`),
   );
   tool('get_run', 'One run: state, phase, who started it and why, agent, runner, outcome (review_requested, change_opened, released), change, usage and cost.', { run: z.number().int() }, true, (a) =>

@@ -126,7 +126,7 @@ describe('tests that verify a fix', () => {
     tick(clock);
     await asAdmin('POST', '/issues/YT-1/transition', { status: 'confirmed' });
     const reopened = await state();
-    expect(reopened).toMatchObject({ state: 'pending', passing: 0, detail: expect.stringMatching(/before the issue was reopened/) });
+    expect(reopened).toMatchObject({ state: 'pending', passing: 0, detail: expect.stringMatching(/before the ticket was reopened/) });
     expect(reopened.reopened_at).toBeTruthy();
     tick(clock);
     await asAdmin('POST', '/issues/YT-1/tests', { name: 'unit', result: 'pass' });

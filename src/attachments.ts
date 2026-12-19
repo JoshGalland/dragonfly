@@ -196,7 +196,7 @@ export class AttachmentService {
   /** The attachment if this actor may read it; 404 otherwise (an attachment you can't see doesn't exist for you). */
   readable(actor: Actor, publicId: string): Row {
     const a = this.row(publicId);
-    if (!a || !this.canRead(actor, a)) throw notFound('Attachment', publicId, 'Attachments are listed on the message or issue they belong to.');
+    if (!a || !this.canRead(actor, a)) throw notFound('Attachment', publicId, 'Attachments are listed on the message or ticket they belong to.');
     return a;
   }
 

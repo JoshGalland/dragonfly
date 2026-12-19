@@ -35,7 +35,7 @@ export async function fakeAgent(opts: { mode?: string; dfly: string[]; job: stri
     say({ type: 'result', subtype: isError ? 'error_during_execution' : 'success', is_error: isError, num_turns: 3, total_cost_usd: 0, duration_ms: Date.now() - started, result });
     return isError ? 1 : 0;
   };
-  if (!key) return finish('The fake agent only works issues.', true);
+  if (!key) return finish('The fake agent only works tickets.', true);
   const release = async (note: string) => {
     tool('mcp__dragonfly__release_claim', { issue: key, note });
     const r = await call('POST', `/api/v1/issues/${encodeURIComponent(key)}/release`, { note });
@@ -46,7 +46,7 @@ export async function fakeAgent(opts: { mode?: string; dfly: string[]; job: stri
     case 'silent':
       return finish('Nothing to do.');
     case 'handoff':
-      text('Reading the issue. It needs a decision from a person.');
+      text('Reading the ticket. It needs a decision from a person.');
       await release('Fake agent (handoff mode): this needs a person to decide the approach.');
       return finish('Handed back.');
     case 'sleep': {

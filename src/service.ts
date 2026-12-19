@@ -181,7 +181,7 @@ export class Service {
 
   /** Refuse a run token (0.15.0): runs can't create tokens, change settings or merge. */
   refuseRunToken(actor: Actor, what: string) {
-    if (actor.run) throw forbidden(`A run's token can't ${what}`, 'Runs work on one issue and hand it on with a change and a review request; a person does the rest.');
+    if (actor.run) throw forbidden(`A run's token can't ${what}`, 'Runs work on one ticket and hand it on with a change and a review request; a person does the rest.');
   }
 
   /**
@@ -737,7 +737,7 @@ export class Service {
     const u = this.userByName(name === 'me' ? actor.username : name);
     const asActor: Actor = { id: u.id, username: u.username, kind: u.kind, isAdmin: !!u.is_admin, scopes: ['read'], via: 'token' };
     if (this.roleOn(asActor, p.id) < ROLES.developer)
-      throw invalid('handler', `${u.username} lacks the developer role needed to handle issues in ${p.key}`, 'Handlers need the developer role on the project.');
+      throw invalid('handler', `${u.username} lacks the developer role needed to handle tickets in ${p.key}`, 'Handlers need the developer role on the project.');
     return u.id as number;
   }
 
@@ -948,7 +948,7 @@ export class Service {
     const reasons: { code: string; message: string }[] = [];
     if (!String(row.acceptance_criteria ?? '').trim()) reasons.push({ code: 'NO_ACCEPTANCE_CRITERIA', message: 'No acceptance criteria yet' });
     if (row.open_blockers > 0)
-      reasons.push({ code: 'BLOCKED', message: `Blocked by ${row.open_blockers === 1 ? 'an open issue' : `${row.open_blockers} open issues`}` });
+      reasons.push({ code: 'BLOCKED', message: `Blocked by ${row.open_blockers === 1 ? 'an open ticket' : `${row.open_blockers} open tickets`}` });
     if (row.status === 'feedback') reasons.push({ code: 'WAITING_ON_FEEDBACK', message: 'Waiting on a person (feedback)' });
     return { ready: reasons.length === 0, required: !!row.project_require_ready, reasons };
   }
@@ -1018,9 +1018,9 @@ export class Service {
     let row: Row | undefined;
     if (m) row = this.db.prepare(`${this.issueSelect} WHERE p.key = ? COLLATE NOCASE AND i.number = ?`).get(m[1]!, Number(m[2])) as Row | undefined;
     else if (/^\d+$/.test(ref)) row = this.db.prepare(`${this.issueSelect} WHERE i.id = ?`).get(Number(ref)) as Row | undefined;
-    else throw invalid('issue', `'${ref}' is not an issue reference`, 'Use the issue key, e.g. YT-12.');
+    else throw invalid('issue', `'${ref}' is not a ticket reference`, 'Use the ticket key, e.g. YT-12.');
     const role = row ? this.roleOn(actor, row.project_id) : 0;
-    if (!row || !role) throw notFound('Issue', ref);
+    if (!row || !role) throw notFound('Ticket', ref);
     const project = this.db.prepare('SELECT * FROM projects WHERE id = ?').get(row.project_id) as Row;
     return { row, role, project };
   }
@@ -1216,7 +1216,7 @@ export class Service {
         seen.set(cacheKey, r && roles.has(r.project_id) ? `${r.key}-${r.number}` : null);
       }
       const key = seen.get(cacheKey)!;
-      return { text: key ? `${type} ${key}` : `${type} an issue you can't see`, key };
+      return { text: key ? `${type} ${key}` : `${type} a ticket you can't see`, key };
     };
   }
 
@@ -1435,7 +1435,7 @@ export class Service {
 
   private checkRevision(row: Row, expected: number | undefined) {
     if (expected !== undefined && expected !== row.revision)
-      throw conflict('REVISION_CONFLICT', `Issue changed since revision ${expected} (now ${row.revision})`, 'Re-read the issue, merge your change, and retry with the new revision.', {
+      throw conflict('REVISION_CONFLICT', `Ticket changed since revision ${expected} (now ${row.revision})`, 'Re-read the ticket, merge your change, and retry with the new revision.', {
         current_revision: row.revision,
       });
   }
@@ -1537,7 +1537,7 @@ export class Service {
     this.need(actor, 'write');
     return tx(this.db, () => {
       const { row, project } = this.issueRow(actor, ref);
-      this.requireRole(actor, project.id, 'updater', 'edit issues');
+      this.requireRole(actor, project.id, 'updater', 'edit tickets');
       this.checkRevision(row, input.expected_revision);
       const changes: { col: string; field: string; value: unknown; display: unknown; old: unknown }[] = [];
       const set = (field: string, col: string, value: unknown, display: unknown = value) => {
@@ -1600,7 +1600,7 @@ export class Service {
       this.checkRevision(row, input.expected_revision);
       const from = row.status as Status;
       const to = input.status;
-      if (from === to && !input.resolution) throw conflict('NO_CHANGE', `Issue is already ${to}`, 'Send a different status.');
+      if (from === to && !input.resolution) throw conflict('NO_CHANGE', `Ticket is already ${to}`, 'Send a different status.');
       if (from !== to && !WORKFLOW[from].includes(to))
         throw conflict('INVALID_TRANSITION', `Can't move from ${from} to ${to}`, `Allowed from ${from}: ${WORKFLOW[from].join(', ')}.`, { allowed: WORKFLOW[from] });
       // The review stage follows the same rules whichever route is used (request_review, submit_review, a transition
@@ -1637,10 +1637,10 @@ export class Service {
     if (done) {
       resolution = input.resolution ?? (['open', 'reopened'].includes(row.resolution) ? 'fixed' : row.resolution);
       if (resolution === 'open' || resolution === 'reopened')
-        throw invalid('resolution', `A ${to} issue can't have resolution "${resolution}"`, 'Use fixed, duplicate, not_a_bug, wont_fix, unable_to_duplicate, not_fixable or suspended.');
+        throw invalid('resolution', `A ${to} ticket can't have resolution "${resolution}"`, 'Use fixed, duplicate, not_a_bug, wont_fix, unable_to_duplicate, not_fixable or suspended.');
     } else {
       if (input.resolution && input.resolution !== 'open' && input.resolution !== 'reopened')
-        throw invalid('resolution', `Resolution "${input.resolution}" only applies to resolved or closed issues`, 'Omit resolution when reopening or triaging.');
+        throw invalid('resolution', `Resolution "${input.resolution}" only applies to resolved or closed tickets`, 'Omit resolution when reopening or triaging.');
       if (DONE_STATUSES.includes(from)) resolution = 'reopened';
     }
     const warnings: Warning[] = [];
@@ -1650,7 +1650,7 @@ export class Service {
     }
     if (to === 'assigned') handlerId = input.handler ? this.handlerId(actor, project, input.handler) : (row.handler_id ?? actor.id);
     if (resolution === 'duplicate') {
-      if (!input.duplicate_of) throw invalid('duplicate_of', 'Resolution "duplicate" needs duplicate_of', 'Give the key of the issue this one duplicates.');
+      if (!input.duplicate_of) throw invalid('duplicate_of', 'Resolution "duplicate" needs duplicate_of', 'Give the key of the ticket this one duplicates.');
       this.link(actor, String(row.id), { type: 'duplicate_of', target: input.duplicate_of });
     }
     const fixedVersion = input.fixed_version ? this.versionId(project, input.fixed_version, 'fixed_version') : row.fixed_version_id;
@@ -1839,7 +1839,7 @@ export class Service {
       case 'reviewed':
         return 'Ask for a review with request_review; someone who did not do the work approves it.';
       case 'change_merged':
-        return 'Open a change for the issue branch (open_change), get it reviewed, then merge it (merge_change).';
+        return 'Open a change for the ticket branch (open_change), get it reviewed, then merge it (merge_change).';
       case 'checks_passing':
         return "Fix what the change's failing checks report and push again; get_change lists them.";
       default:
@@ -1876,7 +1876,7 @@ export class Service {
           'Make the failing rules pass instead: ' + failing.map((c) => this.doneHint(key, c)).join(' '),
         );
       this.event(actor, project.id, row.id, 'done_overridden', 'done', null, failing.map((c) => c.rule).join(', '), { reason, failing });
-      return [{ code: 'DONE_OVERRIDDEN', message: `Resolved although ${failing.length === 1 ? 'a rule fails' : `${failing.length} rules fail`} (${failing.map((c) => c.rule).join(', ')}); your reason is recorded`, hint: 'The override is in the issue history.' }];
+      return [{ code: 'DONE_OVERRIDDEN', message: `Resolved although ${failing.length === 1 ? 'a rule fails' : `${failing.length} rules fail`} (${failing.map((c) => c.rule).join(', ')}); your reason is recorded`, hint: 'The override is in the ticket history.' }];
     }
     throw conflict(
       'DONE_RULES_FAILING',
@@ -2009,7 +2009,7 @@ export class Service {
       if (row.status === 'closed') throw conflict('ISSUE_CLOSED', `${key} is closed`, 'Reopen it first if there is more to do.');
       const st = this.signoffState(row, this.cycleStart(row));
       if (!st.required)
-        throw conflict('SIGNOFF_NOT_REQUIRED', `${key} doesn't need sign-off`, `${project.key} asks for sign-off only on issues with certain tags or categories (get_project: signoff). Resolve it as usual.`);
+        throw conflict('SIGNOFF_NOT_REQUIRED', `${key} doesn't need sign-off`, `${project.key} asks for sign-off only on tickets with certain tags or categories (get_project: signoff). Resolve it as usual.`);
       if (st.state === 'approved') throw conflict('ALREADY_SIGNED_OFF', `${st.latest!.decided_by} already signed off ${key}`, 'Go ahead and resolve or close it.');
       if (st.state === 'pending')
         throw conflict('SIGNOFF_PENDING', `${st.latest!.requested_by} already asked for sign-off on ${key}`, 'Wait for a person to decide it; it shows in their Waiting on you.', {
@@ -2022,7 +2022,7 @@ export class Service {
       this.event(actor, project.id, row.id, 'signoff_requested', 'signoff', null, actor.username, { signoff_id: id, action: input.action, note: input.note });
       const who = this.signoffApprovers(project.id).filter((u) => u.id !== actor.id).map((u) => `@${u.username}`);
       const note = input.note.trim() ? ` "${input.note.trim().replace(/\s+/g, ' ').slice(0, 280)}${input.note.trim().length > 280 ? '…' : ''}"` : '';
-      this.signoffNotice(actor, key, `Sign-off needed to ${input.action} ${key} (${st.reason}), asked by ${actor.username}.${note}${who.length ? ` ${who.join(' ')}: approve or decline it on the issue page.` : ''}`);
+      this.signoffNotice(actor, key, `Sign-off needed to ${input.action} ${key} (${st.reason}), asked by ${actor.username}.${note}${who.length ? ` ${who.join(' ')}: approve or decline it on the ticket page.` : ''}`);
       this.touchUpdated(row.id);
       return this.getIssue(actor, String(row.id));
     });
@@ -2036,11 +2036,11 @@ export class Service {
       const key = `${row.project_key}-${row.number}`;
       if (!this.canSignOff(actor, project.id))
         throw forbidden(
-          actor.kind === 'agent' ? "Agents can't sign off, whatever their role: a person has to" : `Only a project manager or administrator can sign off ${project.key} issues`,
+          actor.kind === 'agent' ? "Agents can't sign off, whatever their role: a person has to" : `Only a project manager or administrator can sign off ${project.key} tickets`,
           actor.kind === 'agent' ? 'Ask for it with request_signoff; it shows in the approvers\' Waiting on you.' : 'Ask a project manager.',
         );
       const st = this.signoffState(row, this.cycleStart(row));
-      if (!st.required) throw conflict('SIGNOFF_NOT_REQUIRED', `${key} doesn't need sign-off`, `${project.key} asks for sign-off only on issues with certain tags or categories.`);
+      if (!st.required) throw conflict('SIGNOFF_NOT_REQUIRED', `${key} doesn't need sign-off`, `${project.key} asks for sign-off only on tickets with certain tags or categories.`);
       if (st.state === 'approved') throw conflict('ALREADY_SIGNED_OFF', `${st.latest!.decided_by} already signed off ${key}`, 'Nothing to decide.');
       if (st.state !== 'pending' && input.verdict === 'decline')
         throw conflict('NO_SIGNOFF_REQUEST', `Nobody has asked for sign-off on ${key}`, 'Decline a request once someone asks; to stop the work, comment or change its status instead.');
@@ -2172,7 +2172,7 @@ export class Service {
       const key = `${row.project_key}-${row.number}`;
       if (row.status === 'review') throw conflict('ALREADY_IN_REVIEW', `${key} is already waiting for review`, 'Wait for a reviewer, or withdraw it with transition_issue status=assigned.');
       if (!WORKFLOW[row.status as Status].includes('review'))
-        throw conflict('INVALID_TRANSITION', `Only assigned issues go to review; ${key} is ${row.status}`, 'Claim it first (claiming assigns it to you), do the work, then request review.', {
+        throw conflict('INVALID_TRANSITION', `Only assigned tickets go to review; ${key} is ${row.status}`, 'Claim it first (claiming assigns it to you), do the work, then request review.', {
           allowed: WORKFLOW[row.status as Status],
         });
       return this.startReview(actor, row, project, input.note);
@@ -2220,7 +2220,7 @@ export class Service {
       this.requireRole(actor, project.id, 'developer', 'review work');
       this.checkRevision(row, input.expected_revision);
       if (row.status !== 'review')
-        throw conflict('NOT_IN_REVIEW', `${row.project_key}-${row.number} is ${row.status}, not waiting for review`, 'Only issues in review can be reviewed; the handler asks with request_review.');
+        throw conflict('NOT_IN_REVIEW', `${row.project_key}-${row.number} is ${row.status}, not waiting for review`, 'Only tickets in review can be reviewed; the handler asks with request_review.');
       return this.decideReview(actor, row, project, input.verdict, input);
     });
   }
@@ -2403,7 +2403,7 @@ export class Service {
       state = 'pending';
       const bits = [];
       if (skipped) bits.push(`${skipped} skipped`);
-      if (stale) bits.push(`${stale} passed only before the issue was reopened`);
+      if (stale) bits.push(`${stale} passed only before the ticket was reopened`);
       detail = `${bits.join(', ')}: run ${skipped + stale === 1 ? 'it' : 'them'} again`;
     }
     return { state, detail, tests: n, passing: passing - stale, failing, last_run_at: last, reopened_at: cycle.reopened ? cycle.at : null };
@@ -2476,7 +2476,7 @@ export class Service {
       const t = this.db.prepare('SELECT * FROM issue_tests WHERE issue_id = ? AND name = ?').get(row.id, input.name) as Row | undefined;
       if (!t) {
         const names = (this.db.prepare('SELECT name FROM issue_tests WHERE issue_id = ? ORDER BY id').all(row.id) as Row[]).map((x) => `"${x.name}"`);
-        throw notFound('Test', input.name, names.length ? `This issue's tests: ${names.join(', ')}.` : 'This issue has no tests yet.');
+        throw notFound('Test', input.name, names.length ? `This ticket's tests: ${names.join(', ')}.` : 'This ticket has no tests yet.');
       }
       const before = this.verification(row);
       if (!!t.retired_at !== input.retired) {
@@ -2593,8 +2593,8 @@ export class Service {
     return tx(this.db, () => {
       const { row, project } = this.issueRow(actor, ref);
       if (actor.run && actor.run.issueId !== row.id)
-        throw forbidden("A run's token can claim only the run's own issue", 'Finish this issue, or release it with a handoff note.');
-      this.requireRole(actor, project.id, 'developer', 'claim issues');
+        throw forbidden("A run's token can claim only the run's own ticket", 'Finish this ticket, or release it with a handoff note.');
+      this.requireRole(actor, project.id, 'developer', 'claim tickets');
       const key = `${row.project_key}-${row.number}`;
       if (!OPEN_STATUSES.includes(row.status))
         throw conflict('ISSUE_NOT_OPEN', `${key} is ${row.status}`, 'Reopen it first with a transition.');
@@ -2746,9 +2746,9 @@ export class Service {
       const a = this.issueRow(actor, ref);
       const b = this.issueRow(actor, input.target);
       // A link changes both issues (each lists it, and blocks/blocked_by decides what next_issue hands out).
-      this.requireRole(actor, a.project.id, 'updater', 'link issues');
-      if (b.project.id !== a.project.id) this.requireRole(actor, b.project.id, 'updater', `link issues to ${b.row.project_key} issues`);
-      if (a.row.id === b.row.id) throw invalid('target', "An issue can't be linked to itself");
+      this.requireRole(actor, a.project.id, 'updater', 'link tickets');
+      if (b.project.id !== a.project.id) this.requireRole(actor, b.project.id, 'updater', `link tickets to ${b.row.project_key} tickets`);
+      if (a.row.id === b.row.id) throw invalid('target', "A ticket can't be linked to itself");
       let [src, dst, type] = [a.row, b.row, input.type as LinkType];
       if (!CANONICAL_LINKS.includes(type)) [src, dst, type] = [b.row, a.row, LINK_INVERSE[type]];
       if (type === 'related_to' && src.id > dst.id) [src, dst] = [dst, src];
@@ -2791,13 +2791,13 @@ export class Service {
     const keyOf = this.db.prepare('SELECT i.project_id, p.key, i.number FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.id = ?');
     const names = ids.map((id) => {
       const r = keyOf.get(id) as Row;
-      return roles.has(r.project_id) ? `${r.key}-${r.number}` : 'an issue you can’t see';
+      return roles.has(r.project_id) ? `${r.key}-${r.number}` : 'a ticket you can’t see';
     });
     const srcKey = `${src.project_key}-${src.number}`;
     throw conflict(
       'LINK_CYCLE',
       `${srcKey} can't block ${dst.project_key}-${dst.number}: that would make a blocking cycle (${srcKey} → ${names.join(' → ')})`,
-      'Issues in a blocking cycle wait on each other forever, and next_issue never hands them out. Remove the loop: link only the real dependency, or use related_to.',
+      'Tickets in a blocking cycle wait on each other forever, and next_issue never hands them out. Remove the loop: link only the real dependency, or use related_to.',
       { cycle: [srcKey, ...names] },
     );
   }

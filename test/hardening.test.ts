@@ -69,7 +69,7 @@ describe('events feed', () => {
     const linked = feed.body.events.filter((e: any) => e.type === 'linked');
     expect(linked).toHaveLength(2);
     expect(JSON.stringify(feed.body)).not.toContain('BB-1');
-    expect(linked.map((e: any) => e.new)).toEqual(["related_to an issue you can't see", "blocks an issue you can't see"]);
+    expect(linked.map((e: any) => e.new)).toEqual(["related_to a ticket you can't see", "blocks a ticket you can't see"]);
     expect(JSON.stringify((await dev('GET', '/events?order=desc')).body)).not.toContain('BB-1');
     const issue = await dev('GET', '/issues/YT-1');
     expect(JSON.stringify(issue.body.history)).not.toContain('BB-1');

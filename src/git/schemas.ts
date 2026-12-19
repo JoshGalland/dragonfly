@@ -79,7 +79,7 @@ export const FileQuery = z.object({
 });
 
 export const OpenChange = z.object({
-  repo: text(64).optional().describe('Repo name in the project; defaults to the issue branch\'s repo'),
+  repo: text(64).optional().describe('Repo name in the project; defaults to the ticket branch\'s repo'),
   title: text(250).optional(),
   body: text(20000).optional(),
   draft: z.boolean().default(false),
@@ -89,7 +89,7 @@ export const UpdateChange = z.object({
   title: text(250).optional(),
   body: text(20000).optional(),
   draft: z.boolean().optional(),
-  issue: text(30).nullable().optional().describe('Link the change to this issue (KEY-n)'),
+  issue: text(30).nullable().optional().describe('Link the change to this ticket (KEY-n)'),
   expected_revision: z.number().int().optional(),
 });
 
