@@ -83,7 +83,7 @@ You need administrator rights in Dragonfly, and on GitHub the account or organis
 
 1. Set `DRAGONFLY_PUBLIC_URL` to the address people use to reach Dragonfly (for example `https://dragonfly.example.com`) and restart. GitHub sends webhooks there, so it must be reachable from the internet at `/api/v1/git/webhooks/…`.
 2. Open **Git → Admin** and choose **Connect GitHub**. Dragonfly sends GitHub a manifest for a private GitHub App with the permissions it needs; you name it and confirm on GitHub. GitHub returns the app's private key and webhook secret to Dragonfly, which stores them in a file readable only by the server, beside the database.
-3. Install the app on the repositories Dragonfly should use (GitHub offers this straight after creating it).
+3. Install the app on the repositories Dragonfly should use. GitHub offers this straight after creating it; if you skipped it, choose **Install on repositories** under **Git → Admin**. Until the app is installed, linking a repository says so.
 4. In each project, a manager links a repository under **Repos** on the project page.
 
 ### Several repositories in one project

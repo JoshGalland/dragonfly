@@ -145,8 +145,8 @@ export class GitService {
         GIT_CONFLICT: [409, 'Refresh and try again; the host refused it as it stands.'],
         GIT_STALE_HEAD: [409, 'The branch moved since you looked: re-read the change and try again with its current head.'],
         GIT_RATE_LIMITED: [429, e.retryAt ? `Try again after ${new Date(e.retryAt).toISOString()}.` : 'Try again in a minute.'],
-        GIT_UNAVAILABLE: [502, 'The git host could not be reached; try again shortly.'],
-        GIT_FORBIDDEN: [502, "The git host refused Dragonfly's app: an administrator can check the connection's permissions under Admin → Git."],
+        GIT_UNAVAILABLE: [503, 'The git host could not be reached; try again shortly.'],
+        GIT_FORBIDDEN: [424, "The git host refused Dragonfly's app: an administrator can check the connection's permissions under Admin → Git."],
         GIT_INVALID: [400, 'Check the request.'],
       };
       const [status, hint] = hints[e.code];
@@ -313,7 +313,7 @@ export class GitService {
       method: 'POST',
       headers: { accept: 'application/vnd.github+json', 'user-agent': 'Dragonfly', 'x-github-api-version': '2026-03-10' },
     });
-    if (res.status !== 201 && res.status !== 200) throw new DfError(502, 'GIT_SETUP_FAILED', `GitHub refused the setup code (${res.status})`, 'Start again from Admin → Git.');
+    if (res.status !== 201 && res.status !== 200) throw new DfError(424, 'GIT_SETUP_FAILED', `GitHub refused the setup code (${res.status})`, 'Start again from Admin → Git.');
     const app = JSON.parse(await res.text()) as Row;
     const dir = this.secretsDir()!;
     mkdirSync(dir, { recursive: true, mode: 0o700 });

@@ -20,7 +20,7 @@ function enforces(c: RepoCapabilities): string {
 
 /**
  * The project's linked repos (everyone sees them) and, for managers, linking one, its settings and the branch rules.
- * Sits on the project's Setup tab next to the Factory's read-only GitHub setting.
+ * Sits on the project's Setup tab: the one place a project's repository is set (the Factory reads it too).
  */
 export function ProjectRepos(props: { project: Project; manager: boolean }) {
   const [res, { refetch, mutate }] = createResource(() => props.project.key, (k) => git.repos(k));

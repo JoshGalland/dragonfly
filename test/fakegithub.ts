@@ -146,6 +146,7 @@ export class FakeGitHub {
     let g: RegExpExecArray | null;
 
     if (m(/^GET \/app$/)) return res(200, { id: Number(APP_ID), slug: 'dragonfly-test' });
+    if (m(/^GET \/app\/installations$/)) return res(200, []); // installed nowhere (only asked when no installation id is set)
     if (m(/^GET \/app\/installations\/77$/))
       return res(200, { id: 77, account: { login: 'acme' }, permissions: { contents: 'write', pull_requests: 'write', checks: 'write', metadata: 'read', administration: 'write', statuses: 'read', actions: 'read', workflows: 'write' } });
     if (m(/^POST \/app\/installations\/77\/access_tokens$/)) {

@@ -216,19 +216,3 @@ test('phone: a stacked flow that reads top to bottom, reached from the Board', a
   expect(problems).toEqual([]);
   await ctx.close();
 });
-
-test('project page: managers set the GitHub repository', async ({ browser }) => {
-  const { ctx, page, problems } = await open(browser, '/projects/FOFF?tab=team');
-  const form = page.getByRole('form', { name: 'GitHub repository' });
-  await form.getByLabel('Repository (owner/name)').fill('not a repo');
-  await form.getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByText(/GitHub repository as "owner\/name"/)).toBeVisible();
-  await form.getByLabel('Repository (owner/name)').fill('acme/app');
-  await form.getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByText('GitHub repository set to acme/app')).toBeVisible();
-  expect((await caller(BASE, TOKEN)('GET', '/projects/FOFF')).github).toEqual({ repo: 'acme/app', default_branch: null });
-  // Put it back so the offline test stays offline on reruns.
-  await caller(BASE, TOKEN)('PATCH', '/projects/FOFF', { github_repo: null });
-  expect(problems.filter((p) => !p.includes('400'))).toEqual([]);
-  await ctx.close();
-});

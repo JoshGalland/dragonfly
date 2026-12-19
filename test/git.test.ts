@@ -126,6 +126,16 @@ describe('repos and branches', () => {
     expect((await w.author('POST', '/projects/YT/repos', { repo: 'acme/app' })).status).toBe(403);
   });
 
+  it('says the app is not installed with a status Cloudflare passes through (not 502)', async () => {
+    const gh = new FakeGitHub();
+    const ctx = await setup({ git: { env: gitEnv({ DRAGONFLY_GITHUB_APP_INSTALLATION_ID: '' }), fetch: gh.fetch, inline: true, publicUrl: 'https://df.test', providerOptions: { writeGapMs: 0 } } });
+    for (const [method, url, body] of [['GET', '/git/repos-available', undefined], ['POST', '/projects/YT/repos', { repo: 'acme/app' }]] as const) {
+      const res = await ctx.asAdmin(method, url, body as any);
+      expect(res.status).toBe(424);
+      expect(res.body.error).toMatchObject({ code: 'GIT_FORBIDDEN', message: expect.stringContaining('not installed on any account yet') });
+    }
+  });
+
   it('claiming an issue makes its branch from the default branch and says where it is', async () => {
     const w = await world();
     const key = await report(w.asAdmin, 'Crash on start');

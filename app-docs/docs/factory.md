@@ -48,7 +48,7 @@ The production lanes need the project's GitHub repository. Dragonfly only ever r
 
 ### Connect a project
 
-If the project has linked repositories under **Repos** (see [Code and GitHub](code.md#set-up-github)), the Factory uses the first linked one, the same repository issue branches go to. Otherwise a project manager sets the repository on the project's **Setup** tab, under **GitHub** (`owner/name`, for example `octo-org/app`). The release branch is optional; without it, the repository's default branch is used. Over the API: `PATCH /api/v1/projects/{key}` with `github_repo` and `github_default_branch` (`null` removes them).
+A project manager links the repository under **Repos** on the project's **Setup** tab (see [Code and GitHub](code.md#set-up-github)). The Factory reads the first linked one, the same repository issue branches go to. On a server without the GitHub App, the Factory can still read a repository set over the API: `PATCH /api/v1/projects/{key}` with `github_repo` (`owner/name`, for example `octo-org/app`) and the optional `github_default_branch` (`null` removes them; without a branch, the repository's default is used).
 
 Public repositories work without a token, within GitHub's low limit for anonymous requests (60 an hour per server address). Private repositories need a token on the server.
 

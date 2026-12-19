@@ -460,7 +460,7 @@ export class FactoryService {
     const base = { repo, source, connected: false, authenticated: !!gh?.authenticated };
     if (!repo)
       return {
-        part: offline('GitHub not connected: a project manager links a repository under Repos on the project page (or sets github_repo, "owner/name", on the Setup tab). Private repositories also need DRAGONFLY_GITHUB_TOKEN on the server.'),
+        part: offline('GitHub not connected: a project manager links a repository under Repos on the project page. Private repositories also need DRAGONFLY_GITHUB_TOKEN on the server.'),
         info: base, states: null,
       };
     if (!gh) return { part: offline('GitHub not connected: this server has GitHub turned off.'), info: base, states: null };
