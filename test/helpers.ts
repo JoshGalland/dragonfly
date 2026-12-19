@@ -40,8 +40,12 @@ export async function setup(opts: Partial<AppOptions> = {}) {
   return { app, db, clock, svc, admin, asAdmin, client, member, filesDir };
 }
 
-/** SQL that undoes the 0.15.0 migration (agent runs: runners, runs, run tokens, runner settings). */
+/** SQL that undoes the 0.16.0 migration (ticket types). */
+export const UNDO_0160 = 'DROP INDEX issues_type; ALTER TABLE issues DROP COLUMN type; ';
+
+/** SQL that undoes the 0.15.0 migration (agent runs: runners, runs, run tokens, runner settings), and the later ones. */
 export const UNDO_0150 =
+  UNDO_0160 +
   "DROP INDEX runs_one_dispatch; DROP INDEX runs_one_live; DROP INDEX runs_project; DROP INDEX runs_issue; DROP INDEX runs_state; " +
   "ALTER TABLE api_tokens DROP COLUMN run_id; ALTER TABLE projects DROP COLUMN runner_settings; DROP TABLE runs; DROP TABLE runners; " +
   "DELETE FROM settings WHERE key LIKE 'runner_%'; ";

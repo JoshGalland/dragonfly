@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  DOC_KINDS, LINK_TYPES, NOTE_KINDS, TEST_KINDS, TEST_RESULTS, PRIORITIES, REPRODUCIBILITY, RESOLUTIONS, REVIEW_VERDICTS, ROLE_NAMES, SCOPES, SEVERITIES, STATUSES,
+  DOC_KINDS, LINK_TYPES, NOTE_KINDS, TEST_KINDS, TEST_RESULTS, PRIORITIES, REPRODUCIBILITY, RESOLUTIONS, REVIEW_VERDICTS, ROLE_NAMES, SCOPES, SEVERITIES, STATUSES, TICKET_TYPES,
   USER_KINDS, WIP_MODES, WIP_STATUSES, DONE_MODES, DONE_RULES, SIGNOFF_VERDICTS,
 } from './enums.js';
 
@@ -128,6 +128,10 @@ export const ReportIssue = z.object({
   actual: text(10000).default(''),
   acceptance_criteria: text(20000).default('').describe('What must be true for the issue to be done, as a Markdown checklist ("- [ ] ..."). Needed for the issue to be Ready'),
   environment: z.record(z.string(), z.unknown()).optional().describe('e.g. {"platform":"android","os":"16","app_version":"0.3.1","device":"Nothing Phone (2a)"}'),
+  type: z
+    .enum(TICKET_TYPES)
+    .optional()
+    .describe('What kind of ticket: bug, feature, suggestion, documentation or release. Default: the value of a type:<value> tag if given, else feature when severity is feature, else bug'),
   severity: z.enum(SEVERITIES).default('minor'),
   priority: z.enum(PRIORITIES).default('normal'),
   reproducibility: z.enum(REPRODUCIBILITY).default('have_not_tried'),
@@ -151,6 +155,7 @@ export const UpdateIssue = z.object({
   actual: text(10000).optional(),
   acceptance_criteria: text(20000).optional().describe('Markdown checklist of what must be true for the issue to be done; needed for it to be Ready'),
   environment: z.record(z.string(), z.unknown()).nullable().optional(),
+  type: z.enum(TICKET_TYPES).optional().describe('bug, feature, suggestion, documentation or release'),
   severity: z.enum(SEVERITIES).optional(),
   priority: z.enum(PRIORITIES).optional(),
   reproducibility: z.enum(REPRODUCIBILITY).optional(),
@@ -279,6 +284,7 @@ export const SearchFilters = z.object({
   handler: z.string().optional().describe('username, "me" or "none"'),
   handler_kind: z.enum(USER_KINDS).optional().describe('Only issues handled by a person (human) or by an agent'),
   reporter: z.string().optional().describe('username or "me"'),
+  type: z.array(z.enum(TICKET_TYPES)).optional().describe('Only tickets of these types (bug, feature, suggestion, documentation, release)'),
   min_severity: z.enum(SEVERITIES).optional(),
   min_priority: z.enum(PRIORITIES).optional(),
   tag: z.string().optional(),
@@ -318,7 +324,7 @@ export type SearchInput = z.input<typeof SearchQuery>;
 export const SavedSearch = SearchFilters.omit({ saved: true }).strict();
 
 export const NextIssue = SearchQuery.pick({
-  project: true, include_subprojects: true, min_severity: true, min_priority: true, tag: true, exclude_tags: true, category: true, text: true,
+  project: true, include_subprojects: true, type: true, min_severity: true, min_priority: true, tag: true, exclude_tags: true, category: true, text: true,
 }).extend({
   include_feedback: bool.default(false).describe('Also hand out issues in "feedback" (waiting on someone outside the agent loop); skipped by default'),
   include_blocked: bool.default(false).describe('Also hand out issues blocked by an open issue (blocked_by link); skipped by default. Ignored in projects that require Ready issues'),

@@ -46,7 +46,7 @@ interface Route {
   run: (svc: Service, c: Ctx) => unknown;
 }
 
-const LIST_KEYS = new Set(['status', 'exclude_tags']);
+const LIST_KEYS = new Set(['status', 'exclude_tags', 'type']);
 const BOOL_KEYS = new Set(['live', 'open', 'claimed', 'include_subprojects', 'blocked', 'ready', 'all', 'archived', 'include_body', 'raw', 'include_archived', 'refresh', 'preview']);
 const NUM_KEYS = new Set(['limit', 'offset', 'after', 'before', 'days']);
 

@@ -35,14 +35,14 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
   dfly whoami | projects | project KEY
   dfly flow KEY [--wip assigned=5,review=3,new=none] [--wip-mode warn|enforce] [--require-ready on|off]
               shows (and, as a manager, changes) a project's WIP limits per column and its Ready gate
-  dfly search [--project YT] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--limit 20]
+  dfly search [--project YT] [--type bug,feature] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--limit 20]
               --text is full-text: all words match, "quoted phrases" in order, word* a prefix; best match first
   dfly search "words to find" [--project YT] ...   the same, with the text as an argument
   dfly show YT-12
-  dfly report --project YT --summary "..." [--description ..] [--steps ..] [--actual ..] [--severity major]
+  dfly report --project YT --summary "..." [--type bug|feature|suggestion|documentation|release] [--description ..] [--steps ..] [--actual ..] [--severity major]
               [--priority high] [--fingerprint F] [--tag t]... [--env '{"os":"16"}'] [--commit SHA] [--key IDEMPOTENCY_KEY] [--file F]...
-  dfly update YT-12 --json '{"priority":"high","expected_revision":3}'
-  dfly next [--project YT] [--tag lane-web] [--exclude-tag t]... [--include-feedback] [--include-blocked] [--work | --review] [--ttl 1800]
+  dfly update YT-12 --json '{"priority":"high","expected_revision":3}' [--type feature]
+  dfly next [--project YT] [--type bug,feature] [--tag lane-web] [--exclude-tag t]... [--include-feedback] [--include-blocked] [--work | --review] [--ttl 1800]
               job in the result is "work" or "review"; --work or --review asks for one kind only
   dfly search ... [--ready | --not-ready]    only Ready issues (acceptance criteria, no open blockers, not feedback), or the rest
   dfly gates KEY [--done-mode off|warn|enforce] [--rule tests_verified=on,docs_linked=off,...] [--signoff-tags release,security] [--signoff-categories Billing]
@@ -110,7 +110,7 @@ const { values: o, positionals } = parseArgs({
     project: { type: 'string' }, status: { type: 'string' }, open: { type: 'boolean' }, text: { type: 'string' },
     handler: { type: 'string' }, tag: { type: 'string', multiple: true }, limit: { type: 'string' }, offset: { type: 'string' },
     summary: { type: 'string' }, description: { type: 'string' }, steps: { type: 'string' }, expected: { type: 'string' },
-    actual: { type: 'string' }, severity: { type: 'string' }, priority: { type: 'string' }, fingerprint: { type: 'string' },
+    actual: { type: 'string' }, type: { type: 'string' }, severity: { type: 'string' }, priority: { type: 'string' }, fingerprint: { type: 'string' },
     env: { type: 'string' }, commit: { type: 'string' }, key: { type: 'string' }, json: { type: 'string' }, ttl: { type: 'string' },
     note: { type: 'string' }, kind: { type: 'string' }, private: { type: 'boolean' }, resolution: { type: 'string' },
     version: { type: 'string' }, after: { type: 'string' }, help: { type: 'boolean', short: 'h' },
@@ -340,7 +340,7 @@ async function main() {
     projects: () => call('GET', '/api/v1/projects'),
     project: () => call('GET', `/api/v1/projects/${enc(need(a1, 'project key'))}`),
     search: () =>
-      call('GET', `/api/v1/issues${qs({ project: o.project, status: o.status, open: o.open, text: o.text ?? a1, handler: o.handler, tag: o.tag?.[0], exclude_tags: o['exclude-tag']?.join(','), ready: o.ready ? true : o['not-ready'] ? false : undefined, limit: o.limit, offset: o.offset })}`),
+      call('GET', `/api/v1/issues${qs({ project: o.project, type: o.type, status: o.status, open: o.open, text: o.text ?? a1, handler: o.handler, tag: o.tag?.[0], exclude_tags: o['exclude-tag']?.join(','), ready: o.ready ? true : o['not-ready'] ? false : undefined, limit: o.limit, offset: o.offset })}`),
     show: () => call('GET', `/api/v1/issues/${enc(need(a1, 'issue key'))}`),
     report: () =>
       withFiles((ids) =>
@@ -349,17 +349,22 @@ async function main() {
           '/api/v1/issues',
           clean({
             project: need(o.project, '--project'), summary: need(o.summary, '--summary'), description: o.description, steps: o.steps,
-            expected: o.expected, actual: o.actual, severity: o.severity, priority: o.priority, fingerprint: o.fingerprint, tags: o.tag,
+            expected: o.expected, actual: o.actual, type: o.type, severity: o.severity, priority: o.priority, fingerprint: o.fingerprint, tags: o.tag,
             environment: o.env ? JSON.parse(o.env) : undefined, commit_sha: o.commit, attachment_ids: ids,
           }),
           o.key ? { 'idempotency-key': o.key } : undefined,
         ),
       ),
-    update: () => call('PATCH', `/api/v1/issues/${enc(need(a1, 'issue key'))}`, JSON.parse(need(o.json, '--json'))),
+    update: () => {
+      const key = need(a1, 'ticket key');
+      const body = o.json ? JSON.parse(o.json) : o.type ? {} : JSON.parse(need(o.json, '--json or --type'));
+      if (o.type) body.type = o.type;
+      return call('PATCH', `/api/v1/issues/${enc(key)}`, body);
+    },
     next: () => {
       if (o.work && o.review) throw new Error('give --work or --review, not both');
       return call('POST', '/api/v1/issues/next', clean({
-        project: o.project, tag: o.tag?.[0], exclude_tags: o['exclude-tag'], include_feedback: o['include-feedback'], include_blocked: o['include-blocked'],
+        project: o.project, type: o.type?.split(',').map((t) => t.trim()).filter(Boolean), tag: o.tag?.[0], exclude_tags: o['exclude-tag'], include_feedback: o['include-feedback'], include_blocked: o['include-blocked'],
         job: o.work ? 'work' : o.review ? 'review' : undefined, ttl_seconds: ttl,
       }));
     },

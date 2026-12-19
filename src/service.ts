@@ -3,7 +3,7 @@ import type { z } from 'zod';
 import { afterCommit, tx, type DB } from './db.js';
 import {
   ADMIN_LEVEL, CANONICAL_LINKS, DONE_RULES, DONE_STATUSES, LINK_INVERSE, OPEN_STATUSES, PRIORITIES, ROLES, SEVERITIES, WIP_STATUSES, WORKFLOW,
-  rankSql, roleName, type DoneMode, type DoneRule, type LinkType, type RoleName, type Scope, type Status, type VERIFICATION_STATES, type WipMode,
+  defaultTicketType, rankSql, roleName, type DoneMode, type DoneRule, type LinkType, type RoleName, type Scope, type Status, type TicketType, type VERIFICATION_STATES, type WipMode,
 } from './enums.js';
 import { DfError, conflict, forbidden, invalid, notFound } from './errors.js';
 import type * as S from './schemas.js';
@@ -978,6 +978,7 @@ export class Service {
       environment: row.environment ? JSON.parse(row.environment) : null,
       status: row.status as Status,
       resolution: row.resolution,
+      type: (row.type ?? 'bug') as TicketType,
       severity: row.severity,
       priority: row.priority,
       reproducibility: row.reproducibility,
@@ -1302,6 +1303,7 @@ export class Service {
     else if (q.handler) (where.push('h.username = ?'), args.push(who(q.handler)));
     if (q.reporter) (where.push('r.username = ?'), args.push(who(q.reporter)));
     if (q.handler_kind) (where.push('h.kind = ?'), args.push(q.handler_kind));
+    if (q.type?.length) inList('i.type', q.type);
     if (q.min_severity) where.push(`${rankSql('i.severity', SEVERITIES)} >= ${SEVERITIES.indexOf(q.min_severity)}`);
     if (q.min_priority) where.push(`${rankSql('i.priority', PRIORITIES)} >= ${PRIORITIES.indexOf(q.min_priority)}`);
     if (q.tag) (where.push('EXISTS (SELECT 1 FROM issue_tags it JOIN tags t ON t.id = it.tag_id WHERE it.issue_id = i.id AND t.name = ?)'), args.push(q.tag));
@@ -1501,17 +1503,18 @@ export class Service {
 
         const number = (this.db.prepare('UPDATE projects SET next_number = next_number + 1 WHERE id = ? RETURNING next_number - 1 AS n').get(p.id) as Row).n;
         const handlerId = this.handlerId(actor, p, input.handler);
+        const type = input.type ?? defaultTicketType(input.severity, input.tags);
         const r = this.db
           .prepare(
-            `INSERT INTO issues (project_id, number, summary, description, steps, expected, actual, acceptance_criteria, environment, status, severity, priority,
+            `INSERT INTO issues (project_id, number, summary, description, steps, expected, actual, acceptance_criteria, environment, status, type, severity, priority,
               reproducibility, resolution, reporter_id, handler_id, category_id, target_version_id, fingerprint, last_seen_at, commit_sha, branch,
               created_at, updated_at, status_changed_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             p.id, number, input.summary, input.description, input.steps, input.expected, input.actual, input.acceptance_criteria,
             input.environment ? JSON.stringify(input.environment) : null,
-            handlerId ? 'assigned' : 'new', input.severity, input.priority, input.reproducibility,
+            handlerId ? 'assigned' : 'new', type, input.severity, input.priority, input.reproducibility,
             actor.id, handlerId, this.categoryId(p, input.category), this.versionId(p, input.target_version, 'target_version'),
             fingerprint, now, input.commit_sha ?? null, input.branch ?? null, now, now, now,
           );
@@ -1523,7 +1526,7 @@ export class Service {
         const attached = this.attachments.attach(actor, input.attachment_ids, { issue: id });
         if (attached?.length) this.attachmentsAdded(actor, { id, project_id: p.id }, attached, null);
         this.db.prepare('INSERT INTO monitors (issue_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING').run(id, actor.id);
-        this.event(actor, p.id, id, 'created', null, null, null, { summary: input.summary, severity: input.severity });
+        this.event(actor, p.id, id, 'created', null, null, null, { summary: input.summary, type, severity: input.severity });
         const { row, role } = this.issueRow(actor, String(id));
         return { issue: this.issueDto(row, role), created: true, deduplicated: false, regression: false };
       }),
@@ -1540,7 +1543,7 @@ export class Service {
       const set = (field: string, col: string, value: unknown, display: unknown = value) => {
         if (value !== undefined && value !== row[col]) changes.push({ col, field, value, display, old: row[field] ?? null });
       };
-      for (const f of ['summary', 'description', 'steps', 'expected', 'actual', 'acceptance_criteria', 'severity', 'priority', 'reproducibility', 'commit_sha', 'branch'] as const)
+      for (const f of ['summary', 'description', 'steps', 'expected', 'actual', 'acceptance_criteria', 'type', 'severity', 'priority', 'reproducibility', 'commit_sha', 'branch'] as const)
         set(f, f, input[f]);
       if (input.environment !== undefined) set('environment', 'environment', input.environment ? JSON.stringify(input.environment) : null);
       if (input.category !== undefined) set('category', 'category_id', this.categoryId(project, input.category), input.category);
@@ -2861,12 +2864,12 @@ export class Service {
       project: p.key,
       versions: versions.map((v) => {
         const issues = this.db
-          .prepare(`SELECT number, summary, status, resolution, severity FROM issues WHERE ${col} = ? ${released ? `AND status IN ('resolved','closed')` : ''} ORDER BY number`)
+          .prepare(`SELECT number, summary, status, resolution, type, severity FROM issues WHERE ${col} = ? ${released ? `AND status IN ('resolved','closed')` : ''} ORDER BY number`)
           .all(v.id) as Row[];
         const done = issues.filter((i) => DONE_STATUSES.includes(i.status)).length;
         return {
           name: v.name, description: v.description, released_at: v.released_at, total: issues.length, done,
-          issues: issues.map((i) => ({ key: `${p.key}-${i.number}`, summary: i.summary, status: i.status, resolution: i.resolution, severity: i.severity })),
+          issues: issues.map((i) => ({ key: `${p.key}-${i.number}`, summary: i.summary, status: i.status, resolution: i.resolution, type: i.type, severity: i.severity })),
         };
       }),
     };
@@ -2876,12 +2879,13 @@ export class Service {
     this.need(actor, 'read');
     let ids = [...this.roles(actor).keys()];
     if (project) ids = [this.projectByKey(actor, project).id];
-    if (!ids.length) return { by_status: {}, open_by_severity: {}, open_by_handler: {}, open_by_project: {}, unclaimed_open: 0 };
+    if (!ids.length) return { by_status: {}, open_by_type: {}, open_by_severity: {}, open_by_handler: {}, open_by_project: {}, unclaimed_open: 0 };
     const inIds = `project_id IN (${ids.map(() => '?').join(',')})`;
     const open = `status IN (${OPEN_STATUSES.map((s) => `'${s}'`).join(',')})`;
     const group = (sql: string) => Object.fromEntries((this.db.prepare(sql).all(...ids) as Row[]).map((r) => [r.k ?? 'none', r.n]));
     return {
       by_status: group(`SELECT status AS k, count(*) AS n FROM issues WHERE ${inIds} GROUP BY status`),
+      open_by_type: group(`SELECT type AS k, count(*) AS n FROM issues WHERE ${inIds} AND ${open} GROUP BY type`),
       open_by_severity: group(`SELECT severity AS k, count(*) AS n FROM issues WHERE ${inIds} AND ${open} GROUP BY severity`),
       open_by_handler: group(`SELECT u.username AS k, count(*) AS n FROM issues i LEFT JOIN users u ON u.id = i.handler_id WHERE i.${inIds} AND i.${open} GROUP BY u.username`),
       open_by_project: group(`SELECT p.key AS k, count(*) AS n FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.${inIds} AND i.${open} GROUP BY p.key`),

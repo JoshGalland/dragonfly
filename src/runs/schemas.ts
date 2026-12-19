@@ -1,7 +1,7 @@
 // Request schemas for agent runs (0.15.0): runner settings per project and globally, starting and stopping runs, and the
 // runner protocol (register, lease, heartbeat, log, finish). Shared by the REST API and the MCP tools.
 import { z } from 'zod';
-import { LIVE_RUN_STATES, RUN_ADAPTERS, RUN_STATES, SEVERITIES } from '../enums.js';
+import { LIVE_RUN_STATES, RUN_ADAPTERS, RUN_STATES, SEVERITIES, TICKET_TYPES } from '../enums.js';
 
 const username = z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/, 'a username');
 const tagName = z.string().trim().min(1).max(50);
@@ -24,6 +24,7 @@ export const Eligibility = z.object({
   require_ready: z.boolean().optional().describe('Only Ready issues: acceptance criteria present, no open blocker, not in feedback (default true)'),
   tags: z.array(tagName).max(50).optional().describe('Only issues with any of these tags (empty: any)'),
   exclude_tags: z.array(tagName).max(50).optional().describe('Never issues with any of these tags (default needs-human, runner-failed)'),
+  types: z.array(z.enum(TICKET_TYPES)).max(TICKET_TYPES.length).optional().describe('Only these ticket types (empty: any)'),
   severities: z.array(z.enum(SEVERITIES)).max(SEVERITIES.length).optional().describe('Only these severities (empty: any)'),
   categories: z.array(z.string().trim().min(1).max(100)).max(50).optional().describe('Only these categories (empty: any)'),
   agent_reports_need_tag: tagName

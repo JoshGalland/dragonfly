@@ -795,6 +795,22 @@ const MIGRATIONS: string[] = [
   ALTER TABLE projects ADD COLUMN runner_settings TEXT NOT NULL DEFAULT '{}';
   INSERT OR IGNORE INTO settings (key, value) VALUES ('runner_paused', '0');
   `,
+  // 0.16.0 ticket types: bug, feature, suggestion, documentation or release (checked by the service, like severity).
+  // Existing tickets take the type from a type:<value> tag (the earliest such tag, if several), else feature where the
+  // severity is feature, else bug. The tags stay: nothing is deleted, and settings such as sign-off tags may name them.
+  // A backfill, not a change anyone made: no events, and revision and updated_at are left alone.
+  `
+  ALTER TABLE issues ADD COLUMN type TEXT NOT NULL DEFAULT 'bug';
+  UPDATE issues SET type = 'feature' WHERE severity = 'feature';
+  UPDATE issues SET type = (
+      SELECT lower(substr(t.name, 6)) FROM issue_tags it JOIN tags t ON t.id = it.tag_id
+      WHERE it.issue_id = issues.id AND t.name IN ('type:bug', 'type:feature', 'type:suggestion', 'type:documentation', 'type:release')
+      ORDER BY t.id LIMIT 1)
+    WHERE EXISTS (
+      SELECT 1 FROM issue_tags it JOIN tags t ON t.id = it.tag_id
+      WHERE it.issue_id = issues.id AND t.name IN ('type:bug', 'type:feature', 'type:suggestion', 'type:documentation', 'type:release'));
+  CREATE INDEX issues_type ON issues (project_id, type);
+  `,
 ];
 
 export function openDb(path: string): DB {

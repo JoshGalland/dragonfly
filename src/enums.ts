@@ -4,6 +4,11 @@
 // Statuses are stored as text, so adding one needs no data migration; the order here is the board's column order.
 export const STATUSES = ['new', 'feedback', 'acknowledged', 'confirmed', 'assigned', 'review', 'resolved', 'closed'] as const;
 export const SEVERITIES = ['feature', 'trivial', 'text', 'tweak', 'minor', 'major', 'crash', 'block'] as const;
+/**
+ * Ticket types (0.16.0): what kind of work a ticket is. Stored as text and checked by the service, like severity.
+ * New tickets default to the type in a `type:<value>` tag, else feature for severity feature, else bug.
+ */
+export const TICKET_TYPES = ['bug', 'feature', 'suggestion', 'documentation', 'release'] as const;
 export const PRIORITIES = ['none', 'low', 'normal', 'high', 'urgent', 'immediate'] as const;
 export const REPRODUCIBILITY = ['always', 'sometimes', 'random', 'have_not_tried', 'unable_to_duplicate', 'not_applicable'] as const;
 export const RESOLUTIONS = ['open', 'fixed', 'reopened', 'unable_to_duplicate', 'not_fixable', 'duplicate', 'not_a_bug', 'suspended', 'wont_fix'] as const;
@@ -20,6 +25,16 @@ export const VERIFICATION_STATES = ['untested', 'failing', 'pending', 'verified'
 
 export type Status = (typeof STATUSES)[number];
 export type Severity = (typeof SEVERITIES)[number];
+export type TicketType = (typeof TICKET_TYPES)[number];
+
+/** The type a new ticket gets when none is given: a type:<value> tag's, else feature for severity feature, else bug. */
+export function defaultTicketType(severity: string, tags: readonly string[] = []): TicketType {
+  for (const t of tags) {
+    const v = t.trim().toLowerCase();
+    if (v.startsWith('type:') && (TICKET_TYPES as readonly string[]).includes(v.slice(5))) return v.slice(5) as TicketType;
+  }
+  return severity === 'feature' ? 'feature' : 'bug';
+}
 export type Priority = (typeof PRIORITIES)[number];
 export type Resolution = (typeof RESOLUTIONS)[number];
 export type LinkType = (typeof LINK_TYPES)[number];

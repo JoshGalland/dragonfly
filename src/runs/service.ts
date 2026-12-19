@@ -55,6 +55,7 @@ export interface ProjectRunnerSettings {
     require_ready: boolean;
     tags: string[];
     exclude_tags: string[];
+    types: string[];
     severities: string[];
     categories: string[];
     agent_reports_need_tag: string | null;
@@ -95,6 +96,7 @@ export function runnerSettings(raw: string | null | undefined): ProjectRunnerSet
       require_ready: e.require_ready !== false,
       tags: arr(e.tags),
       exclude_tags: e.exclude_tags === undefined ? ['needs-human', RUNNER_FAILED_TAG] : arr(e.exclude_tags),
+      types: arr(e.types),
       severities: arr(e.severities),
       categories: arr(e.categories),
       agent_reports_need_tag: e.agent_reports_need_tag === undefined ? 'agent-ok' : typeof e.agent_reports_need_tag === 'string' ? e.agent_reports_need_tag : null,
@@ -422,6 +424,7 @@ export class RunService {
     const excluded = s.eligible.exclude_tags.filter((t) => tags.includes(t.toLowerCase()));
     if (excluded.length) add('EXCLUDED_TAG', `Tagged ${excluded.join(', ')}`);
     if (s.eligible.tags.length && !s.eligible.tags.some((t) => tags.includes(t.toLowerCase()))) add('MISSING_TAG', `Needs one of the tags ${s.eligible.tags.join(', ')}`);
+    if (s.eligible.types.length && !s.eligible.types.includes(row.type)) add('TYPE', `Type ${row.type} isn't one runs take (${s.eligible.types.join(', ')})`);
     if (s.eligible.severities.length && !s.eligible.severities.includes(row.severity)) add('SEVERITY', `Severity ${row.severity} isn't one runs take (${s.eligible.severities.join(', ')})`);
     if (s.eligible.categories.length && !s.eligible.categories.some((c) => c.toLowerCase() === String(row.category ?? '').toLowerCase()))
       add('CATEGORY', `Category ${row.category ?? 'none'} isn't one runs take (${s.eligible.categories.join(', ')})`);
@@ -483,13 +486,13 @@ export class RunService {
          ORDER BY ${rankSql('i.priority', PRIORITIES)} DESC, ${rankSql('i.severity', SEVERITIES)} DESC, i.id ASC LIMIT 500`,
       )
       .all(p.id) as Row[];
-    const out: { key: string; summary: string; severity: string; priority: string; status: string; category: string | null; tags: string[]; attempts: number }[] = [];
+    const out: { key: string; summary: string; type: string; severity: string; priority: string; status: string; category: string | null; tags: string[]; attempts: number }[] = [];
     for (const r of rows) {
       if (out.length >= limit) break;
       const full = this.fullRow(r.id);
       if (this.refusals(full, p, s).length) continue;
       out.push({
-        key: `${p.key}-${full.number}`, summary: full.summary, severity: full.severity, priority: full.priority, status: full.status,
+        key: `${p.key}-${full.number}`, summary: full.summary, type: full.type, severity: full.severity, priority: full.priority, status: full.status,
         category: (full.category ?? null) as string | null, tags: JSON.parse(full.tags_json ?? '[]'), attempts: this.attempts(full.id),
       });
     }
