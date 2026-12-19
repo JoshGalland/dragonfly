@@ -40,8 +40,15 @@ export async function setup(opts: Partial<AppOptions> = {}) {
   return { app, db, clock, svc, admin, asAdmin, client, member, filesDir };
 }
 
-/** SQL that undoes the 0.14.0 migration (version control). */
+/** SQL that undoes the 0.15.0 migration (agent runs: runners, runs, run tokens, runner settings). */
+export const UNDO_0150 =
+  "DROP INDEX runs_one_dispatch; DROP INDEX runs_one_live; DROP INDEX runs_project; DROP INDEX runs_issue; DROP INDEX runs_state; " +
+  "ALTER TABLE api_tokens DROP COLUMN run_id; ALTER TABLE projects DROP COLUMN runner_settings; DROP TABLE runs; DROP TABLE runners; " +
+  "DELETE FROM settings WHERE key LIKE 'runner_%'; ";
+
+/** SQL that undoes the 0.14.0 migration (version control), and the later ones. */
 export const UNDO_0140 =
+  UNDO_0150 +
   'ALTER TABLE test_runs DROP COLUMN source; ALTER TABLE test_runs DROP COLUMN change_id; ALTER TABLE reviews DROP COLUMN head_sha; ALTER TABLE reviews DROP COLUMN change_id; ' +
   'DROP TABLE provider_deliveries; DROP TABLE git_credentials; DROP TABLE merge_jobs; DROP TABLE commit_issue_refs; DROP TABLE change_checks; ' +
   'DROP TABLE change_comments; DROP TABLE change_heads; DROP TABLE changes; DROP TABLE issue_branches; DROP TABLE repos; DROP TABLE git_connections; ';

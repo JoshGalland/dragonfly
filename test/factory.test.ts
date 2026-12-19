@@ -291,7 +291,8 @@ describe('GET /factory', () => {
     expect(loop('YT-7')).toMatchObject({ phase: 'verify', signals: { code: true, test_runs: 1 }, holder: 'bot2' });
     expect(loop('YT-8')).toMatchObject({ phase: 'review', job: 'review', holder: 'bot2' });
     expect(loop('YT-5').seconds_left).toBeGreaterThan(1500);
-    expect(f.act.runner).toMatchObject({ status: 'not_built', reason: expect.stringContaining('agent runner') });
+    expect(f.act.runner).toMatchObject({ status: 'offline', reason: expect.stringContaining('No runner registered'), paused: false });
+    expect(loop('YT-5').run).toBeNull();
 
     expect(f.review.items.map((i: any) => i.key)).toEqual(['YT-8', 'YT-9']);
     expect(f.review.items[0]).toMatchObject({ requested_by: 'bot', reviewer: 'bot2' });
@@ -448,10 +449,10 @@ describe('GET /factory', () => {
 describe('project GitHub setting', () => {
   it('the migration adds the columns to existing projects, empty', async () => {
     const { db, asAdmin } = await setup({ github: null });
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(21);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(22);
     db.exec(UNDO_0130 + 'PRAGMA user_version = 19;');
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(21);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(22);
     expect((await asAdmin('GET', '/projects/YT')).body.github).toEqual({ repo: null, default_branch: null });
   });
 

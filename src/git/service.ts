@@ -10,6 +10,7 @@ import { tx, type DB } from '../db.js';
 import { ROLES } from '../enums.js';
 import { DfError, conflict, forbidden, invalid, notFound } from '../errors.js';
 import type { Actor, Service } from '../service.js';
+import { matchAny } from '../runner/glob.js';
 import { CHECK_NAME, GitHubProvider, appManifest, type HttpFetch } from './github.js';
 import * as G from './schemas.js';
 import { DEFAULT_REPO_SETTINGS, type RepoSettingsT } from './schemas.js';
@@ -1255,6 +1256,21 @@ export class GitService {
       throw this.wrap(e, 'Reading the branch');
     });
     if (!tip) throw new DfError(409, 'NO_BRANCH', `${key} has no branch ${name} on ${r.full_name}`, `Claim the issue (it creates the branch), or push one: dfly work ${key}.`);
+    // A run's change must not touch the project's never-touch paths (0.15.0): refused here, so it waits on a person.
+    if (actor.run) {
+      const globs = this.svc.runs.neverTouch(issue.project_id);
+      if (globs.length) {
+        let files: string[] = [];
+        try {
+          files = (await prov.compare(this.ref(r), r.default_branch, name)).files.flatMap((f) => [f.path, ...(f.previous_path ? [f.previous_path] : [])]);
+        } catch (e) {
+          throw this.wrap(e, 'Checking the branch against never-touch paths');
+        }
+        const hits = matchAny(files, globs);
+        if (hits.length)
+          throw new DfError(409, 'NEVER_TOUCH', `${name} changes paths runs must not touch: ${hits.slice(0, 20).join(', ')}`, 'Undo those changes, or release the issue with a handoff note saying what a person needs to do.', undefined, { files: hits });
+      }
+    }
     const crit = String(issue.acceptance_criteria ?? '').trim();
     const body =
       input.body ??
@@ -1420,6 +1436,8 @@ export class GitService {
 
   async queueMerge(actor: Actor, id: number, input: In<typeof G.MergeChange>) {
     this.svc.need(actor, 'write');
+    // Agent runs never merge (0.15.0): a person presses Merge.
+    this.svc.refuseRunToken(actor, 'merge changes');
     let { ch, r } = this.changeRow(actor, id, 'developer');
     if (!ACTIVE.includes(ch.state) || ch.state === 'queued') {
       if (ch.state === 'queued') throw conflict('ALREADY_QUEUED', `Change ${ch.id} is already queued`, 'Wait for the queue; get_change shows its position.');

@@ -722,6 +722,73 @@ const MIGRATIONS: string[] = [
   ALTER TABLE test_runs ADD COLUMN change_id INTEGER REFERENCES changes(id);
   ALTER TABLE test_runs ADD COLUMN source TEXT NOT NULL DEFAULT 'agent';
   `,
+  // 0.15.0 agent runner (planning/agent-runner.md): runners (a dfly runner process, holding a token with the runner
+  // scope), runs (one agent run on one issue, or a dispatch run of a project's assigner), run tokens (api_tokens.run_id:
+  // minted at lease, one project, revoked when the run ends), per-project runner settings (JSON, checked by the service),
+  // and the global pause. Nothing is deleted: runs end in a final state and stay. Logs live in files beside the database.
+  `
+  CREATE TABLE runners (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    user_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
+    adapters TEXT NOT NULL DEFAULT '[]',
+    labels TEXT NOT NULL DEFAULT '[]',
+    max_concurrency INTEGER NOT NULL DEFAULT 1,
+    executor TEXT,
+    version TEXT,
+    state TEXT NOT NULL DEFAULT 'active',
+    last_seen_at TEXT,
+    created_at TEXT NOT NULL,
+    archived_at TEXT
+  );
+  CREATE TABLE runs (
+    id INTEGER PRIMARY KEY,
+    public_id TEXT NOT NULL UNIQUE,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    issue_id INTEGER REFERENCES issues(id),
+    job TEXT NOT NULL DEFAULT 'work',
+    adapter TEXT NOT NULL,
+    model TEXT,
+    agent_user_id INTEGER REFERENCES users(id),
+    runner_id INTEGER REFERENCES runners(id),
+    token_id INTEGER REFERENCES api_tokens(id),
+    state TEXT NOT NULL,
+    reason TEXT,
+    reason_detail TEXT,
+    outcome TEXT,
+    trigger TEXT NOT NULL,
+    requested_by INTEGER REFERENCES users(id),
+    request_reason TEXT NOT NULL DEFAULT '',
+    attempt INTEGER NOT NULL DEFAULT 1,
+    branch TEXT,
+    change_id INTEGER REFERENCES changes(id),
+    base_sha TEXT,
+    head_sha TEXT,
+    budget TEXT NOT NULL DEFAULT '{}',
+    usage TEXT NOT NULL DEFAULT '{}',
+    phase TEXT,
+    exit_code INTEGER,
+    log_bytes INTEGER NOT NULL DEFAULT 0,
+    log_truncated INTEGER NOT NULL DEFAULT 0,
+    summary TEXT,
+    context TEXT,
+    cancel_requested_at TEXT,
+    cancel_requested_by INTEGER REFERENCES users(id),
+    last_heartbeat_at TEXT,
+    deadline_at TEXT,
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT
+  );
+  CREATE INDEX runs_state ON runs (state, id);
+  CREATE INDEX runs_issue ON runs (issue_id, id);
+  CREATE INDEX runs_project ON runs (project_id, created_at);
+  CREATE UNIQUE INDEX runs_one_live ON runs (issue_id) WHERE state IN ('queued','starting','running') AND issue_id IS NOT NULL;
+  CREATE UNIQUE INDEX runs_one_dispatch ON runs (project_id) WHERE state IN ('queued','starting','running') AND job = 'dispatch';
+  ALTER TABLE api_tokens ADD COLUMN run_id INTEGER REFERENCES runs(id);
+  ALTER TABLE projects ADD COLUMN runner_settings TEXT NOT NULL DEFAULT '{}';
+  INSERT OR IGNORE INTO settings (key, value) VALUES ('runner_paused', '0');
+  `,
 ];
 
 export function openDb(path: string): DB {

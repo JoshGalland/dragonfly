@@ -23,10 +23,12 @@ const USAGE = `dragonfly ${VERSION}
   dragonfly block-ip <ip|cidr> [--days N] [--reason TEXT]   refuse the whole site to an IP or range (in force within 10 s)
   dragonfly unblock-ip <ip|cidr>                    lift a block
   dragonfly blocks                                  list blocks in force
+  dragonfly create-runner <name> [--days N]         a runner user and its token (runner scope only), for dfly runner
 Limits (env): DRAGONFLY_RATE_LIMIT API/MCP requests per IP per minute (600); DRAGONFLY_AUTH_FAIL_LIMIT failed
   sign-ins per IP (15) within DRAGONFLY_LOCKOUT_MINUTES (5), which then refuse that IP's failing sign-ins for as long.
   DRAGONFLY_CLIENT_IP says where the caller's IP comes from: direct (default), x-forwarded-for, cf-connecting-ip.
 Attachments are stored beside the database in <data dir>/files (DRAGONFLY_FILES overrides); back both up.
+Agent run logs go in <data dir>/runs (DRAGONFLY_RUN_LOGS overrides). DRAGONFLY_RUNNER_MAX: live runs at once (2).
 Tokens are printed once: store them in a password manager.`;
 
 const { values, positionals } = parseArgs({
@@ -122,6 +124,10 @@ async function main() {
     }
     case 'blocks':
       return print({ blocks: svc.listIpBlocks() });
+    case 'create-runner': {
+      if (!arg) throw new Error('usage: dragonfly create-runner <name> [--days N]');
+      return print(svc.runs.createRunner(arg, values.days ? Number(values.days) : undefined));
+    }
     default:
       console.error(USAGE);
       process.exit(2);

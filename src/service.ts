@@ -17,6 +17,7 @@ import { MARK_CLOSE, MARK_OPEN, ftsQuery, hasMark, parseSnippet } from './search
 import { FactoryService } from './factory.js';
 import { SkillService } from './skills.js';
 import { GitService } from './git/service.js';
+import { RunService } from './runs/service.js';
 
 /** An Idempotency-Key bound to the request it came with. */
 export interface IdemKey {
@@ -49,12 +50,22 @@ export interface Actor {
   scopes: Scope[];
   /** How the request authenticated: an API token, or a Keycloak (OIDC) sign-in. */
   via: 'token' | 'sign-in';
+  /** Set when the token is a run token (0.15.0): minted for one agent run, limited to its project and job. */
+  run?: RunScope;
+}
+
+/** What a run token may reach: one project, and for a work run one issue. */
+export interface RunScope {
+  id: number;
+  projectId: number;
+  issueId: number | null;
+  job: 'work' | 'dispatch';
 }
 
 type Row = Record<string, any>;
 
 /** Events version control writes itself: they never refresh the Dragonfly check (it wrote them). */
-const GIT_EVENTS = new Set(['branch_created', 'branch_archived', 'change_opened', 'change_updated', 'change_closed', 'change_merged', 'change_linked', 'change_commented', 'merge_queued', 'merge_failed', 'merge_gate_overridden', 'merged_outside', 'check_failed', 'branch_push_by_non_owner', 'resolve_on_merge_failed', 'review_import_failed', 'claimed', 'claim_renewed', 'claim_released']);
+const GIT_EVENTS = new Set(['run_queued', 'run_started', 'run_finished', 'run_cancelled', 'branch_created', 'branch_archived', 'change_opened', 'change_updated', 'change_closed', 'change_merged', 'change_linked', 'change_commented', 'merge_queued', 'merge_failed', 'merge_gate_overridden', 'merged_outside', 'check_failed', 'branch_push_by_non_owner', 'resolve_on_merge_failed', 'review_import_failed', 'claimed', 'claim_renewed', 'claim_released']);
 
 /** A non-fatal note on a successful call, e.g. resolving without a verified test or going past a WIP limit. */
 export interface Warning {
@@ -121,6 +132,8 @@ export class Service {
   factory: FactoryService;
   /** Version control: repos, branches per issue, changes, the merge queue (src/git/service.ts). */
   readonly git: GitService;
+  /** Agent runs: runners, runs, run tokens, the assigner (src/runs/service.ts). */
+  readonly runs: RunService;
 
   constructor(
     private db: DB,
@@ -132,6 +145,7 @@ export class Service {
     this.skills = new SkillService(db, now, this);
     this.factory = new FactoryService(db, now, this);
     this.git = new GitService(db, now, this);
+    this.runs = new RunService(db, now, this);
   }
 
   private ts() {
@@ -144,14 +158,30 @@ export class Service {
     if (!token) throw new DfError(401, 'UNAUTHENTICATED', 'Missing bearer token', 'Send "Authorization: Bearer dfly_..." with an API token.');
     const row = this.db
       .prepare(
-        `SELECT t.id AS token_id, t.scopes, t.expires_at, t.revoked_at, u.* FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.hash = ?`,
+        `SELECT t.id AS token_id, t.scopes, t.expires_at, t.revoked_at, t.run_id, u.* FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.hash = ?`,
       )
       .get(sha256(token)) as Row | undefined;
     const now = this.ts();
     if (!row || row.revoked_at || row.disabled || (row.expires_at && row.expires_at < now))
       throw new DfError(401, 'UNAUTHENTICATED', 'Token is invalid, expired or revoked', 'Ask an admin for a new token.');
+    const run = row.run_id ? this.runScope(row.run_id) : undefined;
+    if (row.run_id && !run) throw new DfError(401, 'UNAUTHENTICATED', 'This run has ended, so its token no longer works', 'Run tokens last only as long as their run.');
     this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(now, row.token_id);
-    return { id: row.id, username: row.username, kind: row.kind, isAdmin: !!row.is_admin, scopes: JSON.parse(row.scopes), via: 'token' };
+    return {
+      id: row.id, username: row.username, kind: row.kind, isAdmin: run ? false : !!row.is_admin, scopes: JSON.parse(row.scopes), via: 'token',
+      ...(run ? { run } : {}),
+    };
+  }
+
+  /** A live run's scope, for its token; undefined once the run has ended. */
+  private runScope(runId: number): RunScope | undefined {
+    const r = this.db.prepare("SELECT id, project_id, issue_id, job FROM runs WHERE id = ? AND state IN ('queued','starting','running')").get(runId) as Row | undefined;
+    return r ? { id: r.id, projectId: r.project_id, issueId: r.issue_id ?? null, job: r.job === 'dispatch' ? 'dispatch' : 'work' } : undefined;
+  }
+
+  /** Refuse a run token (0.15.0): runs can't create tokens, change settings or merge. */
+  refuseRunToken(actor: Actor, what: string) {
+    if (actor.run) throw forbidden(`A run's token can't ${what}`, 'Runs work on one issue and hand it on with a change and a review request; a person does the rest.');
   }
 
   /**
@@ -198,10 +228,11 @@ export class Service {
     if (actor.via === 'token') {
       if (!token) return null;
       const row = this.db
-        .prepare('SELECT t.scopes, t.expires_at, t.revoked_at, u.id, u.is_admin, u.disabled FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.hash = ?')
+        .prepare('SELECT t.scopes, t.expires_at, t.revoked_at, t.run_id, u.id, u.is_admin, u.disabled FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.hash = ?')
         .get(sha256(token)) as Row | undefined;
       if (!row || row.id !== actor.id || row.revoked_at || row.disabled || (row.expires_at && row.expires_at < now)) return null;
-      return { ...actor, isAdmin: !!row.is_admin, scopes: JSON.parse(row.scopes) };
+      if (row.run_id && !this.runScope(row.run_id)) return null;
+      return { ...actor, isAdmin: row.run_id ? false : !!row.is_admin, scopes: JSON.parse(row.scopes) };
     }
     const u = this.db.prepare('SELECT is_admin, disabled FROM users WHERE id = ?').get(actor.id) as Row | undefined;
     if (!u || u.disabled) return null;
@@ -271,6 +302,7 @@ export class Service {
 
   /** Effective role per project id. Membership of a parent project carries down to subprojects. */
   roles(actor: Actor): Map<number, number> {
+    if (actor.run) return this.runRoles(actor);
     const projects = this.db.prepare('SELECT id, parent_id FROM projects').all() as Row[];
     const out = new Map<number, number>();
     if (actor.isAdmin) {
@@ -288,6 +320,18 @@ export class Service {
       if (level > 0) out.set(p.id, level);
     }
     return out;
+  }
+
+  /**
+   * A run token sees only its run's project, with the user's role there, capped: developer for a work run (it can't
+   * manage the project), updater for a dispatch run (the assigner reads, comments and tags, and never codes).
+   */
+  private runRoles(actor: Actor): Map<number, number> {
+    const run = actor.run!;
+    const { run: _r, ...plain } = actor;
+    const level = this.roles({ ...plain, isAdmin: false }).get(run.projectId) ?? 0;
+    const cap = run.job === 'dispatch' ? ROLES.updater : ROLES.developer;
+    return level > 0 ? new Map([[run.projectId, Math.min(level, cap)]]) : new Map();
   }
 
   private roleOn(actor: Actor, projectId: number) {
@@ -348,6 +392,12 @@ export class Service {
     let user: Row;
     if (!actor) user = this.userByName(input.username!);
     else {
+      this.refuseRunToken(actor, 'create tokens');
+      if (input.scopes.includes('runner')) {
+        // A runner token is made for a runner user by an administrator, and holds nothing but the runner scope.
+        this.needAdmin(actor);
+        if (input.scopes.length !== 1) throw invalid('scopes', 'A runner token holds only the runner scope', 'Use scopes ["runner"].');
+      }
       if (actor.via === 'token' && !(actor.isAdmin && actor.scopes.includes('admin')))
         throw forbidden(
           'API tokens can only be created from a web sign-in or with an admin token',
@@ -357,7 +407,7 @@ export class Service {
       user = input.username ? this.userByName(input.username) : (this.db.prepare('SELECT * FROM users WHERE id = ?').get(actor.id) as Row);
       if (user.id !== actor.id) this.needAdmin(actor);
       if (input.scopes.includes('admin') && !actor.isAdmin) throw forbidden('Only administrators can grant the admin scope');
-      const over = input.scopes.filter((s) => !actor.scopes.includes(s));
+      const over = input.scopes.filter((s) => s !== 'runner' && !actor.scopes.includes(s));
       if (over.length) throw forbidden(`You can't grant scopes you don't hold: ${over.join(', ')}`);
     }
     const token = 'dfly_' + randomBytes(32).toString('base64url');
@@ -464,6 +514,7 @@ export class Service {
 
   updateProject(actor: Actor, key: string, input: In<typeof S.UpdateProject>) {
     this.need(actor, 'write');
+    this.refuseRunToken(actor, 'change project settings');
     const p = this.projectByKey(actor, key, 'manager');
     tx(this.db, () => {
       this.db
@@ -702,6 +753,40 @@ export class Service {
       const id = issueId;
       afterCommit(() => this.git.issueChanged(id));
     }
+  }
+
+  // ---------------------------------------------------------------- helpers for agent runs (src/runs/service.ts)
+
+  /** An issue row the actor can see (404 otherwise), with the actor's role and the project row. */
+  issueFor(actor: Actor, ref: string): { row: Row; role: number; project: Row } {
+    return this.issueRow(actor, ref);
+  }
+
+  /** An event on an issue (or the project when issueId is null) about an agent run. */
+  runEvent(actor: Actor, projectId: number, issueId: number | null, type: string, data: Record<string, unknown>) {
+    this.event(actor, projectId, issueId, type, null, null, null, data);
+  }
+
+  /** The actor for a user row, with read and write (the server acting as a run's agent user, or for a runner). */
+  actorForUser(u: Row): Actor {
+    return { id: u.id, username: u.username, kind: u.kind, isAdmin: false, scopes: ['read', 'write'], via: 'token' };
+  }
+
+  /** Add a note as the actor, without role checks (the caller has checked). */
+  noteAs(actor: Actor, issue: { id: number; project_id: number }, kind: string, body: string) {
+    const id = this.insertNote(actor, issue, kind, 'public', body);
+    this.touchUpdated(issue.id);
+    return id;
+  }
+
+  /** Add one tag to an issue as the actor (recorded as tag_added); no role check. */
+  addTag(actor: Actor, issueId: number, name: string) {
+    const row = this.db.prepare('SELECT id, project_id FROM issues WHERE id = ?').get(issueId) as Row;
+    const have = (this.db.prepare('SELECT t.name FROM issue_tags it JOIN tags t ON t.id = it.tag_id WHERE it.issue_id = ?').all(issueId) as Row[]).map((t) => String(t.name).toLowerCase());
+    if (have.includes(name.toLowerCase())) return false;
+    this.setTags(actor, row, [...have, name]);
+    this.touch(issueId);
+    return true;
   }
 
   /** The id of an API token (for logging which token asked for a git credential); null for sign-ins. */
@@ -2007,8 +2092,9 @@ export class Service {
       .slice(0, q.limit)
       .map((m) => ({ id: m.id, channel: m.channel, parent_id: m.parent_id, author: m.author.username, body: m.body.length > 280 ? m.body.slice(0, 280) + '…' : m.body, created_at: m.created_at }));
 
-    const counts = { signoffs: signoffs.length, feedback: feedback.length, reviews: reviews.length, mentions: mentions.length };
-    return { signoffs, feedback, reviews, mentions, counts, total: counts.signoffs + counts.feedback + counts.reviews + counts.mentions };
+    const runs = this.runs.waiting(actor, ids, q.limit);
+    const counts = { signoffs: signoffs.length, feedback: feedback.length, reviews: reviews.length, mentions: mentions.length, runs: runs.length };
+    return { signoffs, feedback, reviews, mentions, runs, counts, total: counts.signoffs + counts.feedback + counts.reviews + counts.mentions + counts.runs };
   }
 
   // ---------------------------------------------------------------- review
@@ -2475,6 +2561,8 @@ export class Service {
     this.need(actor, 'write');
     return tx(this.db, () => {
       const { row, project } = this.issueRow(actor, ref);
+      if (actor.run && actor.run.issueId !== row.id)
+        throw forbidden("A run's token can claim only the run's own issue", 'Finish this issue, or release it with a handoff note.');
       this.requireRole(actor, project.id, 'developer', 'claim issues');
       const key = `${row.project_key}-${row.number}`;
       if (!OPEN_STATUSES.includes(row.status))
@@ -2555,6 +2643,7 @@ export class Service {
    */
   nextIssue(actor: Actor, input: In<typeof S.NextIssue>) {
     this.need(actor, 'write');
+    this.refuseRunToken(actor, 'take other work (next_issue)');
     return tx(this.db, () => {
       const { ttl_seconds, include_feedback, include_blocked, job, ...filter } = input;
       // Search only active projects where the actor can claim (developer or above), so a busy project where the actor is

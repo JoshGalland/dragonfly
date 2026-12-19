@@ -17,6 +17,7 @@ import * as S from './schemas.js';
 import { VERSION } from './version.js';
 import { FactoryService } from './factory.js';
 import * as G from './git/schemas.js';
+import * as R from './runs/schemas.js';
 import type { GitOptions } from './git/service.js';
 import { GitHub, githubFromEnv } from './github.js';
 import { OidcVerifier, oidcConfigFromEnv, type OidcConfig } from './oidc.js';
@@ -46,7 +47,7 @@ interface Route {
 }
 
 const LIST_KEYS = new Set(['status', 'exclude_tags']);
-const BOOL_KEYS = new Set(['open', 'claimed', 'include_subprojects', 'blocked', 'ready', 'all', 'archived', 'include_body', 'raw', 'include_archived', 'refresh', 'preview']);
+const BOOL_KEYS = new Set(['live', 'open', 'claimed', 'include_subprojects', 'blocked', 'ready', 'all', 'archived', 'include_body', 'raw', 'include_archived', 'refresh', 'preview']);
 const NUM_KEYS = new Set(['limit', 'offset', 'after', 'before', 'days']);
 
 /** Turn query-string values into the types the shared schemas expect. */
@@ -175,6 +176,26 @@ export const ROUTES: Route[] = [
   { method: 'POST', url: '/changes/:id/merge', tag: 'git', summary: 'Queue the merge (developer). Refused with MERGE_BLOCKED until the gate passes; a person who manages the project can give override_reason', body: G.MergeChange, run: (s, c) => s.git.queueMerge(c.actor, Number(c.params.id), c.body) },
   { method: 'POST', url: '/changes/:id/close', tag: 'git', summary: 'Close the change without merging (author or manager)', body: G.CloseChange, run: (s, c) => s.git.closeChange(c.actor, Number(c.params.id), c.body.note) },
   { method: 'POST', url: '/changes/:id/recheck', tag: 'git', summary: 'Read the change and its checks from the host again and update the Dragonfly check', run: (s, c) => s.git.recheck(c.actor, Number(c.params.id)) },
+  // agent runs (planning/agent-runner.md)
+  { method: 'GET', url: '/runs', tag: 'runs', summary: 'Agent runs you can see, newest first (filters: project, issue, state, live, job); page with before=<next_before>', query: R.RunsQuery, run: (s, c) => s.runs.listRuns(c.actor, c.query) },
+  { method: 'GET', url: '/runs/eligible', tag: 'runs', summary: "Issues a run can start on now in a project (the server's eligibility rules), with free run slots", query: R.EligibleQuery, run: (s, c) => s.runs.eligibleIssues(c.actor, c.query.project) },
+  { method: 'GET', url: '/runs/:id', tag: 'runs', summary: 'One run: state, phase, who started it and why, outcome, usage and cost', run: (s, c) => s.runs.getRun(c.actor, c.params.id!) },
+  { method: 'GET', url: '/runs/:id/log', tag: 'runs', summary: "A run's log from a byte offset (developer); poll with offset=<next_offset> while it runs", query: R.LogQuery, run: (s, c) => s.runs.readLog(c.actor, c.params.id!, c.query) },
+  { method: 'GET', url: '/runs/:id/context', tag: 'runs', summary: 'The brief (context pack) the run was given (developer)', run: (s, c) => s.runs.context(c.actor, c.params.id!) },
+  { method: 'POST', url: '/runs/:id/cancel', tag: 'runs', summary: 'Stop a run: a queued one at once, a live one within a heartbeat (whoever started it, a project manager, or the assigner)', body: R.StopRun, run: (s, c) => s.runs.cancel(c.actor, c.params.id!, c.body.note) },
+  { method: 'GET', url: '/issues/:ref/runs', tag: 'runs', summary: "An issue's runs, whether a run can start on it now (and why not), and what you may do", run: (s, c) => s.runs.issueRuns(c.actor, c.params.ref!) },
+  { method: 'POST', url: '/issues/:ref/runs', tag: 'runs', summary: 'Start an agent run on the issue (people with developer or above, or an agent granted start_runs, which gives a reason). Refused with NOT_ELIGIBLE and the reasons when the issue is not eligible', body: R.StartRun, status: 201, run: (s, c) => s.runs.startRun(c.actor, c.params.ref!, c.body) },
+  { method: 'GET', url: '/projects/:key/runner', tag: 'runs', summary: "A project's runner settings: on or off, pool, start_runs, assigner, eligibility, limits, never-touch paths", run: (s, c) => s.runs.projectSettings(c.actor, c.params.key!) },
+  { method: 'PATCH', url: '/projects/:key/runner', tag: 'runs', summary: "Change a project's runner settings (manager); omitted keys are kept", body: R.UpdateRunnerSettings, run: (s, c) => s.runs.updateProjectSettings(c.actor, c.params.key!, c.body) },
+  { method: 'POST', url: '/projects/:key/runner/dispatch', tag: 'runs', summary: "Start the project's assigner now (manager)", run: (s, c) => s.runs.dispatchNow(c.actor, c.params.key!) },
+  { method: 'GET', url: '/runner/settings', tag: 'runs', summary: 'Global runner state: paused, limits, time zone, runners and whether each is up', run: (s, c) => s.runs.globalSettings(c.actor) },
+  { method: 'PATCH', url: '/runner/settings', tag: 'runs', summary: 'Pause or resume runs (stop_all also stops live runs), and set global limits (admin)', body: R.UpdateGlobalRunner, run: (s, c) => s.runs.updateGlobal(c.actor, c.body) },
+  { method: 'POST', url: '/runner/register', tag: 'runner', summary: 'A runner says who it is and what it can run (runner scope)', body: R.RunnerRegister, run: (s, c) => s.runs.register(c.actor, c.body) },
+  { method: 'POST', url: '/runner/lease', tag: 'runner', summary: 'The next run for this runner, with its run token and brief, or run: null (runner scope)', body: R.RunnerLease, run: (s, c) => s.runs.lease(c.actor) },
+  { method: 'GET', url: '/runner/runs', tag: 'runner', summary: "This runner's runs that haven't ended (runner scope)", run: (s, c) => s.runs.runnerRuns(c.actor) },
+  { method: 'POST', url: '/runner/runs/:id/heartbeat', tag: 'runner', summary: 'The run is alive: phase and usage; answers cancel: true when a stop was asked for (runner scope)', body: R.RunnerHeartbeat, run: (s, c) => s.runs.heartbeat(c.actor, c.params.id!, c.body) },
+  { method: 'POST', url: '/runner/runs/:id/log', tag: 'runner', summary: 'Append log lines (runner scope)', body: R.RunnerLog, run: (s, c) => s.runs.appendLog(c.actor, c.params.id!, c.body) },
+  { method: 'POST', url: '/runner/runs/:id/finish', tag: 'runner', summary: 'The run ended: the server works out the outcome, revokes the run token and hands the issue on (runner scope)', body: R.RunnerFinish, run: (s, c) => s.runs.finish(c.actor, c.params.id!, c.body) },
 ];
 
 function zodToDfError(e: ZodError, where: string) {
@@ -251,6 +272,8 @@ export interface AppOptions {
   githubBudgetMs?: number;
   /** Version control: provider fetch (tests), secrets dir, public URL. Defaults come from the environment. */
   git?: GitOptions;
+  /** Where agent run logs go. Defaults to DRAGONFLY_RUN_LOGS, else runs/ beside filesDir; null keeps no logs. */
+  runLogsDir?: string | null;
 }
 
 export function maxUploadFromEnv(): number {
@@ -340,6 +363,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     publicUrl: process.env.DRAGONFLY_PUBLIC_URL?.replace(/\/$/, '') || null,
     log: (msg, data) => app.log.warn(data ?? {}, msg),
     ...opts.git,
+  });
+  const runMax = Number(process.env.DRAGONFLY_RUNNER_MAX);
+  svc.runs.configure({
+    logsDir: opts.runLogsDir === undefined ? (process.env.DRAGONFLY_RUN_LOGS || (opts.filesDir ? join(dirname(opts.filesDir), 'runs') : null)) : opts.runLogsDir,
+    ...(Number.isInteger(runMax) && runMax > 0 ? { defaultMax: runMax } : {}),
   });
   const ipMode = opts.clientIp ?? clientIpModeFromEnv();
   const bearer = (req: FastifyRequest) => /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1]?.trim();
@@ -711,6 +739,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   if (opts.sweep !== false) {
     svc.git.startSweeps();
     app.addHook('onClose', async () => svc.git.stopSweeps());
+    // Agent runs: lost runners and the assigner's schedule, every minute.
+    svc.runs.startSweeps();
+    app.addHook('onClose', async () => svc.runs.stopSweeps());
   }
 
   if (store && opts.sweep !== false) {

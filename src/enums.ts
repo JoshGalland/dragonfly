@@ -9,7 +9,8 @@ export const REPRODUCIBILITY = ['always', 'sometimes', 'random', 'have_not_tried
 export const RESOLUTIONS = ['open', 'fixed', 'reopened', 'unable_to_duplicate', 'not_fixable', 'duplicate', 'not_a_bug', 'suspended', 'wont_fix'] as const;
 export const NOTE_KINDS = ['comment', 'analysis', 'fix', 'handoff', 'occurrence'] as const;
 export const LINK_TYPES = ['duplicate_of', 'has_duplicate', 'related_to', 'parent_of', 'child_of', 'blocks', 'blocked_by'] as const;
-export const SCOPES = ['read', 'write', 'admin'] as const;
+/** runner (0.15.0): a dfly runner process. It leases runs and reports on them; nothing else. Only administrators grant it. */
+export const SCOPES = ['read', 'write', 'admin', 'runner'] as const;
 export const USER_KINDS = ['human', 'agent'] as const;
 export const TEST_KINDS = ['unit', 'integration', 'e2e', 'manual'] as const;
 export const TEST_RESULTS = ['pass', 'fail', 'skipped'] as const;
@@ -91,3 +92,13 @@ export const CANONICAL_LINKS: LinkType[] = ['duplicate_of', 'related_to', 'paren
 export function rankSql(column: string, values: readonly string[]): string {
   return `CASE ${column} ${values.map((v, i) => `WHEN '${v}' THEN ${i}`).join(' ')} ELSE -1 END`;
 }
+
+/** Agent runs (0.15.0). A work run does one issue; a dispatch run is a project's assigner choosing what to start. */
+export const RUN_STATES = ['queued', 'starting', 'running', 'succeeded', 'failed', 'cancelled', 'timed_out'] as const;
+export type RunState = (typeof RUN_STATES)[number];
+export const LIVE_RUN_STATES: RunState[] = ['queued', 'starting', 'running'];
+export const RUN_JOBS = ['work', 'dispatch'] as const;
+export const RUN_OUTCOMES = ['review_requested', 'change_opened', 'released', 'dispatched', 'none'] as const;
+/** Adapters a run can use: claude (Claude Code), fake (a test agent that edits, commits and records a test). */
+export const RUN_ADAPTERS = ['claude', 'fake'] as const;
+export type RunAdapter = (typeof RUN_ADAPTERS)[number];

@@ -187,6 +187,8 @@ export class FactoryService {
     const codeSince = db.prepare("SELECT count(*) AS n FROM events WHERE issue_id = ? AND type = 'updated' AND field IN ('commit_sha', 'branch') AND new_value IS NOT NULL AND created_at >= ?");
     const lastEvent = db.prepare("SELECT max(created_at) AS last FROM events WHERE issue_id = ? AND type NOT IN ('claim_renewed') AND created_at >= ?");
     const runsSince = db.prepare('SELECT count(*) AS n, max(r.run_at) AS last FROM test_runs r JOIN issue_tests t ON t.id = r.test_id WHERE t.issue_id = ? AND r.run_at >= ?');
+    // Agent runs (0.15.0): a claim held by a live run's agent user is drawn as that run's loop.
+    const agentRuns = this.svc.runs.liveByIssue(p.id);
     const loops = claims.map((c) => {
       const at = ((claimedAt.get(c.id, c.claim_user_id) as Row | undefined)?.created_at ?? null) as string | null;
       const from = at ?? '0000';
@@ -194,7 +196,13 @@ export class FactoryService {
       const code = (codeSince.get(c.id, from) as Row).n > 0;
       const runs = runsSince.get(c.id, from) as Row;
       const job = c.status === 'review' ? ('review' as const) : ('work' as const);
-      const { phase, progress } = derivePhase({ job, notes: n.n, code, test_runs: runs.n });
+      const derived = derivePhase({ job, notes: n.n, code, test_runs: runs.n });
+      const run = agentRuns.get(c.id);
+      const mine = run && run.agent === c.holder ? run : null;
+      // A run's own phase (from its adapter) wins over the one derived from the issue; finishing counts as verify.
+      const runPhase = mine?.phase === 'finishing' ? 'verify' : (mine?.phase as Phase | null | undefined);
+      const phase: Phase = runPhase && PHASES.includes(runPhase) && job === 'work' ? runPhase : derived.phase;
+      const progress = phase === derived.phase ? derived.progress : { context: 0.25, act: 0.5, verify: 0.75, review: 1 }[phase];
       const last = [at, (anyNoteSince.get(c.id, from) as Row).last, (lastEvent.get(c.id, from) as Row).last, runs.last].filter(Boolean).sort().pop() ?? null;
       return {
         issue: { key: key_(c.number), summary: c.summary as string, severity: c.severity as string, priority: c.priority as string, status: c.status as string },
@@ -209,6 +217,13 @@ export class FactoryService {
         signals: { notes: n.n as number, code, test_runs: runs.n as number },
         last_activity_at: last,
         stale: !!last && now.getTime() - new Date(last).getTime() > STALE_MS,
+        run: mine
+          ? {
+              id: mine.id, adapter: mine.adapter, state: mine.state, phase: mine.phase, elapsed_seconds: mine.elapsed_seconds, cost_usd: mine.cost_usd, cost_aud: mine.cost_aud,
+              started_by: mine.started_by, started_by_kind: mine.started_by_kind, trigger: mine.trigger, reason: mine.request_reason, deadline_at: mine.deadline_at,
+              cancel_requested: mine.cancel_requested, log_url: `/runs/${mine.id}`,
+            }
+          : null,
       };
     });
     const lapsed = (
@@ -225,7 +240,7 @@ export class FactoryService {
       lapsed,
       wip: project.flow.columns.filter((c) => c.limit !== null).map((c) => ({ status: c.status, count: c.count, limit: c.limit, full: c.full, over: c.over })),
       wip_mode: project.flow.wip_mode,
-      runner: notBuilt('Not built yet: agent runner. Dragonfly does not start agents; a loop appears when an agent or person claims work (next_issue or claim_issue).'),
+      runner: this.svc.runs.factory(p.id),
     };
 
     // ------------------------------------------------ review gate

@@ -5,6 +5,7 @@ import { basename } from 'node:path';
 import { z } from 'zod';
 import * as S from './schemas.js';
 import * as G from './git/schemas.js';
+import * as R from './runs/schemas.js';
 import { VERSION } from './version.js';
 
 /** What a Caller returns: the JSON body, or for binary: true (and a status under 400) the raw bytes. */
@@ -71,6 +72,7 @@ WIP limits: a board column can have a limit. Going past it warns; in projects th
 6. Skills: list_skills shows the skills that apply to a project (get_project lists them too); get_skill loads one when its description matches your task.
 7. Code: where a project has a repo, claiming an issue makes its branch (repo in the result). Work in it with dfly work KEY-n (git credentials come from dfly git-credential), commit, then dfly submit (or open_change) to open a change. Record tests against the change's head, request_review; a push after approval needs another review. When get_change's gate passes, merge_change; merging resolves the issue. list_changes with waiting_on "me" shows changes that need you.
 8. Files: messages, issues and notes list their attachments (id, filename, kind). get_attachment shows an image (screenshots included) or a text file's contents. To share a file: upload_attachment, then pass its id in attachment_ids on chat_post, add_note or report_issue, or attach_files to an issue or your own message.
+9. Runs: start_run puts an agent run on an issue (people with developer or above, or an agent granted start_runs, such as a project's assigner, giving a reason); eligible_issues lists what can start, list_runs and get_run show runs, stop_run stops one. Runs never merge.
 Nothing can be deleted. Every error includes a hint saying how to fix the call.`;
 
 export interface McpOptions {
@@ -491,6 +493,23 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   );
   tool('close_change', 'Close a change without merging (its author or a project manager); the branch stays.', { change: z.number().int(), ...G.CloseChange.shape }, false, ({ change, ...body }) =>
     call('POST', `/api/v1/changes/${change}/close`, body),
+  );
+
+  // agent runs (0.15.0)
+  tool('eligible_issues', "Issues a run can start on now in a project (the server's eligibility rules: Ready, filters, attempts, today's limit), with free run slots. What the assigner chooses from.", R.EligibleQuery.shape, true, (a) =>
+    call('GET', `/api/v1/runs/eligible${qs(a)}`),
+  );
+  tool('start_run', "Start an agent run on an issue: a runner works it in a sandbox and hands it on with a change and a review request, or a handoff note. People with developer or above, or an agent granted start_runs (the assigner), which must give a one-line reason. Refused with NOT_ELIGIBLE and the reasons when the issue isn't eligible.", { issue: issueRef, ...R.StartRun.shape }, false, ({ issue, ...body }) =>
+    call('POST', `/api/v1/issues/${enc(issue)}/runs`, body),
+  );
+  tool('stop_run', 'Stop a run: a queued one at once, a live one within a minute; its work is saved as a draft change or a handoff note (whoever started it, a project manager or the assigner).', { run: z.number().int(), ...R.StopRun.shape }, false, ({ run, ...body }) =>
+    call('POST', `/api/v1/runs/${run}/cancel`, body),
+  );
+  tool('list_runs', 'Agent runs you can see, newest first: state, phase, who started it and why, outcome, cost. Filter by project, issue, state, live or job (work, dispatch).', R.RunsQuery.shape, true, (a) =>
+    call('GET', `/api/v1/runs${qs(a)}`),
+  );
+  tool('get_run', 'One run: state, phase, who started it and why, agent, runner, outcome (review_requested, change_opened, released), change, usage and cost.', { run: z.number().int() }, true, (a) =>
+    call('GET', `/api/v1/runs/${a.run}`),
   );
 
   registerSkillPrompts(server, call, opts.project);
