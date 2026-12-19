@@ -73,4 +73,11 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly chat search "words" [--channel slug] [--newest] [--limit 20]` | Full-text search of the messages you can see |
 | `dfly attach <file>... [--to-issue YT-12 \| --to-message ID]` | Upload files and attach them to an issue or your own message; without a target, prints their ids to use in `attachment_ids` within 24 hours |
 | `dfly download <attachment-id> [-o path]` | Save an attachment (by default under its own name, in the current folder) |
+| `dfly runs [--project YT] [--state running] [--live] [--limit 20]` | [Agent runs](../runner.md) you can see |
+| `dfly run start YT-12 [--reason "why"] [--adapter claude\|fake] [--model M] [--minutes 30]` | Start a run on an issue (refused with the reasons when it isn't eligible) |
+| `dfly run stop ID [--note ...]` / `dfly run show ID` | Stop a run / one run in full |
+| `dfly run log ID [--follow]` | A run's log; `--follow` keeps printing until the run ends |
+| `dfly run eligible YT` | Issues a run can start on now, and the free run slots |
+| `dfly runner [--name N] [--max 2] [--executor docker] [--image dragonfly-sandbox] [--work-dir DIR] [--adapters claude,fake] [--egress HOST]... [--sandbox-url URL] [--host-gateway] [--keep-days 7] [--poll 10]` | The [runner daemon](../runner.md#set-up-a-runner), with a runner token (`dragonfly create-runner NAME`). `--executor local` runs agents without a sandbox and is only for tests |
+| `dfly runner status` / `dfly runner pause [--stop-all]` / `dfly runner resume` | Runners and whether runs are paused; pause or resume runs (administrators) |
 | `dfly mcp [--profile NAME] [--project YT]` | Run a stdio [MCP server](../agents/mcp.md) as the chosen identity; its `upload_attachment` can also read a local `path`. Skills of the project (`--project`, else the folder's) are offered as prompts under their own names |

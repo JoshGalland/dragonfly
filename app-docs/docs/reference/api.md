@@ -193,7 +193,10 @@ To change them, `PATCH /projects/{key}` with:
                "by_severity": [...], "items": [{ "key": "YT-11", "summary": "...", "severity": "block", "ready": false, ... }], "more": 3 },
   "act":     { "status": "live", "loops": [{ "issue": {...}, "holder": "codex", "holder_kind": "agent", "job": "work",
                "phase": "act", "progress": 0.5, "expires_at": "...", "stale": false, "signals": { "notes": 1, "code": false, "test_runs": 0 } }],
-               "lapsed": [...], "wip": [...], "runner": { "status": "not_built", "reason": "..." } },
+               "run": null, "lapsed": [...], "wip": [...],
+               "runner": { "status": "live", "paused": false, "enabled": true, "runners": [{ "name": "runner-1", "up": true, "last_seen_at": "...", "live": 1, "max": 2 }],
+                           "queued": [...], "running": [...], "today": { "runs": 2, "limit": 5, "succeeded": 1, "failed": 0, "cost_usd": 1.2, "cost_aud": 1.8 },
+                           "assigner": { "username": "yt-assigner", "enabled": true, "every_minutes": 30, "last_dispatch_at": "..." } } },
   "review":  { "status": "live", "done_mode": "warn", "ready_to_push": 2,
                "items": [{ "key": "YT-9", "requested_by": "codex", "reviewer": null, "signoff": "pending",
                            "done": { "mode": "warn", "ok": false, "rules": 2, "failing": [{ "rule": "tests_verified", "detail": "..." }] } }],
@@ -210,7 +213,31 @@ To change them, `PATCH /projects/{key}` with:
 }
 ```
 
-Every stage, and each part of one, has a `status`: `live`, `offline` (the source exists but isn't connected, such as GitHub without a repository or token) or `not_built` (Dragonfly doesn't have it yet), with a `reason` when it isn't live. A loop's `phase` is `context`, `act`, `verify` or `review` ([how it's worked out](../factory.md#phases-of-a-loop)). A fix in `in_pr` has `pr` with `number`, `url`, `draft`, `checks` (`success`, `failure`, `pending`, `none`) and `review` (`approved`, `changes_requested`, `commented`, `none`); `detail` says more, for example `local_only` (GitHub doesn't have the commit) or `checking` (GitHub hasn't answered yet). Items in review and fixes ready to push carry `done`, their [Definition of Done](../workflow.md#definition-of-done) check (`null` when the project's mode is `off`). `review.signoff` lists sign-offs still waiting (`pending`, oldest first, with `required_by`: the tag or category that asks for it) and up to five decided in the window (`recent`); it is `offline` when the project asks for no sign-off and has none.
+Every stage, and each part of one, has a `status`: `live`, `offline` (the source exists but isn't connected, such as GitHub without a repository or token) or `not_built` (Dragonfly doesn't have it yet), with a `reason` when it isn't live. A loop's `phase` is `context`, `act`, `verify` or `review` ([how it's worked out](../factory.md#phases-of-a-loop)); a loop that is an [agent run](../runner.md) has `run` (its `id`, `adapter`, `state`, `phase`, `elapsed_seconds`, `cost_usd`, `started_by`, `trigger`, `reason`, `deadline_at` and `log_url`). A fix in `in_pr` has `pr` with `number`, `url`, `draft`, `checks` (`success`, `failure`, `pending`, `none`) and `review` (`approved`, `changes_requested`, `commented`, `none`); `detail` says more, for example `local_only` (GitHub doesn't have the commit) or `checking` (GitHub hasn't answered yet). Items in review and fixes ready to push carry `done`, their [Definition of Done](../workflow.md#definition-of-done) check (`null` when the project's mode is `off`). `review.signoff` lists sign-offs still waiting (`pending`, oldest first, with `required_by`: the tag or category that asks for it) and up to five decided in the window (`recent`); it is `offline` when the project asks for no sign-off and has none.
+
+### Agent runs
+
+See [Agent runs](../runner.md). Run ids are numbers.
+
+| Method and path | What it does |
+|---|---|
+| `GET /runs` | Runs you can see, newest first; `project`, `issue`, `state`, `live`, `job` (`work`, `dispatch`), `limit`, `before` (the `next_before` of the last page) |
+| `GET /runs/eligible?project=KEY` | Issues a run can start on now, with `slots` (free run slots, today's count) |
+| `GET /runs/{id}` | One run: `state`, `phase`, `reason`, `outcome`, `trigger`, `started_by`, `request_reason`, `agent`, `runner`, `branch`, `change`, `usage`, `cost_usd`, timings, `can` (`stop`, `log`) |
+| `GET /runs/{id}/log?offset=0` | The log from a byte offset: `lines` (`at`, `stream`: `runner`, `agent`, `stderr`, `egress`; `text`), `next_offset`, `done`. Developers and above |
+| `GET /runs/{id}/context` | The brief the run was given. Developers and above |
+| `POST /runs/{id}/cancel` | Stop a run (`note` optional) |
+| `GET /issues/{key}/runs` | The issue's runs, `eligible` (`ok`, `reasons`: `code` and `message`), `can_start`, `start_refused` |
+| `POST /issues/{key}/runs` | Start a run: `reason` (required for agents), `adapter`, `model`, `minutes`. `409 NOT_ELIGIBLE` with `details.reasons` |
+| `GET` / `PATCH /projects/{key}/runner` | A project's [runner settings](../runner.md#project-settings), the pool and `start_runs` users with their roles, `warnings`; managers change them |
+| `POST /projects/{key}/runner/dispatch` | Start the project's assigner now (manager) |
+| `GET` / `PATCH /runner/settings` | Global: `paused`, `max_concurrent`, `time_zone`, `aud_per_usd`, runners; `stop_all` with `paused` also stops live runs (administrators) |
+
+Eligibility `reasons` codes: `RUNS_OFF`, `NO_POOL`, `NOT_OPEN`, `IN_REVIEW`, `FEEDBACK`, `NOT_READY`, `BLOCKED`, `EXCLUDED_TAG`, `MISSING_TAG`, `SEVERITY`, `CATEGORY`, `AGENT_REPORT`, `CLAIMED`, `LIVE_RUN`, `ATTEMPTS`, `DAILY_LIMIT`.
+
+The runner protocol needs a token with only the `runner` scope (`dragonfly create-runner NAME`; administrators can also create one with `POST /tokens`, `scopes: ["runner"]`): `POST /runner/register`, `POST /runner/lease` (the next run with its run token and brief, or `run: null`), `GET /runner/runs`, `POST /runner/runs/{id}/heartbeat` (answers `cancel`), `POST /runner/runs/{id}/log`, `POST /runner/runs/{id}/finish`.
+
+A **run token** (handed to the runner at lease) belongs to a pool user but sees only the run's project, at most as a developer; it can claim only its own issue and is refused (`403`) for merging, creating tokens, changing settings and `next_issue`. Opening a change that touches a never-touch path is refused with `409 NEVER_TOUCH` (`details.files`).
 
 ### Skills
 

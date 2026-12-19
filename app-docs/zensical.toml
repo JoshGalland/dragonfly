@@ -16,6 +16,7 @@ nav = [
     "app.md",
     "factory.md",
     "code.md",
+    "runner.md",
     "workflow.md",
     "chat.md",
     "attachments.md",

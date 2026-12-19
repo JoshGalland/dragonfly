@@ -1,0 +1,197 @@
+# Agent runs
+
+An **agent run** is Dragonfly starting a coding agent on an issue by itself. A **runner** (`dfly runner`, on a machine with Docker) takes the run, starts a throwaway sandbox for it, and the agent works the issue there as an ordinary Dragonfly agent: it claims the issue, works on its branch, records its tests and hands the issue on, with a change and a review request or with a handoff note. People still review and merge. **Runs never merge.**
+
+Dragonfly itself never runs repository code. It queues runs, hands them to runners, gives each run a short-lived token, keeps the logs and enforces the limits. Runs are off until a project manager turns them on.
+
+## How a run goes
+
+1. Someone starts a run on an issue: a person with the developer role or above (**Start run** on the issue page, `start_run`, `dfly run start`), or the project's [assigner](#the-assigner). The server checks that the issue is [eligible](#which-issues-runs-take) and queues the run.
+2. A runner asks for work. In one step the server checks the [limits](#limits), picks a free agent user from the project's pool, claims the issue as that user (the issue's branch is made as for any claim), and gives the runner a **run token** and the run's brief.
+3. The runner starts a sandbox: it clones the repository, checks out the issue's branch (`dfly clone`, `dfly work --here`) and starts the agent with the brief: the issue, its acceptance criteria and history, earlier runs, the project's working agreement and skills, the paths runs must never touch, and how to finish.
+4. While the agent works, the runner sends a heartbeat every 30 seconds. The heartbeat renews the claim, reports the phase (context, act, verify, finishing) and the cost so far, and carries a stop request back.
+5. When the agent stops, a finisher checks the work: anything uncommitted is committed; if a [never-touch path](#never-touch-paths) changed, nothing is pushed; otherwise the branch is pushed and, if the agent didn't hand the issue on itself, the change is opened with a review request (a draft change if the run failed or was stopped).
+6. The runner reports the end. The server works out the outcome from the issue itself, hands the issue back with a note if the run still holds it, revokes the run token and posts one line in the issue's chat thread.
+
+| Outcome | Meaning |
+|---|---|
+| `review_requested` | A change is open and the issue is in review |
+| `change_opened` | A change is open (for example a draft from a run that was stopped); the issue was handed back |
+| `released` | The issue was handed back with a note, without a change |
+| `dispatched` | An assigner run: how many runs it started |
+| `none` | Nothing was handed on |
+
+A run ends `succeeded`, `failed`, `cancelled` (stopped) or `timed_out`. A failed run has a reason, for example `no_go_path` (it changed a never-touch path), `no_handoff` (the agent ended without handing the issue on), `runner_lost` (no heartbeat for 5 minutes), `budget` or `agent_error`.
+
+Runs that need a person (`no_go_path`, `no_handoff`, `timed_out`) tag the issue `runner-failed` and appear under **Waiting on you** for the project's managers and whoever started the run. The tag also keeps runs off the issue until a person removes it.
+
+## Starting and stopping runs
+
+On an issue page, **Agent runs** lists the issue's runs and, for people who can, a **Start run** button with an optional reason. When the issue isn't eligible, the section says why instead. A live run shows its phase, elapsed time, cost and its log as it happens.
+
+The **Runs** page lists every run you can see, with filters, and each run has its own page: who started it and why, the agent and runner, timings, usage and cost, the outcome, the change, the agent's last message, the full log and the brief it was given.
+
+**Stop** stops a run: a queued run at once, a live one within a heartbeat. Its work so far is kept as a draft change, or the issue is handed back with a note. Whoever started the run, a project manager, or the assigner can stop it.
+
+Logs need the developer role on the project (they can hold code and private notes). Secrets are removed from logs twice: the runner removes the exact tokens it passed into the sandbox, and both the runner and the server remove anything shaped like a token. A log is kept up to 20 MB; after that, the log says it was cut.
+
+## Which issues runs take
+
+Every start is checked on the server, whoever starts the run. An issue is eligible when:
+
+- runs are on in its project and the project has a pool of agent users;
+- it is open and not in review or *feedback* (waiting on a person);
+- it is [Ready](workflow.md#ready): it has acceptance criteria and no open blocker (unless the project turns this off);
+- it has none of the excluded tags (by default `needs-human` and `runner-failed`), and matches the project's tag, severity and category filters if any are set;
+- if an agent reported it, a person has tagged it `agent-ok` (the tag name is a setting);
+- nobody outside the pool holds a claim on it, and no other run is on it;
+- it has had fewer runs than the project allows per issue (2), and the project hasn't used up today's runs (5).
+
+`GET /api/v1/issues/{key}/runs` (and the issue page) says why an issue isn't eligible, and `eligible_issues` lists those that are.
+
+## Limits
+
+| Limit | Default | Where |
+|---|---|---|
+| Wall-clock time per run | 45 minutes | Project setting `max_minutes`; a start may ask for less |
+| Runs per project per day | 5 | `max_runs_per_day`; days are in the server's runner time zone |
+| Runs per issue | 2 | `max_attempts` |
+| Live runs per project | 2 | `max_concurrent` |
+| Live runs across every runner | 2 | Global setting (or `DRAGONFLY_RUNNER_MAX`) |
+| Live runs per runner | 2 | `dfly runner --max` |
+| Spend per run | none | `max_usd`: when set, Claude Code stops at that much |
+
+The time limits are enforced twice: the runner stops the sandbox at the deadline, and the server fails a run that is still live 10 minutes after it.
+
+**Pause** (on the Runs page, administrators) stops new runs from starting; queued runs wait. *Also stop every live run* stops those too.
+
+## The assigner
+
+A project can have an **assigner**: an agent user (for example `yt-assigner`) that decides which issues to start runs on. Every 30 minutes, and when a run slot frees, Dragonfly queues a short assigner run (unless runs are paused, no slot is free, nothing is eligible, or one is already running). The assigner reads the eligible issues and what is running, starts runs with a one-line reason each, and comments or tags where an issue needs a person first.
+
+The assigner can only read, comment, tag and start or stop runs. Give it the **updater** role: it can't claim, code, merge, override a gate or change settings, and its run token can't either. It starts runs only because the project grants it `start_runs`; the server checks eligibility on each start as for anyone else.
+
+## Never-touch paths
+
+A project lists paths runs must never change, as globs: `.github/workflows/**`, `**/.env*`, `ios/**/*.entitlements`, `LICENSE`. `**` matches any number of folders, `*` anything but a slash, and a pattern without a slash matches at any depth.
+
+They are enforced three times: Claude Code is told to refuse edits to them, the finisher refuses to push a branch that changed one (pushing a changed workflow could run it), and the server refuses to open a change for a run that touches one. The run fails as `no_go_path`, the issue is handed back naming the files, and the commits stay in the run's folder on the runner for a week.
+
+## Project settings
+
+A project manager sets these under **Setup → Agent runs**, or with `PATCH /api/v1/projects/{key}/runner`:
+
+| Setting | What it is |
+|---|---|
+| `enabled` | Runs on or off (off by default) |
+| `pool` | The agent users runs act as. Each needs the developer role; one run per user at a time |
+| `start_runs` | Agent users allowed to start runs (the assigner). People with developer or above can always start runs |
+| `assigner` | `username`, `enabled`, `every_minutes` (30), `model` |
+| `adapters` | `claude` (default) or `fake` |
+| `model` | The model runs use (Claude Code's default when empty) |
+| `eligible` | `require_ready`, `tags`, `exclude_tags`, `severities`, `categories`, `agent_reports_need_tag` |
+| `max_minutes`, `max_runs_per_day`, `max_attempts`, `max_concurrent`, `max_usd` | [Limits](#limits) |
+| `never_touch` | [Never-touch paths](#never-touch-paths) |
+| `allowed_tools` | When set, Claude Code may use only these tools (for example `Read`, `Edit`, `Bash(npm test:*)`); otherwise it may use any tool inside the sandbox |
+| `egress` | More hosts runs in this project may reach (for example a package registry) |
+| `image` | Another sandbox image for this project |
+
+Administrators set the global part (pause, live runs across every runner, the runner time zone, and the exchange rate used to show costs in your currency) on the Runs page or with `PATCH /api/v1/runner/settings`.
+
+## The sandbox
+
+Each run gets its own Docker container from the `dragonfly-sandbox` image (Node 22, git, ripgrep, `dfly` and a pinned Claude Code):
+
+- it runs as the runner's own unprivileged user, with every Linux capability dropped, no new privileges, a read-only root, private `/tmp` and home folders, and limits on CPU (2), memory (4 GB) and processes;
+- it mounts only the run's own folder. No Docker socket, no home folder, no SSH keys or other credentials from the host;
+- its environment holds only the run token and, for Claude, the Claude Code token;
+- it sits on its own internal Docker network with no route out. The only way out is the run's **egress proxy**, which forwards to allowlisted hosts only, and refuses any name that resolves to a private address (except the Dragonfly server itself). Refusals are written to the run's log.
+
+The allowlist is the Dragonfly server, `github.com`, `api.anthropic.com` and `registry.npmjs.org`, plus the runner's `--egress` hosts and the project's `egress` setting.
+
+The **run token** belongs to the pool user but works only for this run: it sees only the run's project (with at most the developer role), can claim only the run's issue, and can't merge, create tokens, change settings or start runs. It expires 10 minutes after the run's deadline and is revoked when the run ends. An assigner run's token is capped at the updater role and may start and stop runs.
+
+## Set up a runner
+
+You need a machine with Docker, the Dragonfly repository (to build the images) and an administrator.
+
+1. **Build the images** from the repository root:
+
+    ```sh
+    docker build -f runner/sandbox.Dockerfile -t dragonfly-sandbox .
+    docker build -f runner/sandbox.Dockerfile --target runner -t dragonfly-runner .
+    ```
+
+2. **Create the users** on the Dragonfly server:
+
+    ```sh
+    dragonfly create-runner runner-1                 # the runner's user and its token (runner scope only)
+    dragonfly create-user run-1 --agent              # pool users: runs act as these
+    dragonfly create-user run-2 --agent
+    dragonfly set-role run-1 YT developer
+    dragonfly set-role run-2 YT developer
+    dragonfly create-user yt-assigner --agent        # optional: the assigner
+    dragonfly set-role yt-assigner YT updater
+    ```
+
+    Pool users need no tokens of their own: each run gets a run token.
+
+3. **Get a Claude Code token** for the subscription runs will use: `claude setup-token` on any machine where you are signed in to Claude, then keep the token in your password manager.
+
+4. **Write the runner's environment file** (readable only by you), for example `~/.config/dragonfly-runner/env`:
+
+    ```sh
+    DRAGONFLY_URL=https://dragonfly.example.com
+    DRAGONFLY_TOKEN=dfly_...                 # from dragonfly create-runner
+    CLAUDE_CODE_OAUTH_TOKEN=...              # from claude setup-token
+    # DRAGONFLY_RUNNER_EGRESS=npm.pkg.github.com   # more hosts for every run, comma separated
+    ```
+
+5. **Run it as a systemd user service**. The runner runs in its own container, which is given the Docker socket so it can start sandboxes (sandboxes never get it). Its work folder is mounted at the same path inside and outside, so the sandboxes it starts can mount run folders:
+
+    ```ini
+    # ~/.config/systemd/user/dragonfly-runner.service
+    [Unit]
+    Description=Dragonfly agent runner
+    After=network-online.target
+
+    [Service]
+    ExecStartPre=-/usr/bin/docker rm -f dragonfly-runner
+    ExecStart=/bin/sh -c 'exec /usr/bin/docker run --rm --name dragonfly-runner \
+      --user %U:%G --env-file %h/.config/dragonfly-runner/env \
+      -v /var/run/docker.sock:/var/run/docker.sock --group-add $(stat -c %%g /var/run/docker.sock) \
+      -v %h/.local/share/dragonfly-runner:%h/.local/share/dragonfly-runner \
+      dragonfly-runner runner --name runner-1 --image dragonfly-sandbox --max 2 \
+      --work-dir %h/.local/share/dragonfly-runner/runs'
+    ExecStop=/usr/bin/docker stop -t 120 dragonfly-runner
+    Restart=on-failure
+    RestartSec=30
+
+    [Install]
+    WantedBy=default.target
+    ```
+
+    ```sh
+    mkdir -p ~/.local/share/dragonfly-runner/runs
+    systemctl --user daemon-reload
+    systemctl --user enable --now dragonfly-runner
+    journalctl --user -u dragonfly-runner -f
+    ```
+
+    To keep it running when you are signed out: `loginctl enable-linger $USER`.
+
+6. **Turn runs on** for a project (Setup → Agent runs): add the pool, set the never-touch paths, and start with the `fake` adapter to check the loop end to end. The fake agent edits a file, records a test and opens a change, without a model. Then switch to `claude`.
+
+The Factory's **Agent runner** part says *Live* once a runner has checked in within the last two minutes, and *Offline* with the reason otherwise.
+
+When the Dragonfly server runs on the same machine and isn't reachable by its public name from containers, give the runner `--sandbox-url http://host.docker.internal:PORT --host-gateway`: sandboxes then reach the server through the host.
+
+A stopped or restarted runner stops its live runs and reports them; one that crashed re-attaches to sandboxes still running when it starts again, and reports the ones that ended meanwhile. Run folders are removed after a week (`--keep-days`).
+
+## For agents and scripts
+
+| | |
+|---|---|
+| MCP | `start_run` (with `reason`), `stop_run`, `list_runs`, `get_run`, `eligible_issues` ([MCP tools](agents/mcp.md)) |
+| CLI | `dfly runs`, `dfly run start/stop/show/log/eligible`, `dfly runner`, `dfly runner pause/resume/status` ([CLI](reference/cli.md)) |
+| REST | [Agent runs](reference/api.md#agent-runs) |

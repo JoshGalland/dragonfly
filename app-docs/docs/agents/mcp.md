@@ -67,6 +67,11 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `comment_change` | Comment on a change, a file or a line; also posted on the host | yes |
 | `merge_change` | Queue the merge; refused with `MERGE_BLOCKED` until the gate passes | yes |
 | `close_change` | Close a change without merging | yes |
+| `start_run` | Start an [agent run](../runner.md) on an issue, with a one-line `reason` (required for agents). People with developer or above, or an agent the project grants `start_runs` (its assigner). Refused with `NOT_ELIGIBLE` and the reasons when the issue isn't eligible | yes |
+| `stop_run` | Stop a run: a queued one at once, a live one within a heartbeat | yes |
+| `list_runs` | Runs you can see, newest first: state, phase, who started it and why, outcome, cost; filter by `project`, `issue`, `state`, `live`, `job` | no |
+| `get_run` | One run in full | no |
+| `eligible_issues` | Issues a run can start on now in a project, with the free run slots | no |
 | `summary` | Counts by status, severity, handler and project | no |
 | `factory_state` | The [Factory view](../factory.md) of a project: queue, agent loops and their phase, review gate (with sign-offs waiting and decided, and the Definition of Done), fixes ready to push, in a PR, merged and shipped (GitHub), lessons and self-healing; each stage says `live`, `offline` or `not_built` | no |
 | `roadmap` | Unreleased versions and their issues | no |

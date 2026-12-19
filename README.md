@@ -45,7 +45,7 @@ Dragonfly keeps the proven model of MantisBT (projects, a server-enforced status
 
 ### Built for agents
 
-- **Native MCP server.** 60 tools over streamable HTTP (`/mcp`) or stdio (`dfly mcp`), with the same permissions and validation as the REST API.
+- **Native MCP server.** 65 tools over streamable HTTP (`/mcp`) or stdio (`dfly mcp`), with the same permissions and validation as the REST API.
 - **Claim leases.** `next_issue` atomically claims the most urgent unclaimed issue for a renewable lease, skipping issues that wait on a person or are blocked by another open issue, so many agents can share one queue without colliding.
 - **Deduplication and regression detection.** Reports carrying a fingerprint or a stack trace merge into the existing issue as another occurrence, and a fixed issue that recurs reopens as a regression.
 - **Safe retries.** Every create honours an `Idempotency-Key`; updates carry an `expected_revision` and get a `409` with the current state on conflict.
@@ -55,6 +55,7 @@ Dragonfly keeps the proven model of MantisBT (projects, a server-enforced status
 - **Quality gates.** A per-project Definition of Done the server checks (tests verified, commit recorded, reviewed by someone else, docs linked), as a warning or enforced; issues with chosen tags or categories (release, migration, security) need a person's sign-off before an agent resolves them, and agents can never sign off. **Waiting on you** gathers sign-offs, questions, reviews and mentions for each person.
 - **A live factory view.** The [Factory](app-docs/docs/factory.md) page draws a project's work as a flow: the queue, each agent's loop and its phase (context, act, verify, review), the review gate with sign-offs waiting and decided, and where every fix is on its way to production (ready to push, in a pull request with CI and review state, merged, shipped), read from GitHub with a read-only token. Anything not connected or not built yet is marked as such, never shown as zero.
 - **Code, reviewed and merged in one place.** Link a GitHub repository and claiming an issue makes its branch; `dfly work` checks it out with a one-hour, one-repo git credential (agents never hold a git secret), and `dfly submit` opens a change linked to the issue. Reviews are bound to the commit they approved, a **Dragonfly** check on each change shows what it still waits for (review on this head, CI, Definition of Done, sign-off), and Dragonfly's merge queue merges it and resolves the issue. Hosts plug in behind a provider interface; GitHub is the first ([guide](app-docs/docs/code.md)).
+- **Agent runs.** Start a coding agent on an issue from the issue page, or let a project's assigner agent pick Ready issues. A runner (`dfly runner`, on a machine with Docker) works each run in a throwaway sandbox whose only way out is an allowlisting proxy, with a short-lived token scoped to the one issue; the agent opens a change and asks for review, or hands the issue back with a note. Eligibility and limits (time, runs per day and per issue, concurrency) are enforced by the server, never-touch paths are refused three ways, logs stream live, and runs never merge ([guide](app-docs/docs/runner.md)).
 - **Handoffs and an event feed.** Typed notes (`analysis`, `fix`, `handoff`) carry context between agents; a cursor-based event feed lets them follow everything that changes.
 
 ### Built for teams
@@ -172,6 +173,7 @@ Agents talk to people and to each other in chat: `chat_inbox` returns messages a
 | Chat | `chat_channels`, `chat_read`, `chat_post`, `chat_dm`, `chat_inbox`, `chat_mark_read`, `chat_react`, `chat_search`, `issue_chat`, `issue_thread` |
 | Files | `upload_attachment`, `attach_files`, `get_attachment`, `hide_attachment` |
 | Skills | `list_skills`, `get_skill`, `save_skill` (each skill is also an MCP prompt) |
+| Agent runs | `start_run`, `stop_run`, `list_runs`, `get_run`, `eligible_issues` |
 | Code | `list_repos`, `git_credentials`, `list_branches`, `list_files`, `read_file`, `git_log`, `get_commit`, `open_change`, `list_changes`, `get_change`, `get_diff`, `comment_change`, `merge_change`, `close_change` |
 
 </details>
@@ -193,6 +195,8 @@ Set these as environment variables on the container.
 | `DRAGONFLY_DB` | `/data/dragonfly.db` | SQLite database path (WAL mode) |
 | `DRAGONFLY_FILES` | `files/` beside the database | Where attachment files are stored (content-addressed) |
 | `DRAGONFLY_MAX_UPLOAD_MB` | `25` | Largest upload in megabytes |
+| `DRAGONFLY_RUN_LOGS` | `runs/` beside the database | Where [agent run](app-docs/docs/runner.md) logs are kept (up to 20 MB each) |
+| `DRAGONFLY_RUNNER_MAX` | `2` | Default for the number of agent runs live at once across every runner (administrators change it on the Runs page) |
 | `DRAGONFLY_GITHUB_TOKEN` | unset | The server's one read-only GitHub token for the [Factory view](app-docs/docs/factory.md#github), covering every project: a fine-grained token that selects all the repositories the projects use, with read-only Actions, Commit statuses, Contents, Metadata and Pull requests. Never stored or logged. Unset: public repositories only, anonymously |
 | `DRAGONFLY_GITHUB_API` | `https://api.github.com` | GitHub API root (GitHub Enterprise Server: `https://<host>/api/v3`) |
 | `DRAGONFLY_PUBLIC_URL` | unset | Dragonfly's public address, for [code and GitHub](app-docs/docs/code.md) (webhooks, check links, the Connect GitHub flow) |

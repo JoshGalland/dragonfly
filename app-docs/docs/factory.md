@@ -13,7 +13,7 @@ Every number on the page comes from the project's own data. A part whose data so
 | **People in charge** | The project's managers, how many people and agents are members, and whether the project has a [working agreement](agents/skills.md). | Project members and the working agreement. | Live |
 | **1 Context** | The queue: open issues not in review and not claimed right now, most urgent first, each with its severity and whether it is [Ready](workflow.md#ready). Counts of Ready and not Ready issues, issues waiting on a person (*feedback*) and blocked issues. **+N** opens the Board. | Issues. A claim that lapsed puts its issue back in the queue. | Live |
 | **2 Act** | One loop per active claim: who holds it, the issue, the time left on the lease, and the loop's phase with a progress bar. Stale claims (nothing recorded for an hour) are outlined in amber. Below: [WIP limits](workflow.md#wip-limits) and claims that lapsed in the last 24 hours. | Claims, and what happened on the issue since it was claimed (below). | Live |
-| | Agent runner | Dragonfly doesn't start agents; a loop appears when an agent or person claims work. | Not built yet |
+| | **Agent runner**: [agent runs](runner.md) draw as loops with a robot badge, their phase, elapsed time, cost, who started them and why, and a link to the run and its live log. The runner panel shows the runners and when each last checked in, queued runs, today's runs against the project's limit, how many succeeded and failed, today's spend, whether runs are paused, and the project's assigner. | Runs and runners. | Live when a runner checked in within 2 minutes; **Offline** otherwise, with the reason |
 | **Review gate** | Issues in *review*: who asked and when, who is reviewing, and their [Definition of Done](workflow.md#definition-of-done): **DoD** with a check when every rule is met, or how many are met (for example **DoD 1/2**; hover for the failing rules). How many fixes are ready to push and wait on a person. | [Reviews](workflow.md#review) and the Definition of Done; GitHub for "ready to push". | Live |
 | | **Sign-off**: requests waiting for a person, oldest first (the issue, who asked and when, and the tag or category that needs it) and up to five decisions from the last 30 days (approved or declined, by whom). Each links to its issue; people who can decide get a link to **Waiting on you**. | [Sign-off](workflow.md#sign-off). | Live; **Offline** when the project asks for no sign-off |
 | **3 Verify → Production** | The project's latest 40 fixed issues (resolved or closed as *fixed*), in four lanes: **Ready to push** (with each fix's Definition of Done), **In a pull request** (with CI and review state), **Merged, not released** and **Shipped**; fixes with no commit or branch are listed as *not tracked*. A bar chart of issues resolved per day over the last 30 days. | The issue's `commit_sha` and `branch`, checked against GitHub (below); released [versions](app.md#projects); status changes. | Live with GitHub; **Offline** without it |
@@ -25,7 +25,7 @@ Every number on the page comes from the project's own data. A part whose data so
 
 ### Phases of a loop
 
-A loop's phase comes from what happened on the issue since the claim started:
+A loop's phase comes from what happened on the issue since the claim started. For an agent run, the run's own phase (reported by its runner from what the agent does) is used instead; *finishing* shows as verify.
 
 | Phase | When |
 |---|---|

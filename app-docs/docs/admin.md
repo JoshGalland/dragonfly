@@ -22,6 +22,7 @@ docker exec dragonfly dragonfly <command>
 | `block-ip <ip-or-range> [--days N] [--reason TEXT]` | Refuse the whole site to an address or range (e.g. `203.0.113.0/24`) for N days, or until lifted; takes effect within 10 seconds |
 | `unblock-ip <ip-or-range>` | Lift a block (it stays on record) |
 | `blocks` | List the blocks in force |
+| `create-runner <name> [--days N]` | An agent user for an [agent runner](runner.md#set-up-a-runner) and a token with only the `runner` scope; printed once |
 
 ## Users and tokens
 
