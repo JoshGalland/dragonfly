@@ -179,6 +179,20 @@ test('offline and not-built parts: a project without GitHub', async ({ browser }
   await ctx.close();
 });
 
+test('choosing another project shows that project, and back again', async ({ browser }) => {
+  const { ctx, page, problems } = await open(browser, '/factory?project=FAC');
+  await expect(page.getByText('Live data from FAC')).toBeVisible();
+  await page.getByLabel('Project').selectOption('FOFF');
+  await expect(page).toHaveURL(/project=FOFF/);
+  await expect(page.getByText('Live data from FOFF')).toBeVisible();
+  await expect(page.locator('[data-part-status="offline"]').filter({ hasText: 'GitHub not connected' })).toHaveCount(1);
+  await page.getByLabel('Project').selectOption('FAC');
+  await expect(page.getByText('Live data from FAC')).toBeVisible();
+  await expect(page.locator('[data-part-status="offline"]').filter({ hasText: 'GitHub not connected' })).toHaveCount(0);
+  expect(problems).toEqual([]);
+  await ctx.close();
+});
+
 test('live: a new claim appears without a reload', async ({ browser }) => {
   const { ctx, page } = await open(browser, '/factory?project=FOFF');
   const loops = page.getByRole('list', { name: 'Active claims' }).getByRole('listitem');

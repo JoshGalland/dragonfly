@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from 'solid-js';
 import { A, useSearchParams } from '@solidjs/router';
 import {
   Bot, Brain, CircleAlert, CircleCheck, CirclePause, CircleX, Construction, ExternalLink, GitBranch, GitMerge, GitPullRequest, Inbox, Loader, Pause, Play, PlugZap, RefreshCw,
@@ -61,8 +61,19 @@ export function Factory() {
     }
   };
 
+  // Load whenever the project changes: on first visit (also once the project list arrives) and when the picker or the
+  // address names another one. The picker only changes the address; reading the key here, after it has changed, is what
+  // makes the new project load (loading straight from the picker's handler read the old key).
+  createEffect(
+    on(projectKey, (key) => {
+      if (!key) return;
+      setState(null);
+      setError(null);
+      void load(true);
+    }),
+  );
+
   onMount(() => {
-    void load();
     const t = setInterval(() => document.visibilityState === 'visible' && void load(), POLL_MS);
     const vis = () => document.visibilityState === 'visible' && void load();
     document.addEventListener('visibilitychange', vis);
@@ -124,11 +135,7 @@ export function Factory() {
             label="Project"
             value={projectKey()}
             options={projects().map((p) => ({ value: p.key, label: `${p.key} · ${p.name}` }))}
-            onChange={(v) => {
-              setParams({ project: v });
-              setState(null);
-              void load(true);
-            }}
+            onChange={(v) => setParams({ project: v })}
           />
           <Segmented
             label="Show as"
