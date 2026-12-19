@@ -242,6 +242,45 @@ describe('the runner protocol', () => {
     expect(issue.tags).toContain('runner-failed');
   });
 
+  it('a run that hands back without a change puts status and handler back; one a person changed meanwhile is left alone', async () => {
+    const w = await world();
+    const key = await w.issue('Back to where it was');
+    expect((await w.asAdmin('GET', `/issues/${key}`)).body).toMatchObject({ status: 'new', handler: null });
+    const run = (await w.dev('POST', `/issues/${key}/runs`, {})).body;
+    const job = await w.lease();
+    expect((await w.asAdmin('GET', `/issues/${key}`)).body).toMatchObject({ status: 'assigned', handler: 'run-1' });
+    await w.client(job.token)('POST', `/issues/${key}/release`, { note: 'Needs a person to choose.' });
+    const fin = await w.runner('POST', `/runner/runs/${run.id}/finish`, { state: 'succeeded' });
+    expect(fin.body.run).toMatchObject({ state: 'succeeded', outcome: 'released' });
+    expect((await w.asAdmin('GET', `/issues/${key}`)).body).toMatchObject({ status: 'new', handler: null, claim: null });
+
+    // A person reassigns the issue while a run is on it: their change stays.
+    const k2 = await w.issue('Reassigned meanwhile');
+    await w.dev('PATCH', `/issues/${k2}`, { handler: 'boss' });
+    await w.dev('POST', `/issues/${k2}/transition`, { status: 'confirmed' });
+    const r2 = (await w.dev('POST', `/issues/${k2}/runs`, {})).body;
+    await w.lease();
+    await w.manager('PATCH', `/issues/${k2}`, { handler: 'dev' });
+    await w.runner('POST', `/runner/runs/${r2.id}/finish`, { state: 'failed', reason: 'agent_error' });
+    expect((await w.asAdmin('GET', `/issues/${k2}`)).body).toMatchObject({ status: 'assigned', handler: 'dev', claim: null });
+
+    // A never-touch refusal and a lost runner restore too; prior status and handler come back exactly.
+    const k3 = await w.issue('Never-touch restores');
+    await w.dev('PATCH', `/issues/${k3}`, { handler: 'boss' });
+    await w.dev('POST', `/issues/${k3}/transition`, { status: 'confirmed' });
+    const r3 = (await w.dev('POST', `/issues/${k3}/runs`, {})).body;
+    await w.lease();
+    await w.runner('POST', `/runner/runs/${r3.id}/finish`, { state: 'succeeded', never_touch_hits: ['.github/workflows/ci.yml'] });
+    expect((await w.asAdmin('GET', `/issues/${k3}`)).body).toMatchObject({ status: 'confirmed', handler: 'boss' });
+    const k4 = await w.issue('Lost runner restores');
+    const r4 = (await w.dev('POST', `/issues/${k4}/runs`, {})).body;
+    await w.lease();
+    w.tick(6 * 60_000);
+    w.svc.runs.sweep();
+    expect((await w.dev('GET', `/runs/${r4.id}`)).body.run.reason).toBe('runner_lost');
+    expect((await w.asAdmin('GET', `/issues/${k4}`)).body).toMatchObject({ status: 'new', handler: null, claim: null });
+  });
+
   it('enforces live-run limits in the lease: global, per runner and per project; one pool user per live run', async () => {
     const w = await world({ settings: { max_concurrent: 5, max_runs_per_day: 50 } });
     const keys = [await w.issue('Issue A'), await w.issue('Issue B'), await w.issue('Issue C')];

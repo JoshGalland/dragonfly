@@ -789,12 +789,21 @@ export class RunService {
         } else agent = pool.find((u) => !busy.has(u.id));
         if (!agent) continue;
         const agentActor = this.svc.actorForUser(agent);
+        // An earlier run of this issue by the same pool user still holding it: keep the state from before that run.
+        const earlier = holder === agent.id
+          ? (this.db.prepare("SELECT prior_status, prior_handler_id FROM runs WHERE issue_id = ? AND id <> ? AND prior_status IS NOT NULL ORDER BY id DESC LIMIT 1").get(row.id, q.id) as Row | undefined)
+          : undefined;
+        const prior = earlier ? { status: earlier.prior_status, handler_id: earlier.prior_handler_id ?? null } : { status: row.status, handler_id: row.handler_id ?? null };
         try {
           this.svc.claim(agentActor, `${p.key}-${row.number}`, { ttl_seconds: RUN_CLAIM_TTL, assign: true });
         } catch (e) {
           this.endQueued(q, 'failed', 'claim_failed', e instanceof DfError ? e.message : String(e));
           continue;
         }
+        const after = this.db.prepare('SELECT status, handler_id FROM issues WHERE id = ?').get(row.id) as Row;
+        this.db
+          .prepare('UPDATE runs SET prior_status = ?, prior_handler_id = ?, set_status = ?, set_handler_id = ? WHERE id = ?')
+          .run(prior.status, prior.handler_id, after.status, after.handler_id ?? null, q.id);
         return this.start(rn, q, p, s, agent, row);
       }
       return null;
@@ -987,6 +996,7 @@ export class RunService {
       const handoff = this.db.prepare("SELECT 1 FROM notes WHERE issue_id = ? AND author_id = ? AND kind = 'handoff' AND created_at >= ?").get(i.id, r.agent_user_id, since) as Row | undefined;
       changeId = change && !hits.length ? (change.id as number) : null;
       outcome = hits.length ? 'released' : reviewed ? 'review_requested' : changeId ? 'change_opened' : handoff || held ? 'released' : 'none';
+      if (outcome === 'released' || outcome === 'none') this.restoreIssue(r, agentActor);
       tag = (state === 'failed' || state === 'timed_out') && ATTENTION.has(reason ?? state);
       if (tag) this.svc.addTag(agentActor, i.id, RUNNER_FAILED_TAG);
       const usage = { ...(JSON.parse(r.usage || '{}') as Row), ...(input.usage ?? {}) };
@@ -1006,6 +1016,26 @@ export class RunService {
       .run(state, reason, detail, outcome, input.exit_code ?? null, JSON.stringify(usage), input.summary ? input.summary.slice(0, 4096) : null, input.head_sha ?? null, changeId, now, r.id);
     this.revokeRunToken(r);
     this.svc.runEvent(agentActor, r.project_id, r.issue_id ?? null, 'run_finished', { run: r.id, state, outcome, ...(reason ? { reason } : {}), ...(tag ? { tagged: RUNNER_FAILED_TAG } : {}) });
+  }
+
+  /** A work run that ended without a change: put the issue's status and handler back as they were before it. */
+  private restoreIssue(r: Row, actor: Actor) {
+    if (r.job !== 'work' || !r.issue_id || !r.prior_status || !r.set_status) return;
+    this.svc.restoreAfterRun(actor, r.issue_id, { status: r.prior_status, handler_id: r.prior_handler_id ?? null }, { status: r.set_status, handler_id: r.set_handler_id ?? null });
+  }
+
+  /** A run ended by the sweep: release a claim it still holds (with a note) and restore the issue. */
+  private handBack(r: Row, actor: Actor, why: string) {
+    if (r.job !== 'work' || !r.issue_id) return;
+    const i = this.db.prepare('SELECT i.*, p.key AS project_key FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.id = ?').get(r.issue_id) as Row;
+    if (i.claim_user_id === r.agent_user_id && i.claim_expires_at > this.ts() && i.status !== 'review') {
+      try {
+        this.svc.release(actor, `${i.project_key}-${i.number}`, { note: why });
+      } catch {
+        /* the claim went meanwhile */
+      }
+    }
+    if (i.status !== 'review') this.restoreIssue(r, actor);
   }
 
   private revokeRunToken(r: Row) {
@@ -1029,6 +1059,8 @@ export class RunService {
     for (const r of this.db.prepare(`SELECT * FROM runs WHERE state IN ${RUNNING} AND deadline_at < ?`).all(late) as Row[]) {
       this.db.prepare("UPDATE runs SET state = 'timed_out', reason = 'timed_out', reason_detail = 'Still running past its deadline', outcome = 'none', phase = NULL, finished_at = ? WHERE id = ?").run(this.ts(), r.id);
       this.revokeRunToken(r);
+      const who = this.userById(r.agent_user_id);
+      if (who) this.handBack(r, this.svc.actorForUser(who), `Run ${r.id} was still running past its deadline and was ended.`);
     }
     return lost.length;
   }
@@ -1037,6 +1069,7 @@ export class RunService {
     const now = this.ts();
     this.db.prepare("UPDATE runs SET state = 'failed', reason = 'runner_lost', reason_detail = 'No heartbeat from the runner for 5 minutes', outcome = 'none', phase = NULL, finished_at = ? WHERE id = ?").run(now, r.id);
     this.revokeRunToken(r);
+    if (actor) this.handBack(r, actor, `Run ${r.id} lost its runner (no heartbeat for 5 minutes).`);
     if (actor) this.svc.runEvent(actor, r.project_id, r.issue_id ?? null, 'run_finished', { run: r.id, state: 'failed', reason: 'runner_lost' });
   }
 

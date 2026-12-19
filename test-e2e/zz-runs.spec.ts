@@ -76,6 +76,8 @@ test('Start run on the issue page: the fake agent works it and hands it back; is
   const id = (await api(page, 'GET', `/issues/${key}/runs`)).body.runs[0].id as number;
   const run = await until(page, id, (r) => !r.live);
   expect(run).toMatchObject({ state: 'succeeded', outcome: 'released', agent: expect.stringMatching(/^run-[ab]$/), runner: 'e2e-runner', request_reason: 'Small and Ready' });
+  // Handed back without a change: the issue is as it was before the run (new, no handler), not assigned to the agent.
+  expect((await api(page, 'GET', `/issues/${key}`)).body).toMatchObject({ status: 'new', handler: null, claim: null });
   await page.reload();
   await expect(page.locator(`[data-run="${id}"]`)).toBeVisible();
   await expect(page.locator(`[data-run="${id}"] [data-run-state="succeeded"]`)).toBeVisible();
@@ -125,7 +127,7 @@ test('A live run shows in the Factory as a loop with its badge; Stop on the run 
   await page.getByRole('button', { name: 'Stop' }).first().click();
   const ended = await until(page, run.id, (r) => !r.live);
   expect(ended).toMatchObject({ state: 'cancelled', cancel_requested_by: 'tester' });
-  expect((await api(page, 'GET', `/issues/${key}`)).body.claim).toBeNull();
+  expect((await api(page, 'GET', `/issues/${key}`)).body).toMatchObject({ status: 'new', handler: null, claim: null });
   expect(problems).toEqual([]);
   await ctx.close();
 });
@@ -140,6 +142,7 @@ test('A run that changes a never-touch path fails, is handed back and waits on a
   expect(ended.reason_detail).toContain('.github/workflows/x');
   const i = (await api(page, 'GET', `/issues/${key}`)).body;
   expect(i.tags).toContain('runner-failed');
+  expect(i).toMatchObject({ status: 'new', handler: null });
   await page.goto('/waiting');
   await expect(page.getByText('Runs that need you', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: new RegExp(key) }).first()).toBeVisible();

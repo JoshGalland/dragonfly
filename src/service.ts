@@ -780,6 +780,34 @@ export class Service {
   }
 
   /** Add one tag to an issue as the actor (recorded as tag_added); no role check. */
+  /**
+   * After an agent run that opened no change: put the issue's status and handler back to what they were before the
+   * run claimed it, but only if both are still what the run's claim set (nobody changed them meanwhile).
+   * Returns whether it restored anything.
+   */
+  restoreAfterRun(actor: Actor, issueId: number, prior: { status: string; handler_id: number | null }, set: { status: string; handler_id: number | null }): boolean {
+    const row = this.db
+      .prepare('SELECT i.*, h.username AS handler FROM issues i LEFT JOIN users h ON h.id = i.handler_id WHERE i.id = ?')
+      .get(issueId) as Record<string, any> | undefined;
+    if (!row) return false;
+    if (row.status !== set.status || (row.handler_id ?? null) !== (set.handler_id ?? null)) return false;
+    if (row.claim_user_id && row.claim_expires_at > this.ts()) return false;
+    let changed = false;
+    if ((prior.handler_id ?? null) !== (row.handler_id ?? null)) {
+      const name = prior.handler_id ? ((this.db.prepare('SELECT username FROM users WHERE id = ?').get(prior.handler_id) as { username: string } | undefined)?.username ?? null) : null;
+      this.db.prepare('UPDATE issues SET handler_id = ? WHERE id = ?').run(prior.handler_id ?? null, issueId);
+      this.event(actor, row.project_id, issueId, 'updated', 'handler', row.handler ?? null, name);
+      changed = true;
+    }
+    if (prior.status !== row.status) {
+      this.db.prepare('UPDATE issues SET status = ?, status_changed_at = ? WHERE id = ?').run(prior.status, this.ts(), issueId);
+      this.event(actor, row.project_id, issueId, 'status_changed', 'status', row.status, prior.status);
+      changed = true;
+    }
+    if (changed) this.touch(issueId);
+    return changed;
+  }
+
   addTag(actor: Actor, issueId: number, name: string) {
     const row = this.db.prepare('SELECT id, project_id FROM issues WHERE id = ?').get(issueId) as Row;
     const have = (this.db.prepare('SELECT t.name FROM issue_tags it JOIN tags t ON t.id = it.tag_id WHERE it.issue_id = ?').all(issueId) as Row[]).map((t) => String(t.name).toLowerCase());

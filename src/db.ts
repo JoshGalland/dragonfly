@@ -772,6 +772,12 @@ const MIGRATIONS: string[] = [
     log_truncated INTEGER NOT NULL DEFAULT 0,
     summary TEXT,
     context TEXT,
+    -- The issue's status and handler before the run claimed it, and what the claim set them to: a run that ends
+    -- without a change puts them back, if nobody changed them meanwhile.
+    prior_status TEXT,
+    prior_handler_id INTEGER,
+    set_status TEXT,
+    set_handler_id INTEGER,
     cancel_requested_at TEXT,
     cancel_requested_by INTEGER REFERENCES users(id),
     last_heartbeat_at TEXT,
