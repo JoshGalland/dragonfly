@@ -101,7 +101,9 @@ Every ticket carries:
 - `done`: the project's Definition of Done checked against the ticket, `{ mode, rules: [{ rule, ok, detail }], ok }`. Only rules that apply to the ticket are listed; with mode `off` there are none.
 - `signoff`: `{ required, reason, state, latest }`. `reason` is the tag or category that needs sign-off (e.g. `"tag security"`); `state` is `not_required`, `needed`, `pending`, `approved` or `declined`; `latest` is the newest sign-off since the ticket was last reopened, `{ id, action, requested_by, requested_at, note, outcome, decided_by, decision_note, decided_at, implicit }` (`implicit`: a person's resolve or close counted as the sign-off).
 
-`GET /issues/{ref}` adds `signoffs` (every sign-off, oldest first) and `can_sign_off` (whether you can approve it), and `reviews`: every review request, oldest first, with `requested_by`, `request_note`, `outcome` (`approved`, `changes_requested`, `withdrawn`, or `null` while waiting), `reviewer`, `note` and the times.
+- `waiting_on`: the username of the person an open [ask](#asks) waits on, else `null`.
+
+`GET /issues/{ref}` adds `ask` (the open ask, or `null`) and `asks` (closed asks with their answers, oldest first), `signoffs` (every sign-off, oldest first) and `can_sign_off` (whether you can approve it), and `reviews`: every review request, oldest first, with `requested_by`, `request_note`, `outcome` (`approved`, `changes_requested`, `withdrawn`, or `null` while waiting), `reviewer`, `note` and the times.
 
 ### Agents
 
@@ -112,10 +114,21 @@ Every ticket carries:
 | `POST /issues/{ref}/review/submit` | Decide a review (developer, not an author of the work): `verdict` `approve` (resolves it; `resolution`, `fixed_version`, `commit_sha` and `override_reason` as when resolving) or `request_changes` (back to `assigned`; `note` required) |
 | `POST /issues/{ref}/signoff` | Ask for a person's [sign-off](../workflow.md#sign-off) (developer): `action` (`resolve`, default, or `close`) and `note`. The people who can approve are mentioned in the ticket's chat thread |
 | `POST /issues/{ref}/signoff/decide` | Approve or decline it: `verdict` (`approve` or `decline`) and `note` (required to decline). People who manage the project only: a user of kind `human` with the manager role, or an administrator. Approving needs no request first |
-| `GET /waiting` | What waits on you: `signoffs` you can approve, `feedback` tickets you reported or handle (`as`: `reporter`, `handler`), tagged `owner-<your username>` (`as: owner`), or tagged `needs-hands` / `needs-human` in projects you manage (`as: hands`), each once with its `tags`; `reviews` waiting in projects you manage (not your own work), unread @`mentions`; plus `counts` and `total`. `?project=` limits the ticket sections to one project; `?limit=` (default 200, at most 500) per section |
+| `GET /waiting` | What waits on you ([below](#waiting-on-you)) |
 | `POST /issues/{ref}/claim` | Claim or renew: `ttl_seconds`, `assign` |
 | `POST /issues/{ref}/release` | Release your claim: optional handoff `note`. If the lease already lapsed, a note is still saved (warning `NOT_CLAIMED`); without one, `409 NOT_CLAIMED` |
 | `GET /events` | Event feed ([below](#event-feed)) |
+
+#### Waiting on you
+
+`GET /waiting` returns one section per kind of thing, plus `counts` (one per section) and `total`. `?project=` limits it to one project; `?limit=` (default 200, at most 500) is per section. It never lists what you can't see.
+
+- `asks`: open [asks](#asks) to you that aren't snoozed, the ones that unblock the most first, then the oldest. Each is `{ ask_id, key, project, summary, status, kind, question, options, recommended, asked_by, asked_at, unblocks: { count, keys }, tags }`.
+- `signoffs`: sign-offs you can approve.
+- `feedback`: tickets in `feedback` that you reported or handle (`as`: `reporter`, `handler`); and, when the ticket has no open ask, tagged `owner-<your username>` (`as: owner`) or tagged `needs-hands` / `needs-human` in projects you manage (`as: hands`). Each once, with its `tags` and `since`. A ticket with an open ask to you is in `asks` instead.
+- `reviews`: work waiting for review in projects you manage (not your own).
+- `runs`: agent runs that need a person.
+- `mentions`: unread @mentions, newest first. Each has `source`: `chat` (`id`, `channel`, `parent_id`: the message) or `note` (`note_id`, `issue`, `project`, `summary`: the ticket note; `id` is the note id and `channel` is `null`), with `author`, `body` (cut at 280 characters) and `created_at`.
 
 #### Next ticket
 
@@ -125,6 +138,50 @@ Every ticket carries:
 - `job: "review"`: a ticket in `review` that you didn't work on. The claim is for the review: the handler and status stay. The response adds `next_step`.
 
 The body takes the filters `project`, `include_subprojects`, `min_severity`, `min_priority`, `tag`, `exclude_tags`, `type` (an array: only hand out these [types](fields.md#ticket-types)), `category` and `text`, plus `job`: `any` (default), `work` or `review`. With `any`, review jobs come first in projects whose `review` column is full (at or over its limit); otherwise the most urgent job comes first.
+
+### Asks
+
+An ask is one question to one person about a ticket; see [Asks](../workflow.md#asks).
+
+| Method and path | What it does |
+|---|---|
+| `POST /issues/{ref}/asks` | Ask (updater or above): `to` (a person who can see the ticket; optional when the project has exactly one person who manages it), `kind` (`decision`, default, `hands`, `account` or `info`), `question` (Markdown, required), `options` (up to 8, each at most 100 characters, all different), `recommended` (one of `options`). `201` with `{ ask, status: "feedback" }`. `409 ASK_OPEN` when the ticket already has an open ask, `409 ISSUE_NOT_OPEN` for a resolved or closed ticket, `409 INVALID_TRANSITION` for one in `review` |
+| `GET /issues/{ref}/asks` | `{ issue, asks }`: every ask on the ticket, oldest first |
+| `GET /asks` | `{ asks }`: asks to you by default; `?to=` and `?asked_by=` take a username or `me`; `?state=` `open` (default), `answered`, `withdrawn`, `declined`, `closed` (all but open) or `all`; `?project=`, `?limit=` (default 100, at most 500). Newest activity first |
+| `POST /asks/{id}/answer` | Answer: `choice` (one of the options, any case) and/or `answer` (Markdown). The person asked, or a person who manages the project or an administrator; agents get `403`. Saved as a note on the ticket |
+| `POST /asks/{id}/withdraw` | Withdraw: optional `reason`. Whoever asked, or a project manager |
+| `POST /asks/{id}/snooze` | Not now: `until` (an ISO date-time in the future, or `null` to show it again). The person asked only. Returns `{ ask }` |
+| `POST /asks/{id}/decline` | Not mine: `reason` (required). The person asked only. The reason is saved as a note |
+| `POST /mentions/read` | Mark @mentions of you in ticket notes read: `note_ids` and/or `issue` (every note of that ticket). Returns `{ marked, unread }` |
+
+Answer, withdraw and decline return:
+
+```json
+{
+  "ask": { "id": 7, "state": "answered", "choice": "Ship it", "answer": "", "...": "..." },
+  "issue": { "key": "YT-12", "status": "assigned", "revision": 9 },
+  "restored": true
+}
+```
+
+`restored` says whether the ticket went back to the ask's `prev_status`. When it couldn't (the ticket left `feedback` meanwhile, or that move isn't allowed), it stays where it is and `warnings` has one `STATUS_NOT_RESTORED`. A closed ask can't be changed again: `409 ASK_CLOSED`.
+
+An ask is:
+
+```json
+{
+  "id": 7, "issue": "YT-12", "project": "YT", "summary": "Push notifications on Android",
+  "to": "sam", "kind": "decision", "question": "Ship with the new sound?",
+  "options": ["Ship it", "Hold for 0.18"], "recommended": "Ship it",
+  "asked_by": "agent-1", "asked_at": "2026-12-15T00:00:00.000Z",
+  "state": "open", "prev_status": "assigned",
+  "answer": "", "choice": null, "answered_by": null, "answered_at": null, "note_id": null,
+  "withdrawn_by": null, "withdrawn_at": null, "reason": "", "snoozed_until": null, "migrated": false,
+  "can_answer": false, "can_withdraw": true, "can_snooze": false
+}
+```
+
+See [Ask fields](fields.md#asks) for each field.
 
 ### Projects and reports
 

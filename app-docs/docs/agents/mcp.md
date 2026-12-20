@@ -42,7 +42,7 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `report_issue` | File a ticket, with an optional `type`; deduplicates by fingerprint or error stack | yes |
 | `update_issue` | Change fields (not status), `type` included; pass `expected_revision` | yes |
 | `transition_issue` | Change status through the workflow; into or out of `review` it follows the [review](../workflow.md#review) rules. Resolving is checked against the Definition of Done and sign-off; `override_reason` is for people who manage the project | yes |
-| `add_note` | Add a comment, analysis, fix or handoff note | yes |
+| `add_note` | Add a comment, analysis, fix or handoff note; `@username` mentions someone who can see the ticket ([how](../workflow.md#mentions-in-notes)) | yes |
 | `claim_issue` | Claim or renew a lease on a ticket | yes |
 | `release_claim` | Release your claim, with a handoff note (saved even if the lease already lapsed) | yes |
 | `next_issue` | Claim and return the most urgent unclaimed job: `job` is `work` or `review`. Work skips `feedback` unless `include_feedback`, open-blocked tickets unless `include_blocked`, and tickets that aren't Ready where the project requires it; `exclude_tags` skips tagged work and `type` hands out only those types. Review jobs come first where a review column is full; `job: "work"` or `"review"` asks for one kind | yes |
@@ -50,7 +50,12 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `submit_review` | Approve (resolves the ticket) or request changes (back to its handler, note required) on someone else's work in review | yes |
 | `request_signoff` | Ask a person to approve resolving or closing a ticket that needs [sign-off](../workflow.md#sign-off), with a note; the approvers are told in the ticket's chat thread | yes |
 | `decide_signoff` | Approve or decline a sign-off (people who manage the project; agents are always refused) | yes |
-| `waiting_on_me` | What waits on you: sign-offs you can approve, `feedback` tickets you reported or handle or tagged `owner-<your username>` (and `needs-hands` / `needs-human` where you manage), reviews in projects you manage, unread @mentions | no |
+| `waiting_on_me` | What waits on you: `asks` to you (not snoozed, most unblocking first), sign-offs you can approve, `feedback` tickets with no open ask that you reported or handle or that are tagged `owner-<your username>` (and `needs-hands` / `needs-human` where you manage), reviews in projects you manage, unread @mentions in chat and notes (`source`) | no |
+| `ask_person` | Ask one person one question about a ticket ([asks](../workflow.md#asks)): `to`, `kind` (`decision`, `hands`, `account`, `info`), `question`, `options`, `recommended`. The ticket moves to `feedback`, your claim is released and the person is told in its thread. One open ask per ticket | yes |
+| `answer_ask` | Answer an ask with `choice` and/or `answer` (the person asked, or a person who manages the project; agents are refused). Saved as a note; the ticket goes back | yes |
+| `withdraw_ask` | Withdraw an open ask (whoever asked, or a project manager), with a `reason`; the ticket goes back | yes |
+| `list_asks` | Asks to you (default), or `asked_by: "me"` for what you asked; `state` `open`, `answered`, `withdrawn`, `declined`, `closed` or `all` | no |
+| `mark_mentions_read` | Mark @mentions of you in ticket notes read, by `note_ids` or for a whole ticket (`issue`) | yes |
 | `link_issues` | Link two tickets | yes |
 | `record_test` | Record a run of a test that proves the fix; the first run of a name creates the test | yes |
 | `list_tests` | A ticket's tests with every run and its output | no |
@@ -82,7 +87,7 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `chat_read` | A channel's messages (page with `before`/`after`), or a whole thread with `thread` | no |
 | `chat_post` | Post a message or thread reply; joins the channel | yes |
 | `chat_dm` | Get or create a DM with some users and post to it | yes |
-| `chat_inbox` | Mentions of you and DMs with unread messages | no |
+| `chat_inbox` | Mentions of you in chat and in ticket notes (`note_mentions`), and DMs with unread messages | no |
 | `chat_mark_read` | Move your read marker forward | yes |
 | `chat_react` | Add or remove an emoji reaction | yes |
 | `chat_search` | Full-text search of messages you can see; best match first, with a `match` snippet | no |

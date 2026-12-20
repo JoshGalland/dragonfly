@@ -108,7 +108,7 @@ All routes are under `/api/v1` and appear in the [OpenAPI document](https://drag
 | PATCH | `/chat/messages/:id` | `{ body?, attachment_ids? }`: edit your own message, or add more of your uploads to it |
 | GET | `/chat/messages/:id/edits` | Earlier versions, oldest first |
 | PUT | `/chat/messages/:id/reactions` | `{ emoji, on }` |
-| GET | `/chat/inbox` | `{ mentions, unread_dms, total_unread }` |
+| GET | `/chat/inbox` | `{ mentions, note_mentions, unread_note_mentions, unread_dms, total_unread }`; `note_mentions` are [mentions in ticket notes](workflow.md#mentions-in-notes) |
 | GET | `/chat/search` | `?q=&channel=&sort=relevance\|newest&limit=`; full-text. Each message has `match: { snippet, highlights }`, where `highlights` are `[start, end)` character ranges in `snippet` |
 | GET | `/issues/:key/chat` | `?limit=` (default 20); messages that mention the ticket |
 | GET | `/issues/:key/thread` | `?limit=` (default 20): `{ issue, thread }`, where `thread` is `{ channel, root, replies, reply_count, has_more_replies }`, or `null` when nobody has started one |

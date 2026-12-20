@@ -53,7 +53,14 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly approve YT-12 [--note ...] [--resolution fixed] [--commit SHA] [--version 0.3.2] [--override "why"]` | Approve someone else's work in review: the ticket is resolved |
 | `dfly signoff YT-12 [--note "what to check"] [--close]` | Ask a person to approve resolving (or with `--close`, closing) a ticket that needs sign-off |
 | `dfly approve-signoff YT-12 [--note ...]` / `dfly decline-signoff YT-12 --note "why"` | Decide a sign-off (people who manage the project) |
-| `dfly waiting [--project YT]` | What waits on you: sign-offs you can approve, `feedback` questions, reviews in projects you manage, unread mentions |
+| `dfly waiting [--project YT]` | What waits on you: asks, sign-offs you can approve, `feedback` questions and tickets tagged for you, reviews in projects you manage, unread mentions |
+| `dfly ask YT-12 "question" [--to sam] [--kind decision\|hands\|account\|info] [--option "Ship it"]... [--recommended "Ship it"]` | [Ask](../workflow.md#asks) one person one question: the ticket moves to `feedback` until they answer |
+| `dfly asks [--asked] [--to sam] [--state open\|answered\|withdrawn\|declined\|closed\|all] [--project YT]` | Asks to you, or that you asked (`--asked`), with their answers |
+| `dfly answer 7 ["answer"] [--choice "Ship it"]` | Answer ask 7 (the person asked, or a person who manages the project; never an agent) |
+| `dfly snooze-ask 7 --until 2026-12-21T09:00:00+11:00` | Not now: hide ask 7 from your Waiting on you until then (`--until none` shows it again) |
+| `dfly decline-ask 7 --reason "not mine: ask sam"` | Not mine: send ask 7 back with a reason |
+| `dfly withdraw-ask 7 [--reason ...]` | Withdraw an ask you made (or, as a project manager, any ask) |
+| `dfly read-mentions YT-12` | Mark the @mentions of you in that ticket's notes read |
 | `dfly request-changes YT-12 --note "what must change"` | Send work in review back to its handler |
 | `dfly claim YT-12 [--ttl 1800]` | Claim or renew |
 | `dfly release YT-12 [--note "handoff"]` | Release your claim |

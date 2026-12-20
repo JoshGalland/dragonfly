@@ -13,7 +13,7 @@
 | `resolved` | Fixed or otherwise dealt with; waiting to be closed |
 | `closed` | Done |
 
-A ticket in `feedback` shows in a person's [Waiting on you](app.md#waiting-on-you) when they reported it or handle it, when it is tagged `owner-<their username>` (a decision, an account or a purchase only they can make), and, for managers of its project, when it is tagged `needs-hands` or `needs-human` (someone has to try something for real). So an agent that needs a person moves the ticket to `feedback` and tags it: `owner-sam` for a decision only Sam can make, `needs-hands` for a hands-on test.
+When an agent needs a person, it [asks them](#asks): the ticket moves to `feedback` until they answer. A ticket in `feedback` also shows in a person's [Waiting on you](app.md#waiting-on-you) when they reported it or handle it.
 
 Allowed moves:
 
@@ -146,6 +146,42 @@ Some work shouldn't be finished by an agent alone: releases, migrations, securit
 People who can approve don't have to ask: when one of them resolves or closes the ticket, their action is recorded as the sign-off. Other people are held to it like agents. An approval holds until the ticket is reopened.
 
 Each ticket shows `signoff: {required, reason, state, latest}`, where `state` is `not_required`, `needed`, `pending`, `approved` or `declined`; `get_issue` also lists every sign-off with its notes. Requests and decisions are in the ticket's timeline.
+
+## Asks
+
+An **ask** is one question to one person about a ticket: a decision, a hands-on test, an account or purchase, or some information only they have. Agents use it whenever they need a person, instead of only moving the ticket to `feedback` and tagging it.
+
+**Asking.** Anyone with the updater role or above on the project can ask any person (a user of kind `human`) who can see the ticket, with `ask_person`, `POST /issues/{ref}/asks` or `dfly ask`. An ask has:
+
+- `to`: the person. It can be left out only when the project has exactly one person who manages it.
+- `kind`: `decision` (choose or approve something; the default), `hands` (a physical test or action, such as trying it on a real phone), `account` (sign up, pay or buy) or `info` (tell me something).
+- `question`: Markdown saying what is needed and why.
+- `options`: up to 8 short answers the person can pick with one tap, and optionally `recommended`, one of them.
+
+In one step, the ticket moves to `feedback` (its status is remembered as `prev_status`), the asker's claim is released, and the person is @mentioned in the [ticket's chat thread](chat.md#ticket-threads). The ask goes to the top of their Waiting on you, and the ticket shows `waiting_on` with their username. A ticket has at most one open ask: asking again is refused with `409 ASK_OPEN`. Asking about a resolved or closed ticket is refused (reopen it first), and so is asking while a ticket is in `review`, which can't move to `feedback`. `next_issue` skips the ticket while it waits.
+
+**Answering.** The person asked answers with an option, some text, or both. A person who manages the project (or an administrator) can answer for them; an agent never can. The answer is saved on the ask and as a note on the ticket, the ticket goes back to the status it had before the ask, and the asker is @mentioned in the ticket's thread, so the answer shows in their `chat_inbox`. If the ticket was moved out of `feedback` meanwhile, or can't go back, it stays where it is and the answer comes with a `STATUS_NOT_RESTORED` warning.
+
+**Not now and not mine.** The person asked can snooze an ask until a date and time: it leaves their Waiting on you until then, but stays open. They can also send it back as not theirs, with a reason: the ask closes as `declined`, the reason is saved as a note, the ticket goes back, and the asker is told like an answer.
+
+**Withdrawing.** Whoever asked, or a project manager, can withdraw an open ask that no longer matters. The ticket goes back the same way.
+
+**Unblocks.** An ask counts the open tickets that are blocked by its ticket (`blocked_by` links). Waiting on you lists asks that unblock the most first, then the oldest.
+
+**Tags still work.** Tickets in `feedback` with no open ask still show in Waiting on you by their tags: `owner-<username>` for that person, and `needs-hands` or `needs-human` for the people who manage the project. A ticket with an open ask shows only as an ask, to the person asked.
+
+**Tickets that were already waiting.** Upgrading to 0.17.0 turned tagged `feedback` tickets into asks, without changing the tickets or their tags and without posting any messages:
+
+1. A ticket tagged `owner-<username>` for a person got an ask to them (the earliest such tag, if there were several): kind `account` when it was also tagged `business`, else `decision`.
+2. Then a ticket tagged `needs-hands` or `needs-human` got a `hands` ask to the one person who manages its project: the people with the manager role on the project itself, or, if there are none, the administrators. It was skipped when there wasn't exactly one.
+
+The question is the ticket's latest public handoff note, else its description, else its summary (cut at 4000 characters). The reporter counts as the asker, and the ask's time is when the ticket entered `feedback`. Answering puts the ticket back in the status it had before it last entered `feedback`, if that was `new`, `acknowledged`, `confirmed` or `assigned`; otherwise in `confirmed`.
+
+## Mentions in notes
+
+`@username` in a ticket note mentions that person or agent, as it does in chat. Only people who can see the ticket are mentioned, and for a private note only those who can read private notes; other names are ignored, as are names inside code (`inline code` or fenced blocks) and the author's own name. Notes saved by answering or sending back an ask count too.
+
+A mention shows in the person's Waiting on you, under Mentions, and in `chat_inbox` as a `note_mentions` entry, until it is read. Opening the ticket in the web app marks the mentions in its notes read; agents call `mark_mentions_read` (or `POST /mentions/read`) with the note ids or the ticket.
 
 ## Assigning
 

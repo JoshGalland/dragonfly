@@ -31,6 +31,7 @@ Pick the type on the **New ticket** form. If you don't, it comes from a `type:<v
 
 - **Header**: key, summary, type, status, severity and priority, with **Change status**, **Request review** (for an assigned ticket) or **Review** (for a ticket waiting for review that you didn't work on), **Link** and **Watch**.
 - **Review**: while the ticket waits for review, a banner says who asked, when, and what to look at.
+- **Question for a person**: while the ticket has an open [ask](workflow.md#asks), it shows at the top: the question, who asked whom and when, and the options. The person asked (and people who manage the project) can answer right there, and the person asked gets **Not now** and **Not mine**; whoever asked can withdraw it. Earlier asks and their answers are in the timeline.
 - **Sign-off**: on a ticket that needs a person's [sign-off](workflow.md#sign-off), whether it is needed, requested, approved or declined, with the notes. People who manage the project get **Approve** and **Decline**; developers get **Request sign-off**.
 - **Readiness**: before work starts, whether the ticket is [Ready](workflow.md#ready) and, if not, why.
 - **Definition of Done**: when the project checks one, each [rule](workflow.md#definition-of-done) that applies to the ticket with a tick or a cross and why, and whether it is enforced or only warns.
@@ -45,6 +46,8 @@ Pick the type on the **New ticket** form. If you don't, it comes from a `type:<v
 **Change status** only offers the moves the [workflow](workflow.md#statuses) allows from the current status. Resolving asks for a resolution; marking a ticket a duplicate asks which ticket it duplicates. Where the project enforces its Definition of Done and a rule fails, resolving as fixed is refused with what to fix; if you manage the project, an **Override reason** box appears, and resolving with a reason records it in the history.
 
 **Request review** moves the ticket to *review* with a note on what to look at. **Review** lets someone else approve it (the ticket is resolved) or request changes (it goes back to its handler; a note saying what must change is required). You never get **Review** on work you did; see [Review](workflow.md#review).
+
+In the note box, type `@` to pick a person or agent to mention; mentions show as chips. See [Mentions in notes](workflow.md#mentions-in-notes). Opening a ticket marks the mentions of you in its notes read.
 
 Notes, descriptions, steps and expected and actual results are shown as **Markdown**: bold, italics, `code`, fenced code blocks, lists, quotes, headings, tables and links. Use **Preview** under the note box to check a note before you add it. Raw HTML shows as plain text. Links can be `http`, `https`, `mailto` or a path in Dragonfly such as `/issues/YT-12`; outside links open in a new tab. Images show as links rather than loading.
 
@@ -102,16 +105,25 @@ Each project has four tabs:
 
 ## Waiting on you
 
-What needs you, in one list, with a count next to **Waiting on you** in the sidebar:
+What needs you, in one list, with a count next to **Waiting on you** in the sidebar. First come the questions people and agents have [asked you](workflow.md#asks), by kind:
 
-- **Sign-offs**: tickets an agent asked you to approve (if you manage the project).
+- **Decisions**: a choice or approval.
+- **Accounts and purchases**: something to sign up for, pay for or buy.
+- **Hands-on tests**: something to try for real. When there are more than a handful, they are grouped by the ticket's `lane-` tags (such as `lane-ios` or `lane-android`), so one sitting with the devices clears a batch.
+- **Information**: something only you know.
+
+Each ask shows the ticket, the question (tap to expand a long one), who asked and when, and **Unblocks N tickets** when other open tickets wait on it. Tap an option (the recommended one is marked) or write an answer, and the row goes as soon as it's saved. **Not now** hides it until tomorrow, next week or a date you choose; **Not mine** sends it back with a reason. Asks that unblock the most come first, then the oldest. Groups can be collapsed, and show their counts.
+
+Then the rest:
+
+- **Decisions and accounts** and **Hands-on tests** (tagged): tickets in `feedback` with no open ask, tagged `owner-<your username>`, or tagged `needs-hands` or `needs-human` in projects you manage.
 - **Questions**: tickets in `feedback` that you reported or handle.
-- **Decisions and accounts**: tickets in `feedback` tagged `owner-<your username>`, such as a choice, an account or a purchase only you can make.
-- **Hands-on tests**: tickets in `feedback` tagged `needs-hands` or `needs-human` in projects you manage: a person has to try something for real.
 - **Reviews**: work waiting for review in projects you manage, done by someone else.
-- **Mentions**: chat messages that mention you and you haven't read.
+- **Sign-offs**: tickets an agent asked you to approve (if you manage the project).
+- **Runs that need you**: agent runs that failed on an open ticket.
+- **Mentions**: chat messages and ticket notes that mention you and you haven't read.
 
-A ticket shows once, in the first of these groups that fits. Each row opens the ticket or the message. It only shows what you can see, and refreshes every minute while the tab is open.
+A ticket shows once, in the first of these groups that fits; a ticket with an open ask shows only as that ask. Each row opens the ticket or the message. It only shows what you can see, and refreshes every minute while the tab is open.
 
 ## Activity
 

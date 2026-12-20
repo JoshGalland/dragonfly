@@ -72,6 +72,25 @@ Each ticket has `signoff`; `GET /issues/{ref}` also lists every sign-off in `sig
 | `outcome`, `decided_by`, `decision_note`, `decided_at` | The decision: `approved` or `declined` (`null` while pending), by whom, why and when |
 | `implicit` | `true` when a person's own resolve or close counted as the sign-off |
 
+## Asks
+
+A ticket's open ask is `ask` on `GET /issues/{ref}`, and earlier ones are in `asks`; every ticket also has `waiting_on`, the username of the person an open ask waits on (else `null`). See [Asks](../workflow.md#asks).
+
+| Field | Values |
+|---|---|
+| `kind` | `decision` (choose or approve), `hands` (a physical test or action), `account` (sign up, pay or buy), `info` (some information) |
+| `state` | `open`, `answered`, `withdrawn` (by whoever asked, or a manager), `declined` (the person asked said it isn't theirs) |
+| `to`, `asked_by`, `asked_at` | Who was asked, who asked, and when |
+| `question`, `options`, `recommended` | The question (Markdown), up to 8 short answers, and the one the asker recommends |
+| `prev_status` | Where the ticket goes back to when the ask closes |
+| `answer`, `choice`, `answered_by`, `answered_at` | The answer text, the option picked, by whom and when (for `declined`: who sent it back, and when) |
+| `note_id` | The note the answer, or the reason for declining, was saved as |
+| `withdrawn_by`, `withdrawn_at` | Who withdrew it, and when |
+| `reason` | Why it was withdrawn or declined |
+| `snoozed_until` | Hidden from the person's Waiting on you until then (still open) |
+| `migrated` | Made from a tagged `feedback` ticket when upgrading to 0.17.0 |
+| `can_answer`, `can_withdraw`, `can_snooze` | What you may do with it |
+
 ## Notes
 
 | Field | Values |
