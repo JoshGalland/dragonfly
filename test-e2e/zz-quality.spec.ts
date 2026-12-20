@@ -172,11 +172,11 @@ test('Waiting on you groups feedback tickets: questions, decisions tagged owner-
 
   await page.goto('/waiting');
   const group = (name: string) => page.locator('section').filter({ has: page.getByRole('heading', { name, exact: true }) });
-  await expect(group('Decisions and accounts').getByRole('link', { name: new RegExp(`${decision} `) })).toContainText('Tagged owner-tester');
-  await expect(group('Hands-on tests').getByRole('link', { name: new RegExp(`${hands} `) })).toContainText('Tagged needs-hands');
+  await expect(group('Tagged decisions and accounts').getByRole('link', { name: new RegExp(`${decision} `) })).toContainText('Tagged owner-tester');
+  await expect(group('Tagged hands-on tests').getByRole('link', { name: new RegExp(`${hands} `) })).toContainText('Tagged needs-hands');
   // Several rules match: it shows once, under the owner tag.
   await expect(page.getByRole('link', { name: new RegExp(`${both} `) })).toHaveCount(1);
-  await expect(group('Decisions and accounts').getByRole('link', { name: new RegExp(`${both} `) })).toBeVisible();
+  await expect(group('Tagged decisions and accounts').getByRole('link', { name: new RegExp(`${both} `) })).toBeVisible();
   await expect(group('Questions').getByRole('link', { name: new RegExp(`${decision} `) })).toHaveCount(0);
   // The sidebar count matches the page.
   const w = (await api(page, 'GET', '/waiting')).body;
