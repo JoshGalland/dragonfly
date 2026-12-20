@@ -533,6 +533,8 @@ export async function request<T>(method: string, path: string, body?: unknown, h
       method,
       headers: {
         Accept: 'application/json',
+        // The web app shows unread itself: the server skips the inbox notice for it (DF-41).
+        'X-Dragonfly-Client': 'web',
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...headers,

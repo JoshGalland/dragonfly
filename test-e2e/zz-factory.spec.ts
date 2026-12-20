@@ -111,7 +111,41 @@ test('diagram: every stage from live data, loops in each phase, review gate, Git
   await ctx.close();
 });
 
-test('pause animation, keyboard, and reduced motion', async ({ browser }) => {
+test('communication: messages per day, asks, releases without a handoff, who is not reading', async ({ browser }) => {
+  const { ctx, page, problems } = await open(browser, '/factory?project=FAC');
+  const c = page.getByTestId('factory-communication');
+  await expect(c).toHaveAttribute('data-part-status', 'live');
+  await expect(page.getByRole('heading', { name: 'Communication', exact: true })).toBeVisible();
+  // Ticket threads also carry the sign-off and ask notices, so take that count from the API; the seed posts one channel
+  // message and one direct message.
+  const api = (await caller(BASE, TOKEN)('GET', '/factory?project=FAC')).communication;
+  expect(api.messages.threads).toBeGreaterThanOrEqual(6);
+  await expect(c).toContainText(`${api.messages.threads}in ticket threads`);
+  await expect(c).toContainText('1in channels');
+  await expect(c).toContainText('1direct');
+  await expect(c.getByRole('img', { name: /messages per day/i })).toBeVisible();
+  await expect(c).toContainText('2asks opened1answered1open');
+  await expect(c.getByRole('link', { name: /Pick an analytics provider/ })).toBeVisible(); // the oldest open ask
+  const released = c.getByRole('list', { name: 'Released without a handoff note' }).getByRole('listitem');
+  await expect(released).toHaveCount(1);
+  await expect(released.first()).toContainText('Tooltip flickers on hover');
+  await expect(released.first()).toContainText('gemini');
+  await expect(c).toContainText('No unread mentions older than a day');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const box = (await c.boundingBox())!;
+  await page.evaluate(() => document.querySelector('.factory')?.setAttribute('data-paused', ''));
+  await page.screenshot({ path: `${SHOTS}/factory-communication-1440-light.png`, fullPage: true, animations: 'disabled', clip: { x: box.x - 8, y: box.y - 8, width: box.width + 16, height: box.height + 16 } });
+  // The table version has the same numbers.
+  await page.getByRole('radio', { name: 'Table' }).click();
+  const t = page.getByTestId('factory-table');
+  await expect(t.getByRole('heading', { name: 'Communication', exact: true })).toBeVisible();
+  await expect(t.getByRole('table', { name: 'Releases without a handoff note' }).getByRole('row', { name: /Tooltip flickers on hover.*gemini/ })).toBeVisible();
+  expect(problems).toEqual([]);
+  await ctx.close();
+});
+
+test('pause animation, keyboard, and reduced motion'
+, async ({ browser }) => {
   const { ctx, page } = await open(browser, '/factory?project=FAC');
   const pause = page.getByRole('button', { name: 'Pause animation' });
   await expect(pause).toHaveAttribute('aria-pressed', 'false');

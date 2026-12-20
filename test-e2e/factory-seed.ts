@@ -129,6 +129,23 @@ export async function seedFactory(base: string, adminToken: string) {
     await sam('POST', `/issues/${k}/signoff/decide`, { verdict, note });
   }
 
+  // Communication (DF-41): a ticket thread with replies, a channel message, a direct message, an answered ask and an
+  // open one, and a claim released without a handoff note. Low-urgency tickets, so the queue's first 12 don't change.
+  const talk = await report('FAC', 'Onboarding copy reads stiffly', { severity: 'text', priority: 'low' });
+  const thread = (await codex('POST', `/issues/${talk}/thread`)).thread;
+  await codex('POST', `/chat/channels/${thread.channel.slug}/messages`, { body: 'Rewording the three onboarding cards; @claude-code can you check the tone?', parent_id: thread.root.id });
+  await claude('POST', `/chat/channels/${thread.channel.slug}/messages`, { body: '@codex reads well, ship it.', parent_id: thread.root.id });
+  await sam('POST', `/chat/channels/${thread.channel.slug}/messages`, { body: 'Release 2.5.0 freezes on Friday.' });
+  const dm = await codex('POST', '/chat/dms', { usernames: ['gemini'] });
+  await codex('POST', `/chat/channels/${dm.slug}/messages`, { body: 'Are you touching the upload queue? I need it for a test.' });
+  const asked = (await codex('POST', `/issues/${talk}/asks`, { to: 'sam', kind: 'decision', question: 'Friendly or formal tone?', options: ['Friendly', 'Formal'], recommended: 'Friendly' })).ask;
+  await sam('POST', `/asks/${asked.id}/answer`, { choice: 'Friendly' });
+  const pending = await report('FAC', 'Pick an analytics provider', { severity: 'feature', priority: 'low' });
+  await gemini('POST', `/issues/${pending}/asks`, { to: 'sam', kind: 'account', question: 'Can you create the analytics account?' });
+  const dropped = await report('FAC', 'Tooltip flickers on hover', { severity: 'trivial', priority: 'low' });
+  await gemini('POST', `/issues/${dropped}/claim`, {});
+  await gemini('POST', `/issues/${dropped}/release`, {});
+
   // FOFF: some work, no GitHub.
   const o1 = await report('FOFF', 'Offline project issue', { severity: 'minor' });
   await codex('POST', `/issues/${o1}/claim`, {});

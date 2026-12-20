@@ -123,10 +123,27 @@ export interface ShipItem {
   tag?: string;
   stale?: boolean;
 }
+/** The Communication tile (DF-41): chat per day, asks, handoffs and who is not reading. */
+export interface CommunicationPart extends Part {
+  messages: { threads: number; channels: number; dms: number; total: number; per_day: { date: string; threads: number; channels: number; dms: number }[] };
+  asks: {
+    opened: number;
+    answered: number;
+    open: number;
+    open_by_age: { label: string; count: number }[];
+    oldest: { id: number; key: string; summary: string; to: string; asked_at: string } | null;
+    median_answer_ms: number | null;
+  };
+  no_handoff: { count: number; items: { key: string; summary: string; by: string; at: string }[] };
+  unread_over_a_day: { username: string; kind: string; chat: number; notes: number; total: number; oldest: string }[];
+}
+
 export interface FactoryState {
   project: { key: string; name: string };
   generated_at: string;
   days: number;
+  /** Absent from servers before DF-41. */
+  communication?: CommunicationPart;
   people: Part & {
     managers: { username: string; kind: 'human' | 'agent' }[];
     admins: number;

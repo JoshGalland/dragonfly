@@ -2,14 +2,14 @@ import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMou
 import { A, useSearchParams } from '@solidjs/router';
 import {
   Bot, Brain, CircleAlert, CircleCheck, CirclePause, CircleX, Construction, ExternalLink, GitBranch, GitMerge, GitPullRequest, Inbox, Loader, Pause, Play, PlugZap, RefreshCw,
-  Rocket, ShieldCheck, Upload, UsersRound,
+  MessagesSquare, Rocket, ShieldCheck, Upload, UsersRound,
 } from 'lucide-solid';
 import { api, enc } from '../lib/api';
 import { ago, dateTime, label, plural, timeLeft } from '../lib/format';
 import { now, store } from '../lib/store';
 import { chat } from '../lib/chatStore';
 import {
-  CHECK_TEXT, DETAIL_TEXT, PART_LABEL, PHASES, PHASE_HELP, REVIEW_TEXT, STAGE_TEXT, doneText, widthClass, type DoneBrief, type FactoryState, type Loop, type Part,
+  CHECK_TEXT, DETAIL_TEXT, PART_LABEL, PHASES, PHASE_HELP, REVIEW_TEXT, STAGE_TEXT, doneText, widthClass, type CommunicationPart, type DoneBrief, type FactoryState, type Loop, type Part,
   type FactoryRun, type LoopRun, type Phase, type RunnerPart, type ShipItem, type ShipStage, type SignoffPart,
 } from '../lib/factory';
 import { createTicker, duration, money, runStateText } from '../lib/runs';
@@ -309,6 +309,7 @@ function Diagram(props: { s: FactoryState; paused: boolean }) {
   return (
     <div class="factory flex flex-col" data-paused={props.paused ? '' : undefined}>
       <People s={s()} />
+      <Show when={s().communication}>{(c) => <Communication c={c()} days={s().days} />}</Show>
       <div class="relative mt-1 rounded-[28px] bg-surface/60 p-3 ring-1 ring-line sm:p-5 lg:pl-14">
         <HealingLoop s={s()} />
         <Context s={s()} />
@@ -364,6 +365,116 @@ function People(props: { s: FactoryState }) {
       <svg viewBox="0 0 100 10" preserveAspectRatio="none" class="mt-2 h-3 w-full" aria-hidden="true">
         <path d="M 1 10 V 2 H 99 V 10 M 25 2 V 10 M 50 0 V 10 M 75 2 V 10" class="fill-none stroke-ink" stroke-width="1.5" vector-effect="non-scaling-stroke" />
       </svg>
+    </section>
+  );
+}
+
+/** How work is talked about (DF-41): chat per day by place, asks and how fast they are answered, handoffs, unread mentions. */
+function Communication(props: { c: CommunicationPart; days: number }) {
+  const c = () => props.c;
+  const stat = (n: number | string, text: string, tone = 'text-ink') => (
+    <span class="inline-flex items-baseline gap-1 text-[13px] text-ink-3">
+      <span class={cx('font-mono text-[15px] font-semibold tabular-nums', tone)}>{n}</span>
+      {text}
+    </span>
+  );
+  const W = 300;
+  const H = 40;
+  const days = () => c().messages.per_day;
+  const max = createMemo(() => Math.max(1, ...days().map((d) => d.threads + d.channels + d.dms)));
+  const bw = () => W / Math.max(1, days().length);
+  const median = () => (c().asks.median_answer_ms === null ? 'none yet' : duration((c().asks.median_answer_ms ?? 0) / 1000));
+  return (
+    <section aria-labelledby="f-comms" data-testid="factory-communication" data-part-status={c().status} class="mb-3 rounded-2xl bg-surface px-3 py-3 shadow-card ring-1 ring-line sm:px-4">
+      <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h2 id="f-comms" class="flex items-center gap-1.5 font-mono text-[12px] font-semibold tracking-[0.16em] text-ink uppercase">
+          <MessagesSquare class="size-4 text-accent-text" aria-hidden="true" /> Communication
+        </h2>
+        <p class="text-[14px] text-ink-2 italic">said in Dragonfly, in the last {props.days} days</p>
+      </div>
+      <Show when={c().status === 'live'} fallback={<Missing part={c()} title="Communication" class="mt-2" />}>
+        <div class="mt-2 grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <div>
+            <p class="flex flex-wrap gap-x-3 gap-y-1">
+              {stat(c().messages.total, 'messages')}
+              {stat(c().messages.threads, 'in ticket threads', 'text-accent-text')}
+              {stat(c().messages.channels, 'in channels', 'text-violet-700 dark:text-violet-300')}
+              {stat(c().messages.dms, 'direct', 'text-amber-700 dark:text-amber-300')}
+            </p>
+            <svg viewBox={`0 0 ${W} ${H + 2}`} preserveAspectRatio="none" class="mt-2 h-10 w-full" role="img" aria-label={`Chat messages per day over the last ${days().length} days: ${c().messages.total} in all`}>
+              <For each={days()}>
+                {(d, i) => {
+                  const h = (n: number) => (n / max()) * H;
+                  const x = () => i() * bw() + bw() * 0.18;
+                  return (
+                    <g>
+                      <title>{`${d.date}: ${d.threads} in threads, ${d.channels} in channels, ${d.dms} direct`}</title>
+                      <rect x={x()} width={bw() * 0.64} y={H - h(d.threads)} height={h(d.threads)} class="fill-accent" />
+                      <rect x={x()} width={bw() * 0.64} y={H - h(d.threads + d.channels)} height={h(d.channels)} class="fill-violet-500" />
+                      <rect x={x()} width={bw() * 0.64} y={H - h(d.threads + d.channels + d.dms)} height={h(d.dms)} class="fill-amber-500" />
+                    </g>
+                  );
+                }}
+              </For>
+              <line x1="0" x2={W} y1={H + 1} y2={H + 1} class="stroke-line-strong" stroke-width="1" vector-effect="non-scaling-stroke" />
+            </svg>
+            <p class="mt-1 font-mono text-[11.5px] text-ink-3">messages per day: threads · channels · direct</p>
+          </div>
+          <div>
+            <p class="flex flex-wrap gap-x-3 gap-y-1">
+              {stat(c().asks.opened, 'asks opened')}
+              {stat(c().asks.answered, 'answered', 'text-emerald-700 dark:text-emerald-300')}
+              {stat(c().asks.open, 'open', 'text-violet-700 dark:text-violet-300')}
+            </p>
+            <p class="mt-1 text-[13px] text-ink-3">Median time to answer: <span class="font-medium text-ink-2">{median()}</span></p>
+            <Show when={c().asks.open}>
+              <p class="mt-1 text-[12.5px] text-ink-3">
+                Open by age: {c().asks.open_by_age.filter((b) => b.count).map((b) => `${b.count} ${b.label}`).join(' · ')}
+              </p>
+            </Show>
+            <Show when={c().asks.oldest}>
+              {(o) => (
+                <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12.5px] text-ink-3">
+                  Oldest:
+                  <IssueChip class="pl-2.5" k={o().key} text={`${o().summary} · ${o().to} · ${ago(o().asked_at, now())}`} title={`${o().key} ${o().summary}: asked ${o().to} ${dateTime(o().asked_at)}`} />
+                </div>
+              )}
+            </Show>
+          </div>
+          <div>
+            <p class="flex flex-wrap gap-x-3 gap-y-1">
+              {stat(c().no_handoff.count, c().no_handoff.count === 1 ? 'claim released without a handoff note' : 'claims released without a handoff note', c().no_handoff.count ? 'text-rose-700 dark:text-rose-300' : 'text-ink')}
+            </p>
+            <Show when={c().no_handoff.items.length}>
+              <ul class="mt-1.5 flex flex-col gap-1.5" aria-label="Released without a handoff note">
+                <For each={c().no_handoff.items.slice(0, 3)}>
+                  {(r) => (
+                    <li class="min-w-0">
+                      <IssueChip class="pl-2.5" k={r.key} text={`${r.summary} · ${r.by} · ${ago(r.at, now())}`} title={`${r.key} ${r.summary}: released by ${r.by} ${dateTime(r.at)} without a handoff note`} />
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+            <Show when={c().unread_over_a_day.length}>
+              <p class="mt-2 text-[13px] text-ink-3">Unread mentions older than a day:</p>
+            </Show>
+            <Show when={c().unread_over_a_day.length} fallback={<p class="text-[13px] text-ink-2">No unread mentions older than a day: everyone is reading.</p>}>
+              <ul class="mt-1 flex flex-wrap gap-1.5" aria-label="Members with unread mentions older than a day">
+                <For each={c().unread_over_a_day.slice(0, 8)}>
+                  {(m) => (
+                    <li class="inline-flex h-7 items-center gap-1.5 rounded-full bg-fill px-2 text-[12.5px] text-ink-2" title={`${m.username}: ${m.chat} in chat, ${m.notes} in notes, oldest ${dateTime(m.oldest)}`}>
+                      <Avatar name={m.username} agent={m.kind === 'agent'} />
+                      {m.username}
+                      <span class="font-mono font-semibold text-rose-700 tabular-nums dark:text-rose-300">{m.total}</span>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+          </div>
+        </div>
+      </Show>
     </section>
   );
 }
@@ -1257,6 +1368,44 @@ function FactoryTable(props: { s: FactoryState }) {
           {plural(s().people.members.agents, 'agent')} · working agreement: {s().people.working_agreement.exists ? `yes, updated ${dateTime(s().people.working_agreement.updated_at)}` : 'not written yet'}
         </p>
       </Section>
+      <Show when={s().communication}>
+        {(c) => (
+          <Section title="Communication" part={c()}>
+            <p class="px-4 py-3 text-[14px]">
+              {plural(c().messages.total, 'chat message')} in {s().days} days: {c().messages.threads} in ticket threads, {c().messages.channels} in channels, {c().messages.dms} direct.{' '}
+              Asks: {c().asks.opened} opened, {c().asks.answered} answered, {c().asks.open} open
+              {c().asks.oldest ? ` (oldest ${c().asks.oldest!.key}, to ${c().asks.oldest!.to}, asked ${dateTime(c().asks.oldest!.asked_at)})` : ''}; median time to answer{' '}
+              {c().asks.median_answer_ms === null ? 'none yet' : duration((c().asks.median_answer_ms ?? 0) / 1000)}. {plural(c().no_handoff.count, 'claim')} released without a handoff note. Unread mentions older than a day:{' '}
+              {c().unread_over_a_day.map((m) => `${m.username} ${m.total}`).join(', ') || 'none'}.
+            </p>
+            <Show when={c().no_handoff.items.length}>
+              <table class="w-full">
+                <caption class="sr-only">Releases without a handoff note</caption>
+                <thead>
+                  <tr>
+                    <th class={th} scope="col">Ticket</th>
+                    <th class={th} scope="col">Summary</th>
+                    <th class={th} scope="col">Released by</th>
+                    <th class={th} scope="col">When</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-line">
+                  <For each={c().no_handoff.items}>
+                    {(r) => (
+                      <tr>
+                        <td class={td}><Key k={r.key} /></td>
+                        <td class={td}>{r.summary}</td>
+                        <td class={td}>{r.by}</td>
+                        <td class={td}>{dateTime(r.at)}</td>
+                      </tr>
+                    )}
+                  </For>
+                </tbody>
+              </table>
+            </Show>
+          </Section>
+        )}
+      </Show>
       <Section title="1 Context: the queue" part={s().context}>
         <p class="px-4 pt-3 text-[14px]">
           {s().context.total} in the queue: {s().context.ready} Ready, {s().context.not_ready} not Ready, {s().context.waiting_on_people} waiting on people, {s().context.blocked} blocked.
