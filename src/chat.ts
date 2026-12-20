@@ -83,10 +83,14 @@ export class ChatService {
     return r.roles.has(ch.project_id);
   }
 
-  /** Posting rule before the archived flag and token scope: DM participant, anyone in a workspace channel, reporter+ on a project. */
+  /**
+   * Posting rule before the archived flag and token scope: DM participant, anyone in a workspace channel, reporter+ on a
+   * project. A scheduled run's token (viewer) with the chat ability may post in its own project's channels (DF-44).
+   */
   private postRule(r: Reader, ch: Row): boolean {
     if (ch.kind === 'dm') return !!this.memberRow(ch.id, r.actor.id);
     if (ch.project_id == null) return true;
+    if (r.actor.run?.abilities?.includes('chat') && ch.project_id === r.actor.run.projectId && r.roles.has(ch.project_id)) return true;
     return (r.roles.get(ch.project_id) ?? 0) >= ROLES.reporter;
   }
 

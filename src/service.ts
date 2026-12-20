@@ -18,6 +18,7 @@ import { FactoryService } from './factory.js';
 import { SkillService } from './skills.js';
 import { GitService } from './git/service.js';
 import { RunService } from './runs/service.js';
+import { abilitiesOf } from './runs/jobs.js';
 
 /** An Idempotency-Key bound to the request it came with. */
 export interface IdemKey {
@@ -59,7 +60,9 @@ export interface RunScope {
   id: number;
   projectId: number;
   issueId: number | null;
-  job: 'work' | 'dispatch';
+  job: 'work' | 'dispatch' | 'scheduled';
+  /** Named abilities (scheduled runs, DF-44): chat, plus any its job kind grants. Check with runAbility(). */
+  abilities?: string[];
 }
 
 type Row = Record<string, any>;
@@ -175,8 +178,12 @@ export class Service {
 
   /** A live run's scope, for its token; undefined once the run has ended. */
   private runScope(runId: number): RunScope | undefined {
-    const r = this.db.prepare("SELECT id, project_id, issue_id, job FROM runs WHERE id = ? AND state IN ('queued','starting','running')").get(runId) as Row | undefined;
-    return r ? { id: r.id, projectId: r.project_id, issueId: r.issue_id ?? null, job: r.job === 'dispatch' ? 'dispatch' : 'work' } : undefined;
+    const r = this.db
+      .prepare("SELECT r.id, r.project_id, r.issue_id, r.job, s.kind FROM runs r LEFT JOIN run_schedules s ON s.id = r.schedule_id WHERE r.id = ? AND r.state IN ('queued','starting','running')")
+      .get(runId) as Row | undefined;
+    if (!r) return undefined;
+    if (r.job === 'scheduled') return { id: r.id, projectId: r.project_id, issueId: null, job: 'scheduled', abilities: abilitiesOf(r.kind) };
+    return { id: r.id, projectId: r.project_id, issueId: r.issue_id ?? null, job: r.job === 'dispatch' ? 'dispatch' : 'work' };
   }
 
   /** Refuse a run token (0.15.0): runs can't create tokens, change settings or merge. */
@@ -324,13 +331,14 @@ export class Service {
 
   /**
    * A run token sees only its run's project, with the user's role there, capped: developer for a work run (it can't
-   * manage the project), updater for a dispatch run (the assigner reads, comments and tags, and never codes).
+   * manage the project), updater for a dispatch run (the assigner reads, comments and tags, and never codes), viewer
+   * for a scheduled run (it reads; its chat ability lets it post, see runs/jobs.ts).
    */
   private runRoles(actor: Actor): Map<number, number> {
     const run = actor.run!;
     const { run: _r, ...plain } = actor;
     const level = this.roles({ ...plain, isAdmin: false }).get(run.projectId) ?? 0;
-    const cap = run.job === 'dispatch' ? ROLES.updater : ROLES.developer;
+    const cap = run.job === 'dispatch' ? ROLES.updater : run.job === 'scheduled' ? ROLES.viewer : ROLES.developer;
     return level > 0 ? new Map([[run.projectId, Math.min(level, cap)]]) : new Map();
   }
 

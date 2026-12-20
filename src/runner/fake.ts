@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { httpCaller } from '../mcp.js';
 import { exampleFor } from './glob.js';
 
-type Job = { run: { id: number; issue: string | null; model: string | null; never_touch: string[]; project: string } };
+type Job = { run: { id: number; issue: string | null; model: string | null; never_touch: string[]; project: string; schedule?: { id: number; name: string; kind: string } | null } };
 
 const say = (o: Record<string, unknown>) => process.stdout.write(JSON.stringify(o) + '\n');
 const text = (t: string) => say({ type: 'assistant', message: { content: [{ type: 'text', text: t }], usage: { input_tokens: 100, output_tokens: 20 } } });
@@ -35,7 +35,11 @@ export async function fakeAgent(opts: { mode?: string; dfly: string[]; job: stri
     say({ type: 'result', subtype: isError ? 'error_during_execution' : 'success', is_error: isError, num_turns: 3, total_cost_usd: 0, duration_ms: Date.now() - started, result });
     return isError ? 1 : 0;
   };
-  if (!key) return finish('The fake agent only works tickets.', true);
+  // A run with no ticket (a scheduled run, or the assigner): read the brief, say so, and stop.
+  if (!key) {
+    text(`No ticket: a ${job.run.schedule ? `scheduled run (${job.run.schedule.kind})` : 'run without a ticket'} in ${job.run.project}. Read the brief; nothing to change.`);
+    return finish(`Fake run ${job.run.id}: read the brief for ${job.run.schedule?.name ?? job.run.project} and stopped.`);
+  }
   const release = async (note: string) => {
     tool('mcp__dragonfly__release_claim', { issue: key, note });
     const r = await call('POST', `/api/v1/issues/${encodeURIComponent(key)}/release`, { note });

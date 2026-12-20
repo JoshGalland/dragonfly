@@ -524,7 +524,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   tool('stop_run', 'Stop a run: a queued one at once, a live one within a minute; its work is saved as a draft change or a handoff note (whoever started it, a project manager or the assigner).', { run: z.number().int(), ...R.StopRun.shape }, false, ({ run, ...body }) =>
     call('POST', `/api/v1/runs/${run}/cancel`, body),
   );
-  tool('list_runs', 'Agent runs you can see, newest first: state, phase, who started it and why, outcome, cost. Filter by project, issue (a ticket key), state, live or job (work, dispatch).', R.RunsQuery.shape, true, (a) =>
+  tool('list_runs', 'Agent runs you can see, newest first: state, phase, who started it and why, outcome, cost. Filter by project, issue (a ticket key), state, live, job (work, dispatch, scheduled) or schedule (its id). Scheduled runs carry schedule: their name and kind, and have no ticket.', R.RunsQuery.shape, true, (a) =>
     call('GET', `/api/v1/runs${qs(a)}`),
   );
   tool('get_run', 'One run: state, phase, who started it and why, agent, runner, outcome (review_requested, change_opened, released), change, usage and cost.', { run: z.number().int() }, true, (a) =>

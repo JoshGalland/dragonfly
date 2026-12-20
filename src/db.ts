@@ -845,6 +845,50 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX skill_usage_skill ON skill_usage (skill_id, at);
   `,
+  // DF-44 scheduled runs: a project's schedules (a job kind, a time of day in a time zone, days of the week), one row
+  // per due slot (queued, refused with a reason, or missed while the server was down; the unique key is what makes it
+  // one run per slot, across restarts and close ticks), and the schedule a run came from. A scheduled run has no
+  // ticket, and one schedule has at most one live run. active_since: slots before it never fire (set on create, when
+  // re-enabled and when the timing changes). Nothing is deleted: schedules are disabled or archived.
+  `
+  CREATE TABLE run_schedules (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'prompt',
+    prompt TEXT NOT NULL DEFAULT '',
+    time_of_day TEXT NOT NULL,
+    time_zone TEXT NOT NULL,
+    days TEXT NOT NULL DEFAULT '["sun","mon","tue","wed","thu","fri","sat"]',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    agent TEXT,
+    adapter TEXT,
+    model TEXT,
+    max_minutes INTEGER,
+    options TEXT NOT NULL DEFAULT '{}',
+    active_since TEXT NOT NULL,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    archived_at TEXT,
+    UNIQUE (project_id, name)
+  );
+  CREATE TABLE run_schedule_slots (
+    id INTEGER PRIMARY KEY,
+    schedule_id INTEGER NOT NULL REFERENCES run_schedules(id),
+    slot_at TEXT NOT NULL,
+    local_time TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    reason TEXT,
+    detail TEXT,
+    run_id INTEGER REFERENCES runs(id),
+    created_at TEXT NOT NULL,
+    UNIQUE (schedule_id, slot_at)
+  );
+  ALTER TABLE runs ADD COLUMN schedule_id INTEGER REFERENCES run_schedules(id);
+  CREATE INDEX runs_schedule ON runs (schedule_id, id) WHERE schedule_id IS NOT NULL;
+  CREATE UNIQUE INDEX runs_one_scheduled ON runs (schedule_id) WHERE state IN ('queued','starting','running') AND schedule_id IS NOT NULL;
+  `,
 ];
 
 export function openDb(path: string): DB {

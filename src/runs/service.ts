@@ -23,6 +23,8 @@ import { VERSION } from '../version.js';
 import { scrubSecrets } from '../runner/scrub.js';
 export { scrubSecrets };
 import { dispatchPack, systemPrompt, workPack } from './context.js';
+import { jobKind } from './jobs.js';
+import { ScheduleService } from './schedules.js';
 import type * as R from './schemas.js';
 
 type Row = Record<string, any>;
@@ -43,6 +45,8 @@ export const RUNNER_FAILED_TAG = 'runner-failed';
 const ATTENTION = new Set(['no_go_path', 'no_handoff', 'timed_out']);
 const LIVE = `('queued','starting','running')`;
 const RUNNING = `('starting','running')`;
+/** Jobs that take a run slot and count toward the daily limit: work on a ticket, and scheduled runs (DF-44). */
+const SLOT_JOBS = `('work','scheduled')`;
 
 export interface ProjectRunnerSettings {
   enabled: boolean;
@@ -117,11 +121,13 @@ export function runnerSettings(raw: string | null | undefined): ProjectRunnerSet
 export interface LeasedRun {
   id: number;
   public_id: string;
-  job: 'work' | 'dispatch';
+  job: 'work' | 'dispatch' | 'scheduled';
   adapter: string;
   model: string | null;
   project: string;
   issue: string | null;
+  /** The schedule a scheduled run came from (DF-44). */
+  schedule: { id: number; name: string; kind: string } | null;
   agent: string;
   attempt: number;
   deadline_at: string;
@@ -170,12 +176,16 @@ export interface RunServiceOptions {
 export class RunService {
   private opts: Required<Omit<RunServiceOptions, 'logsDir'>> & { logsDir: string | null } = { logsDir: null, logMaxBytes: LOG_MAX_BYTES, defaultMax: 2 };
   private sweepTimer: NodeJS.Timeout | null = null;
+  /** Scheduled runs (DF-44): schedules, due slots and the tick that queues them. */
+  readonly schedules: ScheduleService;
 
   constructor(
     private db: DB,
     private now: () => Date,
     private svc: Service,
-  ) {}
+  ) {
+    this.schedules = new ScheduleService(db, now, svc, this);
+  }
 
   configure(o: RunServiceOptions) {
     this.opts = { ...this.opts, ...Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) } as typeof this.opts;
@@ -316,7 +326,7 @@ export class RunService {
     this.svc.need(actor, 'read');
     const now = this.now().getTime();
     const runners = (this.db.prepare('SELECT * FROM runners WHERE archived_at IS NULL ORDER BY name').all() as Row[]).map((r) => this.runnerDto(r, now));
-    const counts = this.db.prepare(`SELECT sum(state = 'queued') AS queued, sum(state IN ${RUNNING} AND job = 'work') AS live FROM runs`).get() as Row;
+    const counts = this.db.prepare(`SELECT sum(state = 'queued') AS queued, sum(state IN ${RUNNING} AND job IN ${SLOT_JOBS}) AS live FROM runs`).get() as Row;
     return {
       paused: this.paused(),
       max_concurrent: this.globalMax(),
@@ -382,13 +392,13 @@ export class RunService {
     return new Intl.DateTimeFormat('en-CA', { timeZone: this.timeZone(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
   }
 
-  /** Work runs started (or waiting to start) in a project today, in the server's runner time zone. */
-  private todayCount(projectId: number) {
+  /** Work and scheduled runs started (or waiting to start) in a project today, in the server's runner time zone. */
+  todayCount(projectId: number) {
     const since = new Date(this.now().getTime() - 50 * 3600_000).toISOString();
     const today = this.dayOf(this.now());
     return (
       this.db
-        .prepare(`SELECT created_at FROM runs WHERE project_id = ? AND job = 'work' AND created_at >= ? AND (started_at IS NOT NULL OR state IN ${LIVE})`)
+        .prepare(`SELECT created_at FROM runs WHERE project_id = ? AND job IN ${SLOT_JOBS} AND created_at >= ? AND (started_at IS NOT NULL OR state IN ${LIVE})`)
         .all(projectId, since) as Row[]
     ).filter((r) => this.dayOf(new Date(r.created_at)) === today).length;
   }
@@ -397,8 +407,9 @@ export class RunService {
     return (this.db.prepare(`SELECT count(*) AS n FROM runs WHERE issue_id = ? AND job = 'work' AND (started_at IS NOT NULL OR state IN ${LIVE})`).get(issueId) as Row).n as number;
   }
 
+  /** Live runs that hold a run slot (work and scheduled; the assigner's short dispatch runs don't). */
   private liveWork(where = '1', ...args: unknown[]) {
-    return (this.db.prepare(`SELECT count(*) AS n FROM runs WHERE job = 'work' AND state IN ${RUNNING} AND ${where}`).get(...(args as [])) as Row).n as number;
+    return (this.db.prepare(`SELECT count(*) AS n FROM runs WHERE job IN ${SLOT_JOBS} AND state IN ${RUNNING} AND ${where}`).get(...(args as [])) as Row).n as number;
   }
 
   /**
@@ -596,6 +607,10 @@ export class RunService {
       where.push('r.job = ?');
       args.push(q.job);
     }
+    if (q.schedule) {
+      where.push('r.schedule_id = ?');
+      args.push(q.schedule);
+    }
     if (q.before) {
       where.push('r.id < ?');
       args.push(q.before);
@@ -772,6 +787,15 @@ export class RunService {
           this.endQueued(q, 'cancelled', 'runs_off', `Agent runs were turned off in ${p.key}`);
           continue;
         }
+        if (q.job === 'scheduled') {
+          const pick = this.schedules.agentFor(q, p, s);
+          if ('end' in pick) {
+            this.endQueued(q, 'cancelled', pick.end.reason, pick.end.detail);
+            continue;
+          }
+          if (!pick.agent) continue; // every agent it may act as is busy: wait
+          return this.start(rn, q, p, s, pick.agent, null);
+        }
         const row = this.fullRow(q.issue_id);
         if (['review', 'resolved', 'closed'].includes(row.status)) {
           this.endQueued(q, 'cancelled', 'not_eligible', `${p.key}-${row.number} is ${row.status} now`);
@@ -825,6 +849,7 @@ export class RunService {
     const now = this.now();
     const budget = JSON.parse(q.budget || '{}') as Row;
     const minutes = q.job === 'dispatch' ? 10 : Math.min(int(budget.max_minutes, s.max_minutes), s.max_minutes);
+    const sched = q.job === 'scheduled' ? this.schedules.row(q.schedule_id) : null;
     const deadline = new Date(now.getTime() + minutes * 60_000).toISOString();
     const token = 'dfly_' + randomBytes(32).toString('base64url');
     const tokenId = Number(
@@ -836,7 +861,9 @@ export class RunService {
     const agentActor = this.svc.actorForUser(agent);
     const key = issueRow ? `${p.key}-${issueRow.number}` : null;
     let context: string;
-    if (q.job === 'dispatch') {
+    if (sched) {
+      context = this.schedules.contextFor(q, sched, p, agentActor, agent.username, minutes);
+    } else if (q.job === 'dispatch') {
       const live = this.db.prepare(`SELECT r.id, r.state, r.issue_id, u.username AS by FROM runs r LEFT JOIN users u ON u.id = r.requested_by WHERE r.project_id = ? AND r.state IN ${LIVE} AND r.job = 'work'`).all(p.id) as Row[];
       context = dispatchPack({
         run: { id: q.id, agent: agent.username },
@@ -867,13 +894,14 @@ export class RunService {
     const model = q.model ?? (q.job === 'dispatch' ? s.assigner.model : s.model);
     return {
       run: {
-        id: q.id as number, public_id: q.public_id as string, job: q.job as 'work' | 'dispatch', adapter: q.adapter as string, model: (model ?? null) as string | null,
-        project: p.key as string, issue: key, agent: agent.username as string, attempt: q.attempt as number, deadline_at: deadline, max_minutes: minutes,
+        id: q.id as number, public_id: q.public_id as string, job: q.job as LeasedRun['job'], adapter: q.adapter as string, model: (model ?? null) as string | null,
+        project: p.key as string, issue: key, schedule: sched ? { id: sched.id as number, name: sched.name as string, kind: sched.kind as string } : null,
+        agent: agent.username as string, attempt: q.attempt as number, deadline_at: deadline, max_minutes: minutes,
         max_usd: s.max_usd, never_touch: s.never_touch, allowed_tools: s.allowed_tools, egress: s.egress, image: s.image,
       },
       token,
       context,
-      system: systemPrompt(q.job === 'dispatch' ? 'dispatch' : 'work'),
+      system: systemPrompt(q.job === 'dispatch' ? 'dispatch' : q.job === 'scheduled' ? 'scheduled' : 'work', sched ? (jobKind(sched.kind)?.system ?? []) : []),
       warnings: [],
       agentActor: q.job === 'work' ? agentActor : null,
       repo: null,
@@ -1079,14 +1107,23 @@ export class RunService {
     if (actor) this.svc.runEvent(actor, r.project_id, r.issue_id ?? null, 'run_finished', { run: r.id, state: 'failed', reason: 'runner_lost' });
   }
 
-  /** Every minute: lost runs, and each project's assigner when it is due. */
+  /** Every minute: lost runs, each project's assigner when it is due, and scheduled runs whose slot has come (DF-44). */
   sweep() {
     tx(this.db, () => this.sweepLost());
     for (const p of this.db.prepare("SELECT id FROM projects WHERE archived = 0 AND runner_settings LIKE '%assigner%'").all() as Row[]) this.maybeDispatch(p.id, 'schedule');
+    this.schedules.tick();
   }
 
   startSweeps(everyMs = 60_000) {
     if (this.sweepTimer) return;
+    // On start-up, at once: a slot missed while the server was down fires now if it is recent enough (catch-up window).
+    setTimeout(() => {
+      try {
+        this.schedules.tick();
+      } catch {
+        /* the minute sweep tries again */
+      }
+    }, 0).unref?.();
     this.sweepTimer = setInterval(() => {
       try {
         this.sweep();
@@ -1166,6 +1203,7 @@ export class RunService {
     const name = (id: number | null | undefined) => (id ? (((this.db.prepare('SELECT username FROM users WHERE id = ?').get(id) as Row | undefined)?.username ?? null) as string | null) : null);
     const runner = r.runner_id ? ((this.db.prepare('SELECT name FROM runners WHERE id = ?').get(r.runner_id) as Row | undefined)?.name ?? null) : null;
     const change = r.change_id ? (this.db.prepare('SELECT id, url, state FROM changes WHERE id = ?').get(r.change_id) as Row | undefined) : undefined;
+    const sched = r.schedule_id ? (this.db.prepare('SELECT id, name, kind FROM run_schedules WHERE id = ?').get(r.schedule_id) as Row | undefined) : undefined;
     const usage = JSON.parse(r.usage || '{}') as Row;
     const budget = JSON.parse(r.budget || '{}') as Row;
     const start = r.started_at ? new Date(r.started_at).getTime() : null;
@@ -1184,7 +1222,8 @@ export class RunService {
       public_id: r.public_id as string,
       project: p.key as string,
       issue: issue ? { key: `${p.key}-${issue.number}`, summary: issue.summary as string, status: issue.status as string } : null,
-      job: r.job as 'work' | 'dispatch',
+      job: r.job as LeasedRun['job'],
+      schedule: sched ? { id: sched.id as number, name: sched.name as string, kind: sched.kind as string } : null,
       adapter: r.adapter as string,
       model: (r.model ?? null) as string | null,
       state: r.state as string,
@@ -1256,7 +1295,7 @@ export class RunService {
     const paused = this.paused();
     const live = (this.db.prepare(`SELECT * FROM runs WHERE project_id = ? AND state IN ${LIVE} ORDER BY id`).all(projectId) as Row[]).map((r) => this.dto(r));
     const today = this.dayOf(this.now());
-    const recent = (this.db.prepare("SELECT * FROM runs WHERE project_id = ? AND job = 'work' AND created_at >= ?").all(projectId, new Date(nowMs - 50 * 3600_000).toISOString()) as Row[]).filter(
+    const recent = (this.db.prepare(`SELECT * FROM runs WHERE project_id = ? AND job IN ${SLOT_JOBS} AND created_at >= ?`).all(projectId, new Date(nowMs - 50 * 3600_000).toISOString()) as Row[]).filter(
       (r) => this.dayOf(new Date(r.created_at)) === today,
     );
     const cost = recent.reduce((t, r) => t + (Number((JSON.parse(r.usage || '{}') as Row).cost_usd) || 0), 0);
@@ -1293,6 +1332,7 @@ export class RunService {
             last_dispatch_at: (lastDispatch.at ?? null) as string | null,
           }
         : null,
+      next_schedule: this.schedules.nextInProject(projectId),
     };
   }
 

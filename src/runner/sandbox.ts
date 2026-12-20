@@ -22,7 +22,7 @@ import { matchAny } from './glob.js';
 
 export interface SandboxJob {
   run: {
-    id: number; public_id: string; job: 'work' | 'dispatch'; adapter: string; model: string | null; project: string; issue: string | null; agent: string;
+    id: number; public_id: string; job: 'work' | 'dispatch' | 'scheduled'; adapter: string; model: string | null; project: string; issue: string | null; agent: string;
     attempt: number; deadline_at: string; max_minutes: number; max_usd: number | null; never_touch: string[]; allowed_tools: string[] | null;
   };
   context: string;

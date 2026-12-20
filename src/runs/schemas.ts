@@ -83,7 +83,8 @@ export const RunsQuery = z.object({
   issue: z.string().optional().describe('Ticket key'),
   state: z.enum(RUN_STATES).optional(),
   live: z.boolean().optional().describe(`Only live runs (${LIVE_RUN_STATES.join(', ')})`),
-  job: z.enum(['work', 'dispatch']).optional(),
+  job: z.enum(['work', 'dispatch', 'scheduled']).optional(),
+  schedule: z.coerce.number().int().optional().describe('Only runs started by this schedule (its id)'),
   limit: z.number().int().min(1).max(200).default(50),
   before: z.number().int().optional().describe('Page back: runs with an id below this'),
 });
@@ -144,3 +145,55 @@ export const RunnerFinish = z.object({
   head_sha: z.string().regex(/^[0-9a-f]{7,64}$/).nullable().optional(),
   never_touch_hits: z.array(z.string().max(500)).max(200).optional(),
 });
+
+// ---------------------------------------------------------------- scheduled runs (DF-44)
+
+const weekday = z.enum(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']);
+const scheduleFields = {
+  name: z.string().trim().min(1).max(80).describe('A name, unique in the project, e.g. "Nightly skills review"'),
+  kind: z.string().trim().min(1).max(40).describe('The job kind: prompt (the schedule\'s own instructions) or a built-in kind'),
+  prompt: z.string().max(20000).describe('Markdown instructions the session gets with the project context (kind prompt)'),
+  time: z.string().trim().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'a 24-hour time such as 03:00').describe('Time of day it is due, HH:MM'),
+  time_zone: z.string().trim().min(1).max(64).describe("IANA time zone, e.g. Australia/Sydney (default: the runner time zone)"),
+  days: z.array(weekday).min(1).max(7).describe('Days of the week it runs (default every day)'),
+  enabled: z.boolean().describe('Off: no run is queued (default on)'),
+  agent: username.nullable().describe('The agent user runs act as; null: a free user from the project pool'),
+  adapter: z.enum(RUN_ADAPTERS).nullable().describe("null: the project's default adapter"),
+  model: z.string().trim().max(100).nullable().describe("null: the project's model"),
+  max_minutes: z.number().int().min(1).max(600).nullable().describe("Wall-clock limit per run, at most the project's max_minutes; null: the project's"),
+  options: z.record(z.string(), z.unknown()).describe('Settings for a built-in job kind'),
+};
+
+export const CreateSchedule = z.object({
+  name: scheduleFields.name,
+  kind: scheduleFields.kind.default('prompt'),
+  prompt: scheduleFields.prompt.default(''),
+  time: scheduleFields.time,
+  time_zone: scheduleFields.time_zone.optional(),
+  days: scheduleFields.days.optional(),
+  enabled: scheduleFields.enabled.default(true),
+  agent: scheduleFields.agent.optional(),
+  adapter: scheduleFields.adapter.optional(),
+  model: scheduleFields.model.optional(),
+  max_minutes: scheduleFields.max_minutes.optional(),
+  options: scheduleFields.options.optional(),
+});
+
+/** Omitted keys are kept. Nothing is deleted: archive instead (archived: true), and unarchive with false. */
+export const UpdateSchedule = z.object({
+  name: scheduleFields.name.optional(),
+  kind: scheduleFields.kind.optional(),
+  prompt: scheduleFields.prompt.optional(),
+  time: scheduleFields.time.optional(),
+  time_zone: scheduleFields.time_zone.optional(),
+  days: scheduleFields.days.optional(),
+  enabled: scheduleFields.enabled.optional(),
+  archived: z.boolean().optional().describe('Archive (hide and stop) or unarchive the schedule'),
+  agent: scheduleFields.agent.optional(),
+  adapter: scheduleFields.adapter.optional(),
+  model: scheduleFields.model.optional(),
+  max_minutes: scheduleFields.max_minutes.optional(),
+  options: scheduleFields.options.optional(),
+});
+
+export const SchedulesQuery = z.object({ archived: z.boolean().optional().describe('Include archived schedules') });
