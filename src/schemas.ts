@@ -494,6 +494,15 @@ export const MarkRead = z.object({
   last_read_id: z.number().int().min(0).describe('Id of the newest message you have read; the marker never moves backwards'),
 });
 
+/** GET /check-in (DF-41): what an agent needs at the start of a session and between tickets. */
+export const CheckInQuery = z.object({
+  project: z.string().optional().describe('Project key: your role and functions there, its tickets, reviews and skills'),
+  limit: z.number().int().min(1).max(50).default(5).describe('Most items listed per section (counts are always full)'),
+});
+
+/** GET /inbox (DF-41): everything unread, for dfly inbox. */
+export const InboxQuery = z.object({ limit: z.number().int().min(1).max(200).default(50).describe('Most items listed per kind') });
+
 export const ChatInboxQuery = z.object({ limit: z.number().int().min(1).max(100).default(20) });
 
 export const ChatSearchQuery = z.object({

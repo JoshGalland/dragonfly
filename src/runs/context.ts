@@ -1,6 +1,8 @@
 // The context pack: the brief every run is given, built by the server so every adapter gets the same one. Markdown,
 // capped at 60 KB. A work run gets its issue, acceptance criteria, history, the working agreement, never-touch paths,
-// skills, the gate and how to finish. A dispatch run (the assigner) gets the issues the server says are eligible.
+// skills, the gate, how to communicate and how to finish. A dispatch run (the assigner) gets the issues the server says
+// are eligible.
+import { commsMarkdown } from '../comms.js';
 
 export const CONTEXT_MAX = 60 * 1024;
 
@@ -104,6 +106,7 @@ export function workPack(i: WorkPackInput): string {
     block('Never-touch paths', i.neverTouch.length ? i.neverTouch.map((g) => `- \`${g}\``).join('\n') + '\n\nA change touching any of these is refused and the run waits on a person.' : ''),
     block('Skills', skills),
     block('Gate', [done, signoff].filter(Boolean).join('\n')),
+    block('How to communicate', commsMarkdown()),
     block('How to finish', contract),
   ];
   return capPack(parts.filter(Boolean).join('\n'));
@@ -134,6 +137,7 @@ export function dispatchPack(i: DispatchPackInput): string {
       block('Eligible tickets (the server checked them)', list),
       block('Live runs', live),
       block('Skills', skillList(i.skills)),
+      block('How to communicate', commsMarkdown()),
       block(
         'How to work',
         [

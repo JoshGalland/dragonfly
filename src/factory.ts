@@ -424,11 +424,15 @@ export class FactoryService {
       intake: notBuilt('Not built yet: automatic failure intake. Failures come back only when an agent or monitor reports them with a fingerprint (report_issue); nothing watches production for them.'),
     };
 
+    // ------------------------------------------------ communication (DF-41): who talks where, asks, handoffs, unread
+    const communication = this.svc.comms.factory(p.id, since, [...buckets.keys()], (iso) => dayOf(new Date(iso)));
+
     return {
       project: { key: p.key as string, name: p.name as string },
       generated_at: nowIso,
       days,
       people,
+      communication,
       context,
       act,
       review,

@@ -7,6 +7,8 @@ import { basename, join, relative, resolve } from 'node:path';
 import { AGENTS, applyInit, findFolderConfig, loadProfiles, parseAgents, planInit, planSync, resolveCredentials, saveProfile, type Agreement, type SyncSkill } from './agentinit.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { buildMcpServer, httpCaller, type Caller, type CallResult } from './mcp.js';
+import { HOOKS_FILE, cacheDir, checkInText, inboxCommand, planHooks, stopDecision, type HookReport } from './agenthooks.js';
+import type { InboxNotice } from './comms.js';
 import * as G from './gitcli.js';
 import { runRunner } from './runner/daemon.js';
 import { DockerExecutor, LocalExecutor } from './runner/executor.js';
@@ -27,6 +29,15 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
   dfly init --project YT --remote [--token-env DRAGONFLY_TOKEN]
               the same, but agents connect straight to the server's /mcp and read the token from that variable
               (for machines without Node; the folder still holds no token)
+              Claude Code also gets two hooks in .claude/settings.json (SessionStart: dfly sync and a check-in; Stop: read
+              unread messages before stopping); --no-hooks leaves them out (and removes ones it wrote before)
+  dfly check-in [--project YT] [--limit 5] [--text]
+              start of a session and between tickets: who you are, unread messages, answers to your asks, your tickets,
+              reviews you could do, changed skills and briefs, and next steps (--text: a short plain-text version)
+  dfly inbox [--unread] [--mark-read] [--limit 50]
+              everything unread (chat mentions, direct messages, note mentions, asks and answers to yours) as JSON;
+              --unread prints one plain-text paragraph and exits 3 when something is unread (0 when nothing is, 1 on
+              an error); --mark-read marks what it showed as read
   dfly sync [--dir .] [--dry-run] [--force] [--agents ...]
               in a folder set up by dfly init: writes the skills that apply to you (for everyone or for your functions),
               with their files, into each agent's skill folder (.claude/skills, .agents/skills), and the working
@@ -90,6 +101,7 @@ ${PROPOSALS_USAGE}
   dfly chat read <channel> [--limit 50] [--after ID] [--thread ID]
   dfly chat post <channel> ["text"] [--parent ID] [--key IDEMPOTENCY_KEY] [--file F]...
   dfly chat inbox                            mentions of you and unread DMs
+  dfly chat dm <user[,user]> "text" [--key IDEMPOTENCY_KEY] [--file F]...   a direct message (opens the DM if needed)
   dfly chat search "words" [--channel slug] [--newest] [--limit 20]
   dfly attach <file>... [--to-issue YT-12 | --to-message ID]
               uploads files (screenshots, logs); without a target they wait 24 h for an attachment_ids reference
@@ -121,7 +133,9 @@ Agent runs (a runner works a ticket in a sandbox; see the runner guide):
               [--adapters claude,fake] [--egress host]... [--sandbox-url URL] [--keep-days 7] [--poll 10]
                                              the runner daemon (a runner token: dragonfly create-runner NAME)
   dfly runner pause [--stop-all] | resume | status      (pause and resume: administrators)
-  dfly mcp          run an MCP server on stdio that talks to DRAGONFLY_URL`;
+  dfly mcp          run an MCP server on stdio that talks to DRAGONFLY_URL
+  dfly hook session-start | stop             (Claude Code runs these; see dfly init)
+Every command's JSON output has an "inbox" field when you have something unread.`;
 
 const { values: o, positionals } = parseArgs({
   allowPositionals: true,
@@ -154,6 +168,7 @@ const { values: o, positionals } = parseArgs({
     file: { type: 'string', multiple: true }, cursor: { type: 'string' }, desc: { type: 'boolean' }, channel: { type: 'string' }, newest: { type: 'boolean' }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
     functions: { type: 'string' }, role: { type: 'string' }, audience: { type: 'string' }, revision: { type: 'string' },
     skill: { type: 'string' }, evidence: { type: 'string' },
+    unread: { type: 'boolean' }, 'mark-read': { type: 'boolean' }, 'no-hooks': { type: 'boolean' },
   },
 });
 const [cmd, a1, a2, a3] = positionals;
@@ -218,6 +233,21 @@ async function syncData(call: Caller, project: string, proj?: CallResult): Promi
 
 const rel = (p: string) => relative(process.cwd(), p) || p;
 
+/** The inbox notice from the latest API call (DF-41); every printed JSON object carries it as "inbox". */
+let lastInbox: InboxNotice | undefined;
+const tracked = (c: Caller): Caller => async (...a) => {
+  const r = await c(...a);
+  lastInbox = r.inbox;
+  return r;
+};
+/** Print a command's JSON, with the inbox notice as a sibling "inbox" field (on stderr when the output isn't an object). */
+function print(json: unknown) {
+  const box = lastInbox;
+  if (box && json && typeof json === 'object' && !Array.isArray(json) && !('inbox' in json)) json = { ...json, inbox: box };
+  else if (box) console.error(JSON.stringify({ inbox: box }));
+  console.log(JSON.stringify(json, null, 2));
+}
+
 async function sync() {
   const found = findFolderConfig(resolve(o.dir ?? '.'));
   if (!found?.config.project) throw new Error('no .dragonfly.json with a project here or above; run dfly init --project KEY first');
@@ -225,17 +255,17 @@ async function sync() {
   const project = config.project!.toUpperCase();
   const agents = o.agents ? parseAgents(o.agents) : (config.agents ?? [...AGENTS]);
   const creds = resolveCredentials({ profile: o.profile, cwd: dir });
-  const call = httpCaller(creds.url, creds.token);
+  const call = tracked(httpCaller(creds.url, creds.token));
   const { agreement, skills, functions } = await syncData(call, project);
   const plan = planSync({ dir, project, agents, skills, agreement, force: o.force });
   if (!o['dry-run']) applyInit(plan.changes);
-  console.log(JSON.stringify({
+  print({
     dry_run: !!o['dry-run'], project, dir: relative(process.cwd(), dir) || '.', agents, ...(functions ? { your_functions: functions } : {}),
     skills: skills.map((s) => s.name), briefs: skills.filter((s) => s.always_load).map((s) => s.name),
     files: plan.changes.map((c) => ({ path: rel(c.path), action: c.action, what: c.note })),
     ...(plan.skipped.length ? { skipped: plan.skipped } : {}),
     ...(plan.gitignore ? { gitignore: gitignoreNote(plan.gitignore) } : {}),
-  }, null, 2));
+  });
 }
 
 /** What dfly sync did about .gitignore, for the output. */
@@ -255,7 +285,7 @@ async function init() {
   const creds = resolveCredentials({ profile: o.profile, cwd: dir });
   if (!remote && !creds.profile)
     throw new Error('dfly init needs a saved sign-in (dfly login), so no token goes into the folder; or use --remote to have agents read the token from an environment variable.');
-  const call = httpCaller(creds.url, creds.token);
+  const call = tracked(httpCaller(creds.url, creds.token));
   const [me, proj] = await Promise.all([call('GET', '/api/v1/me'), call('GET', `/api/v1/projects/${enc(project)}`)]);
   if (me.status !== 200) throw new Error(`sign-in "${creds.profile}" no longer works (${me.status}): ${me.json?.error?.message ?? ''}. Run dfly login again.`);
   if (proj.status !== 200) throw new Error(`project ${project}: ${proj.json?.error?.message ?? proj.status}`);
@@ -265,12 +295,20 @@ async function init() {
   const changes = planInit({ dir, url: creds.url, profile: creds.profile ?? '', project, agents, remoteTokenEnv: tokenEnv, agreement: synced?.agreement, briefs: synced?.skills.filter((s) => s.always_load) });
   const plan = synced ? planSync({ dir, project, agents, skills: synced.skills, agreement: synced.agreement, agentsMd: false, force: o.force }) : null;
   if (plan) changes.push(...plan.changes);
+  // Claude Code hooks (DF-41): written, updated or (with --no-hooks) removed; only dfly's own entries are touched.
+  let hooks: { claude?: HookReport[]; file?: string; others: string } = { others: 'Codex, Gemini CLI and Cursor: no hooks written (dfly init writes hooks for Claude Code only); AGENTS.md tells them to call check_in.' };
+  if (agents.includes('claude')) {
+    const h = planHooks(dir, !o['no-hooks']);
+    if (h.change) changes.push(h.change);
+    hooks = { claude: h.report, file: HOOKS_FILE, ...hooks };
+  }
   if (!o['dry-run']) applyInit(changes);
-  console.log(JSON.stringify({
+  print({
     dry_run: !!o['dry-run'], project, mode: remote ? 'remote' : 'local', profile: remote ? undefined : creds.profile, token_env: tokenEnv, username: me.json.username, role: me.json.is_admin ? 'admin' : role ?? null, agents,
     ...(canWork ? {} : { warning: `${me.json.username} is ${role ?? 'not a member'} on ${project}, so next_issue and claim_issue will refuse; a manager can make them a developer.` }),
     files: changes.map((c) => ({ path: rel(c.path), action: c.action, what: c.note })),
     synced: synced ? { skills: synced.skills.map((s) => s.name), ...(plan!.skipped.length ? { skipped: plan!.skipped } : {}), ...(plan!.gitignore ? { gitignore: gitignoreNote(plan!.gitignore) } : {}) } : false,
+    hooks,
     next: remote ? [
       `Agents connect to ${creds.url.replace(/\/+$/, '')}/mcp and send the token from $${tokenEnv}: set it in the shell you start them from (a password manager CLI or direnv works well). The identity is whoever that token belongs to.`,
       'Commit .dragonfly.json, AGENTS.md, CLAUDE.md and the agent config files if you like; they hold no token. Keep .claude/settings.local.json out of git.',
@@ -282,7 +320,7 @@ async function init() {
       'Codex loads .codex/config.toml only once you trust the project.',
       'Run dfly sync here whenever the project\'s skills or working agreement change in Dragonfly.',
     ],
-  }, null, 2));
+  });
 }
 
 /** Upload local files (streamed from disk) and return their attachment ids; stops at the first refusal. */
@@ -303,6 +341,7 @@ async function main() {
   if (cmd === 'profiles') return profiles();
   if (cmd === 'init') return init();
   if (cmd === 'sync') return sync();
+  if (cmd === 'hook') return hook(a1);
   // Agent runs: the pieces that run inside a sandbox, and the egress proxy beside it.
   const self = [process.execPath, process.argv[1]!];
   const list = (v?: string) => (v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -319,7 +358,7 @@ async function main() {
     await new Promise(() => {});
   }
   const { url, token } = resolveCredentials({ profile: o.profile });
-  const call = httpCaller(url, token);
+  const call = tracked(httpCaller(url, token));
 
   if (cmd === 'git-credential') {
     process.exitCode = await G.credentialHelper(call, a1);
@@ -351,6 +390,22 @@ async function main() {
       maxRuns: o['max-runs'] ? Number(o['max-runs']) : undefined,
       heartbeatMs: o.heartbeat ? Number(o.heartbeat) * 1000 : undefined,
     });
+    return;
+  }
+
+  if (cmd === 'inbox') {
+    const r = await inboxCommand(call, { unread: o.unread, markRead: o['mark-read'], limit: num(o.limit) });
+    if (r.error && o.unread) console.error(r.error);
+    else if (r.stdout) console.log(r.stdout);
+    process.exitCode = r.code;
+    return;
+  }
+  if (cmd === 'check-in') {
+    const project = o.project ?? findFolderConfig(process.cwd())?.config.project;
+    const r = await call('GET', `/api/v1/check-in${qs({ project, limit: o.limit })}`);
+    if (o.text && r.status < 400) console.log(checkInText(r.json));
+    else print(r.json);
+    if (r.status >= 400) process.exitCode = 1;
     return;
   }
 
@@ -623,9 +678,19 @@ async function main() {
               o.key ? { 'idempotency-key': o.key } : undefined),
           ),
         inbox: () => call('GET', `/api/v1/chat/inbox${qs({ limit: o.limit })}`),
+        dm: async () => {
+          const usernames = need(a2, 'username(s), comma-separated').split(',').map((u) => u.trim()).filter(Boolean);
+          const dm = await call('POST', '/api/v1/chat/dms', { usernames });
+          if (dm.status >= 400) return dm;
+          const msg = await withFiles((ids) =>
+            call('POST', `/api/v1/chat/channels/${enc(dm.json.slug)}/messages`, clean({ body: ids?.length ? (a3 ?? '') : need(a3, 'message text'), attachment_ids: ids }),
+              o.key ? { 'idempotency-key': o.key } : undefined),
+          );
+          return msg.status >= 400 ? msg : { status: msg.status, json: { channel: dm.json.slug, message: msg.json } };
+        },
         search: () => call('GET', `/api/v1/chat/search${qs({ q: need(a2, 'search text'), channel: o.channel, sort: o.newest ? 'newest' : undefined, limit: o.limit })}`),
       };
-      const go = sub[need(a1, 'chat subcommand (channels, read, post, inbox, search)')];
+      const go = sub[need(a1, 'chat subcommand (channels, read, post, dm, inbox, search)')];
       if (!go) throw new Error(`unknown chat subcommand "${a1}"\n\n${USAGE}`);
       return go();
     },
@@ -633,8 +698,72 @@ async function main() {
   const run = req[cmd];
   if (!run) throw new Error(`unknown command "${cmd}"\n\n${USAGE}`);
   const res = await run();
-  console.log(JSON.stringify(res.json, null, 2));
+  print(res.json);
   if (res.status >= 400) process.exit(1);
+}
+
+/** Read a hook's JSON input from stdin (empty or not JSON: {}), giving up after a moment. */
+async function hookInput(): Promise<Record<string, any>> {
+  if (process.stdin.isTTY) return {};
+  const text = await new Promise<string>((res) => {
+    let t = '';
+    const done = () => res(t);
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (c) => (t += c));
+    process.stdin.on('end', done);
+    process.stdin.on('error', done);
+    setTimeout(done, 1000).unref();
+  });
+  try {
+    const v = JSON.parse(text);
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * dfly hook session-start | stop: what the Claude Code hooks written by dfly init run. Fast (a hard deadline), and
+ * silent with exit 0 whenever anything is off: no sign-in, the server unreachable, not a Dragonfly folder.
+ */
+async function hook(kind?: string) {
+  const deadline = setTimeout(() => process.exit(0), kind === 'stop' ? 8000 : 18000);
+  try {
+    const input = await hookInput();
+    const dir = process.env.CLAUDE_PROJECT_DIR || (typeof input.cwd === 'string' ? input.cwd : '') || process.cwd();
+    if (kind === 'stop' && input.stop_hook_active) return;
+    const creds = resolveCredentials({ profile: o.profile, cwd: dir });
+    const call = httpCaller(creds.url, creds.token, { timeoutMs: 5000 });
+    if (kind === 'stop') {
+      const d = await stopDecision(input, call, { stateFile: join(cacheDir(), 'hook-state.json') });
+      if (d) console.log(JSON.stringify(d));
+      return;
+    }
+    if (kind !== 'session-start') return;
+    const found = findFolderConfig(dir);
+    const project = found?.config.project?.toUpperCase();
+    const extra: string[] = [];
+    if (found && project) {
+      // dfly sync, quietly: refresh the skills and AGENTS.md before the session reads them.
+      try {
+        const agents = found.config.agents ?? [...AGENTS];
+        const { agreement, skills } = await syncData(call, project);
+        const plan = planSync({ dir: found.dir, project, agents, skills, agreement });
+        applyInit(plan.changes);
+        const n = plan.changes.filter((c) => c.action !== 'unchanged').length;
+        if (n) extra.push(`dfly sync refreshed ${n} file(s) (skills, AGENTS.md); reread AGENTS.md if it changed.`);
+      } catch {
+        // sync is best effort here
+      }
+    }
+    const r = await call('GET', `/api/v1/check-in${project ? `?project=${encodeURIComponent(project)}` : ''}`);
+    if (r.status < 400) console.log(checkInText(r.json, extra));
+  } catch {
+    // silent: a hook must never get in the way
+  } finally {
+    clearTimeout(deadline);
+    process.exitCode = 0;
+  }
 }
 
 main().catch((e) => {

@@ -19,6 +19,7 @@ import { SkillService } from './skills.js';
 import { AskService } from './asks.js';
 import { ProposalService } from './proposals.js';
 import './curator.js';
+import { CommsService } from './comms.js';
 import { GitService } from './git/service.js';
 import { RunService } from './runs/service.js';
 import { abilitiesOf } from './runs/jobs.js';
@@ -136,6 +137,8 @@ export class Service {
   readonly skills: SkillService;
   /** Questions to one person on a ticket, and @mentions in notes (src/asks.ts). */
   readonly asks: AskService;
+  /** check_in, the inbox notice and the unread list (DF-41). */
+  readonly comms: CommsService;
   /** The Factory view: a project's work as a flow (src/factory.ts). buildApp gives it a GitHub client. */
   factory: FactoryService;
   /** Version control: repos, branches per issue, changes, the merge queue (src/git/service.ts). */
@@ -154,6 +157,7 @@ export class Service {
     this.attachments = new AttachmentService(db, now, this);
     this.skills = new SkillService(db, now, this);
     this.asks = new AskService(db, now, this);
+    this.comms = new CommsService(db, now, this);
     this.factory = new FactoryService(db, now, this);
     this.git = new GitService(db, now, this);
     this.runs = new RunService(db, now, this);
@@ -2736,6 +2740,16 @@ export class Service {
     });
   }
 
+  /** Whether the claim holder wrote a handoff note on the issue since their latest claim. */
+  private handoffSinceClaim(issueId: number, holderId: number): boolean {
+    const claimed = this.db
+      .prepare("SELECT max(created_at) AS at FROM events WHERE issue_id = ? AND actor_id = ? AND type = 'claimed'")
+      .get(issueId, holderId) as Row | undefined;
+    return !!this.db
+      .prepare("SELECT 1 FROM notes WHERE issue_id = ? AND author_id = ? AND kind = 'handoff' AND created_at >= ? LIMIT 1")
+      .get(issueId, holderId, claimed?.at ?? '');
+  }
+
   release(actor: Actor, ref: string, input: In<typeof S.Release>) {
     this.need(actor, 'write');
     return tx(this.db, () => {
@@ -2754,11 +2768,23 @@ export class Service {
         };
       }
       if (row.claim_user_id !== actor.id) this.requireRole(actor, project.id, 'manager', "release someone else's claim");
+      // A release with no handoff note (in the call, or added by the holder since they claimed it) is allowed, but
+      // warned about and counted (events data.handoff = false; the Factory's Communication tile shows them).
+      const handoff = !!input.note || DONE_STATUSES.includes(row.status) || this.handoffSinceClaim(row.id, row.claim_user_id);
       this.db.prepare('UPDATE issues SET claim_user_id = NULL, claim_expires_at = NULL WHERE id = ?').run(row.id);
-      this.event(actor, project.id, row.id, 'claim_released', null, row.claim_holder, null);
+      this.event(actor, project.id, row.id, 'claim_released', null, row.claim_holder, null, { handoff });
       if (input.note) this.insertNote(actor, row as any, 'handoff', 'public', input.note);
       this.touchUpdated(row.id);
-      return this.getIssue(actor, String(row.id));
+      const out = this.getIssue(actor, String(row.id));
+      if (handoff) return out;
+      return {
+        ...out,
+        warnings: [{
+          code: 'NO_HANDOFF',
+          message: `${key} was released without a handoff note`,
+          hint: 'Add one now with add_note kind handoff (dfly note KEY "..." --kind handoff): what you did, what is left, what you learned. Next time pass note to release_claim.',
+        }],
+      };
     });
   }
 

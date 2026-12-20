@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { GetPromptRequestSchema, ListPromptsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { z } from 'zod';
@@ -8,6 +9,7 @@ import * as G from './git/schemas.js';
 import * as R from './runs/schemas.js';
 import { VERSION } from './version.js';
 import { PROPOSAL_INSTRUCTIONS, registerProposalTools } from './mcp-proposals.js';
+import { INBOX_HEADER, commsPlain, type InboxNotice } from './comms.js';
 
 /** What a Caller returns: the JSON body, or for binary: true (and a status under 400) the raw bytes. */
 export interface CallResult {
@@ -15,7 +17,26 @@ export interface CallResult {
   json: any;
   bytes?: Buffer;
   contentType?: string;
+  /** The server's inbox notice (X-Dragonfly-Inbox): present only when the caller has something unread (DF-41). */
+  inbox?: InboxNotice;
 }
+
+/** Read an X-Dragonfly-Inbox header value; undefined when absent or not the expected JSON. */
+export function parseInbox(v: unknown): InboxNotice | undefined {
+  if (typeof v !== 'string' || !v) return undefined;
+  try {
+    const o = JSON.parse(v);
+    return o && typeof o === 'object' && typeof o.hint === 'string' ? (o as InboxNotice) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The inbox notice as an MCP content block, added after a tool's result (the result's own JSON is unchanged): one
+ * text block holding {"inbox": {...}}, the same shape as the inbox field dfly adds to its output.
+ */
+export const inboxBlock = (n: InboxNotice) => ({ type: 'text' as const, text: JSON.stringify({ inbox: n }, null, 2) });
 /**
  * Calls the Dragonfly HTTP API as the connected agent. Paths start with /api/v1. A Buffer body is sent as raw bytes
  * (an upload); anything else as JSON.
@@ -71,7 +92,9 @@ const INSTRUCTIONS =`Dragonfly is the ticket tracker. Tool names and fields call
 Asking a person: when you need a person (a decision, a hands-on test on a real device, an account, a purchase or a sign-up, or information only they have), call ask_person on the ticket with one clear question (kind decision | hands | account | info; options with a recommended one when there are choices). That moves the ticket to feedback, releases your claim and tells them in the ticket's chat thread; it shows at the top of their Waiting on you. Don't just set feedback and a tag: tags such as owner-<username> and needs-hands are still honoured, but an ask is what people answer. One open ask per ticket. Then work on something else: list_asks with asked_by "me" (and chat_inbox) shows answers; the answer is also a note on the ticket, which goes back to its earlier status. You can never answer an ask. withdraw_ask if the question no longer matters. @username in a note mentions that person (they see it in Waiting on you and chat_inbox); mark_mentions_read clears notes that mention you.
 Sign-off: where the ticket's signoff.required is true (tags or categories such as release, migration, security), a person must approve before you resolve or close it: request_signoff with a note saying what to check, then work on something else until signoff.state is approved (refused with SIGNOFF_REQUIRED meanwhile). You can never approve a sign-off. waiting_on_me lists what waits on you.
 WIP limits: a board column can have a limit. Going past it warns; in projects that enforce limits, agents are refused (code WIP_LIMIT), so finish or review work in progress instead.
-5. Chat: chat_inbox is how to find messages addressed to you (@mentions in chat and in ticket notes, and unread DMs); handle them, reply with chat_post (parent_id to answer in the thread) or chat_dm, then chat_mark_read. Posting joins the channel. To discuss one ticket, use its single thread: issue_thread (gets or starts it), then chat_post with parent_id = thread.root.id. issue_timeline shows everything on a ticket (notes, changes, test runs, docs, thread messages) in order.
+5. How to communicate:
+${commsPlain('   - ')}
+   chat_inbox lists what is addressed to you (@mentions in chat and in ticket notes, unread DMs); reply with chat_post (parent_id to answer in a thread) or chat_dm. Posting joins the channel. issue_timeline shows everything on a ticket (notes, changes, test runs, docs, thread messages) in order.
 6. Skills: list_skills with project shows the skills that apply to you there: those for everyone and those whose audience names one of your functions (your_functions; get_project lists them too). get_skill loads one when its description matches your task; a skill's files (references, scripts) come with get_skill and file. Skills with always_load true are briefs: read each one with get_skill at the start of a session. ${PROPOSAL_INSTRUCTIONS}
 7. Code: where a project has a repo, claiming a ticket makes its branch (repo in the result). Work in it with dfly work KEY-n (git credentials come from dfly git-credential), commit, then dfly submit (or open_change) to open a change. Record tests against the change's head, request_review; a push after approval needs another review. When get_change's gate passes, merge_change; merging resolves the ticket. list_changes with waiting_on "me" shows changes that need you.
 8. Files: messages, tickets and notes list their attachments (id, filename, kind). get_attachment shows an image (screenshots included) or a text file's contents. To share a file: upload_attachment, then pass its id in attachment_ids on chat_post, add_note or report_issue, or attach_files to a ticket or your own message.
@@ -85,8 +108,23 @@ export interface McpOptions {
   project?: string;
 }
 
-export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
+export function buildMcpServer(rawCall: Caller, opts: McpOptions = {}) {
   const server = new McpServer({ name: 'dragonfly', version: VERSION }, { instructions: INSTRUCTIONS });
+  // The inbox notice (DF-41): each tool call remembers the notice of the last API call it made, and its result gets the
+  // notice as an extra content block. Scoped per call, so concurrent calls on one stdio server never mix them up.
+  const seen = new AsyncLocalStorage<{ inbox?: InboxNotice }>();
+  const call: Caller = async (...a) => {
+    const r = await rawCall(...a);
+    const box = seen.getStore();
+    if (box) box.inbox = r.inbox;
+    return r;
+  };
+  const withInbox = async <T extends { content: any[] }>(fn: () => Promise<T>): Promise<T> =>
+    seen.run({}, async () => {
+      const out = await fn();
+      const n = seen.getStore()?.inbox;
+      return n ? { ...out, content: [...out.content, inboxBlock(n)] } : out;
+    });
 
   const tool = <Shape extends z.ZodRawShape>(
     name: string,
@@ -98,15 +136,23 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
     (server.registerTool as any)(
       name,
       { description, inputSchema: shape, annotations: { readOnlyHint: readOnly, destructiveHint: false, idempotentHint: readOnly } },
-      async (args: any) => {
-        const res = await go(args);
-        const isError = res.status >= 400;
-        const json = mcpHints(res.json);
-        return { content: [{ type: 'text' as const, text: JSON.stringify(json, null, 2) }], isError };
-      },
+      async (args: any) =>
+        withInbox(async () => {
+          const res = await go(args);
+          const isError = res.status >= 400;
+          const json = mcpHints(res.json);
+          return { content: [{ type: 'text' as const, text: JSON.stringify(json, null, 2) }], isError };
+        }),
     );
 
   tool('whoami', 'Your user, token scopes and role in each project', {}, true, () => call('GET', '/api/v1/me'));
+  tool(
+    'check_in',
+    "Call at the start of a session and between tickets. One answer with: who you are, your role and functions on the project; unread chat mentions, direct messages and note mentions (brief: id, channel, author, the first 200 characters, the ticket when in a ticket's thread); asks you made that were answered or declined (until you read the answer) and those still open; tickets you hold (with claim expiry) or handle; reviews you could do; for people, the Waiting on you total; skills that apply to you that changed since you last synced or loaded them, and your briefs' names; and next, suggested actions in plain words. Counts are full; each list shows the top few (more: true when there are others). Does not mark anything read.",
+    S.CheckInQuery.partial().shape,
+    true,
+    (a) => call('GET', `/api/v1/check-in${qs({ ...a, project: a.project ?? opts.project })}`),
+  );
   tool('list_projects', 'Projects you can see, with open ticket counts and your role', {}, true, () => call('GET', '/api/v1/projects'));
   tool('get_project', "A project with your_role, your_functions, its categories, versions, members (with role and functions), allowed field values, flow (WIP limit and count per board column, wip_mode, require_ready), working_agreement, skills (the ones that apply to you; always_load marks briefs to read at session start), done (the Definition of Done the server checks: mode off, warn or enforce, and its rules) and signoff (tags and categories whose tickets need a person's sign-off, and who can give it)", { project: z.string() }, true, (a) =>
     call('GET', `/api/v1/projects/${enc(a.project)}`),
@@ -268,7 +314,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   tool('summary', 'Ticket counts by status, type (open), severity, handler and project', { project: z.string().optional() }, true, (a) => call('GET', `/api/v1/summary${qs(a)}`));
   tool(
     'factory_state',
-    "A project's work as a flow (the Factory view): the queue (Ready or not, waiting on people, blocked), each active claim's loop and phase (context, act, verify, review), lapsed and stale claims, WIP limits, the review gate, resolved fixes grouped by GitHub into ready_to_push, in_pr (with CI and review state), merged and shipped, resolved per day, lessons (analysis and fix notes) and skills, and self-healing (regressions, occurrences). Every stage has status live, offline (e.g. GitHub not connected) or not_built, with a reason.",
+    "A project's work as a flow (the Factory view): the queue (Ready or not, waiting on people, blocked), each active claim's loop and phase (context, act, verify, review), lapsed and stale claims, WIP limits, the review gate, resolved fixes grouped by GitHub into ready_to_push, in_pr (with CI and review state), merged and shipped, resolved per day, lessons (analysis and fix notes) and skills, self-healing (regressions, occurrences), and communication (chat messages per day in ticket threads, channels and DMs; asks opened, answered, open by age, the oldest and the median time to answer; claims released without a handoff note; members with unread mentions older than a day). Every stage has status live, offline (e.g. GitHub not connected) or not_built, with a reason.",
     S.FactoryQuery.shape,
     true,
     (a) => call('GET', `/api/v1/factory${qs(a)}`),
@@ -483,7 +529,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
       inputSchema: { id: attId, variant: z.enum(['preview', 'thumb']).optional().describe('Images: preview (default, up to 1568 px) or thumb (480 px)') },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
-    async ({ id, variant }: { id: string; variant?: 'preview' | 'thumb' }) => {
+    async ({ id, variant }: { id: string; variant?: 'preview' | 'thumb' }) => withInbox(async (): Promise<{ content: any[]; isError?: boolean }> => {
       const text = (v: unknown, isError = false) => ({ content: [{ type: 'text' as const, text: JSON.stringify(mcpHints(v), null, 2) }], isError });
       const meta = await call('GET', `/api/v1/attachments/${enc(id)}`);
       if (meta.status >= 400) return text(meta.json, true);
@@ -506,7 +552,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
           { type: 'text' as const, text: body },
         ],
       };
-    },
+    }),
   );
 
   // ---------------------------------------------------------------- version control
@@ -622,7 +668,7 @@ function registerSkillPrompts(server: McpServer, call: Caller, project?: string)
 }
 
 /** A Caller that talks to a remote Dragonfly over HTTP (used by `dfly` and `dfly mcp`). */
-export function httpCaller(baseUrl: string, token: string): Caller {
+export function httpCaller(baseUrl: string, token: string, o: { timeoutMs?: number } = {}): Caller {
   const base = baseUrl.replace(/\/+$/, '');
   return async (method, path, body, headers, opts) => {
     // Raw bytes (an upload): a Buffer, or a Blob from fs.openAsBlob so a big file streams from disk.
@@ -635,8 +681,10 @@ export function httpCaller(baseUrl: string, token: string): Caller {
         ...(headers ?? {}),
       },
       body: body === undefined ? undefined : raw ? (body as any) : JSON.stringify(body),
+      ...(o.timeoutMs ? { signal: AbortSignal.timeout(o.timeoutMs) } : {}),
     });
-    if (opts?.binary && res.ok) return { status: res.status, json: null, bytes: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get('content-type') ?? '' };
+    const inbox = parseInbox(res.headers.get(INBOX_HEADER));
+    if (opts?.binary && res.ok) return { status: res.status, json: null, bytes: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get('content-type') ?? '', inbox };
     const text = await res.text();
     let json: any = null;
     try {
@@ -644,6 +692,6 @@ export function httpCaller(baseUrl: string, token: string): Caller {
     } catch {
       json = { error: { code: 'BAD_RESPONSE', message: text.slice(0, 500) } };
     }
-    return { status: res.status, json };
+    return { status: res.status, json, inbox };
   };
 }

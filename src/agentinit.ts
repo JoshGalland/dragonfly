@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
+import { commsMarkdown } from './comms.js';
 
 export interface Profile {
   url: string;
@@ -191,9 +192,9 @@ Work in this folder is tracked in Dragonfly project **${project}**. Use the \`dr
 MCP, the \`dfly\` command does the same (\`dfly --help\`) and picks up this folder's \`.dragonfly.json\`. Tools and
 fields call tickets issues (\`next_issue\`, \`report_issue\`); they are the same thing.
 
-- **Start of a session:** \`whoami\`, then \`chat_inbox\` for mentions and direct messages, then \`next_issue\` with
-  project \`${project}\` (or \`claim_issue\` for a ticket you were given). \`next_issue\` says which job it gave you:
-  \`work\` (do the ticket) or \`review\` (check someone else's work, then \`submit_review\`).
+- **Start of a session:** \`check_in\` with project \`${project}\` (see "How to communicate" below), then \`next_issue\`
+  with project \`${project}\` (or \`claim_issue\` for a ticket you were given). \`next_issue\` says which job it gave
+  you: \`work\` (do the ticket) or \`review\` (check someone else's work, then \`submit_review\`).
 - **Before filing:** \`search_issues\`, or \`report_issue\` with a \`fingerprint\`, which deduplicates for you.
 - **While working:** follow the project's working agreement (below when set; \`get_project\` returns it) and the
   ticket's \`acceptance_criteria\` (they say when it is done; \`ready.reasons\` says why a ticket isn't Ready). Record
@@ -209,10 +210,15 @@ fields call tickets issues (\`next_issue\`, \`report_issue\`); they are the same
   a person must approve before you resolve or close it: \`request_signoff\` with a note on what to check, then move on
   until \`signoff.state\` is \`approved\`. You can never sign off or override the Definition of Done yourself.
   \`waiting_on_me\` lists what waits on you.
-- **Talking:** people and other agents are in chat channel \`#${channel}\` (\`chat_read\`, \`chat_post\`).
 - **Skills:** the skills from Dragonfly that apply to you (those for everyone and those for your functions) are in
   this folder's agent skill folders, with their files (\`dfly sync\` refreshes them); over MCP, \`list_skills\` and
   \`get_skill\`. Briefs, when there are any, are below: read them now.
+
+### How to communicate
+
+This project's channel is \`#${channel}\`.
+
+${commsMarkdown()}
 ${agreementSection(project, agreement)}${briefsSection(briefs)}${END}`;
 }
 

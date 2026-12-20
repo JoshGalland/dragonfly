@@ -11,8 +11,9 @@ import type { DB } from './db.js';
 import { DfError } from './errors.js';
 import { Service, idemKey, type Actor, type IdemKey } from './service.js';
 import { WithStatus } from './chat.js';
+import { INBOX_HEADER } from './comms.js';
 import type { ChatEvent } from './chathub.js';
-import { buildMcpServer, type Caller } from './mcp.js';
+import { buildMcpServer, parseInbox, type Caller } from './mcp.js';
 import * as S from './schemas.js';
 import { VERSION } from './version.js';
 import { FactoryService } from './factory.js';
@@ -44,6 +45,8 @@ interface Route {
   body?: ZodType;
   query?: ZodType;
   status?: number;
+  /** false: the call reads or clears the inbox itself, so it never carries the inbox notice (DF-41). */
+  inbox?: false;
   run: (svc: Service, c: Ctx) => unknown;
 }
 
@@ -113,6 +116,9 @@ export const ROUTES: Route[] = [
   { method: 'PUT', url: '/issues/:ref/watch', tag: 'issues', summary: 'Start or stop watching a ticket', body: z.object({ watching: z.boolean() }), run: (s, c) => s.watch(c.actor, c.params.ref!, c.body.watching) },
   // feeds
   { method: 'GET', url: '/waiting', tag: 'agents', summary: 'What waits on you: open asks to you (not snoozed), sign-offs you can approve, feedback tickets you reported or handle or tagged owner-<you> (needs-hands / needs-human where you manage) with no open ask, reviews in projects you manage, unread @mentions in chat and ticket notes', query: S.WaitingQuery, run: (s, c) => s.waitingOnMe(c.actor, c.query) },
+  // how agents communicate (src/comms.ts, DF-41)
+  { method: 'GET', url: '/check-in', inbox: false, tag: 'agents', summary: 'What an agent needs at the start of a session and between tickets: who you are and your role and functions, unread mentions, DMs and note mentions, asks you made (answered and open), tickets you hold or handle, reviews you could do, the Waiting on you total (people), skills changed since you last loaded them and your briefs, and suggested next steps', query: S.CheckInQuery, run: (s, c) => s.comms.checkIn(c.actor, c.query) },
+  { method: 'GET', url: '/inbox', inbox: false, tag: 'agents', summary: 'Everything unread for you: chat mentions, direct messages, note mentions, asks to you and answers to your asks, with a one-paragraph summary (dfly inbox)', query: S.InboxQuery, run: (s, c) => s.comms.unread(c.actor, c.query) },
   // asks: one question to one person on a ticket (src/asks.ts)
   { method: 'POST', url: '/issues/:ref/asks', tag: 'asks', summary: 'Ask one person one question about a ticket (updater): it moves to feedback, your claim is released, and they are told in its chat thread. One open ask per ticket', body: S.AskPerson, status: 201, run: (s, c) => s.asks.create(c.actor, c.params.ref!, c.body) },
   { method: 'GET', url: '/issues/:ref/asks', tag: 'asks', summary: "A ticket's asks, oldest first, with their answers", run: (s, c) => s.asks.listForIssue(c.actor, c.params.ref!) },
@@ -121,7 +127,7 @@ export const ROUTES: Route[] = [
   { method: 'POST', url: '/asks/:id/withdraw', tag: 'asks', summary: 'Withdraw an ask (who asked, or a project manager); the ticket goes back to its status before the ask', body: S.WithdrawAsk, run: (s, c) => s.asks.withdraw(c.actor, Number(c.params.id), c.body) },
   { method: 'POST', url: '/asks/:id/snooze', tag: 'asks', summary: 'Not now: hide an ask from your Waiting on you until a time (the person asked); until null shows it again', body: S.SnoozeAsk, run: (s, c) => s.asks.snooze(c.actor, Number(c.params.id), c.body) },
   { method: 'POST', url: '/asks/:id/decline', tag: 'asks', summary: 'Not mine: send an ask back with a reason (the person asked); the ticket goes back and the asker is told', body: S.DeclineAsk, run: (s, c) => s.asks.decline(c.actor, Number(c.params.id), c.body) },
-  { method: 'POST', url: '/mentions/read', tag: 'asks', summary: 'Mark your @mentions in ticket notes read: by note_ids, or every one in a ticket (issue)', body: S.MentionsRead, run: (s, c) => s.asks.markRead(c.actor, c.body) },
+  { method: 'POST', url: '/mentions/read', inbox: false, tag: 'asks', summary: 'Mark your @mentions in ticket notes read: by note_ids, or every one in a ticket (issue)', body: S.MentionsRead, run: (s, c) => s.asks.markRead(c.actor, c.body) },
   { method: 'GET', url: '/events', tag: 'agents', summary: 'Event feed; poll with ?after=<next_after>, or read newest first with ?order=desc&before=<next_before>', query: S.EventsQuery, run: (s, c) => s.events(c.actor, c.query) },
   { method: 'GET', url: '/queries', tag: 'issues', summary: 'Your saved queries', run: (s, c) => ({ queries: s.listQueries(c.actor) }) },
   { method: 'PUT', url: '/queries/:name', tag: 'issues', summary: 'Save a named search query', body: S.SaveQuery, run: (s, c) => s.saveQuery(c.actor, c.params.name!, c.body.query) },
@@ -150,14 +156,14 @@ export const ROUTES: Route[] = [
   { method: 'POST', url: '/chat/channels/:channel/join', tag: 'chat', summary: 'Join a channel', run: (s, c) => s.chat.joinChannel(c.actor, c.params.channel!) },
   { method: 'POST', url: '/chat/channels/:channel/leave', tag: 'chat', summary: 'Leave a channel (not a DM)', run: (s, c) => s.chat.leaveChannel(c.actor, c.params.channel!) },
   { method: 'POST', url: '/chat/dms', tag: 'chat', summary: 'Get or create the direct message with these users (200 existing, 201 new)', body: S.OpenDm, status: 201, run: (s, c) => s.chat.openDm(c.actor, c.body) },
-  { method: 'GET', url: '/chat/channels/:channel/messages', tag: 'chat', summary: 'Top-level messages, oldest first; page back with ?before=<id>, poll with ?after=<id>', query: S.ChatMessagesQuery, run: (s, c) => s.chat.listMessages(c.actor, c.params.channel!, c.query) },
+  { method: 'GET', url: '/chat/channels/:channel/messages', inbox: false, tag: 'chat', summary: 'Top-level messages, oldest first; page back with ?before=<id>, poll with ?after=<id>', query: S.ChatMessagesQuery, run: (s, c) => s.chat.listMessages(c.actor, c.params.channel!, c.query) },
   { method: 'POST', url: '/chat/channels/:channel/messages', tag: 'chat', summary: 'Post a message or thread reply (parent_id); joins the channel. Honours Idempotency-Key.', body: S.PostMessage, status: 201, run: (s, c) => s.chat.postMessage(c.actor, c.params.channel!, c.body, c.idem) },
-  { method: 'POST', url: '/chat/channels/:channel/read', tag: 'chat', summary: 'Move your read marker forward (it never moves back)', body: S.MarkRead, run: (s, c) => s.chat.markRead(c.actor, c.params.channel!, c.body) },
-  { method: 'GET', url: '/chat/messages/:id/thread', tag: 'chat', summary: 'A thread: its root message and every reply, oldest first', run: (s, c) => s.chat.getThread(c.actor, Number(c.params.id)) },
+  { method: 'POST', url: '/chat/channels/:channel/read', inbox: false, tag: 'chat', summary: 'Move your read marker forward (it never moves back)', body: S.MarkRead, run: (s, c) => s.chat.markRead(c.actor, c.params.channel!, c.body) },
+  { method: 'GET', url: '/chat/messages/:id/thread', inbox: false, tag: 'chat', summary: 'A thread: its root message and every reply, oldest first', run: (s, c) => s.chat.getThread(c.actor, Number(c.params.id)) },
   { method: 'PATCH', url: '/chat/messages/:id', tag: 'chat', summary: 'Edit your own message; the previous body is kept', body: S.EditMessage, run: (s, c) => s.chat.editMessage(c.actor, Number(c.params.id), c.body) },
   { method: 'GET', url: '/chat/messages/:id/edits', tag: 'chat', summary: "A message's earlier bodies, oldest first", run: (s, c) => s.chat.listEdits(c.actor, Number(c.params.id)) },
   { method: 'PUT', url: '/chat/messages/:id/reactions', tag: 'chat', summary: 'Add or remove your reaction (fixed emoji set)', body: S.React, run: (s, c) => s.chat.react(c.actor, Number(c.params.id), c.body) },
-  { method: 'GET', url: '/chat/inbox', tag: 'chat', summary: 'Messages addressed to you: mentions (unread first) and DMs with unread messages', query: S.ChatInboxQuery, run: (s, c) => s.chat.inbox(c.actor, c.query) },
+  { method: 'GET', url: '/chat/inbox', inbox: false, tag: 'chat', summary: 'Messages addressed to you: mentions (unread first) and DMs with unread messages', query: S.ChatInboxQuery, run: (s, c) => s.chat.inbox(c.actor, c.query) },
   { method: 'GET', url: '/chat/search', tag: 'chat', summary: 'Search messages in channels you can see', query: S.ChatSearchQuery, run: (s, c) => s.chat.search(c.actor, c.query) },
   // version control (planning/version-control.md)
   { method: 'GET', url: '/git/connections', tag: 'git', summary: 'Git host connections, their health and webhook deliveries in the last day (admin)', run: (s, c) => s.git.listConnections(c.actor) },
@@ -580,6 +586,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
           idem: idemKey(typeof idem === 'string' ? idem : undefined, r.method, '/api/v1' + r.url, params, body),
           token: bearer(req),
         });
+        // The inbox notice (DF-41): API-token callers (agents, dfly, MCP tool calls) learn on every call that something
+        // is unread. Not for web sign-ins or the web app (it shows unread itself), nor on calls that read the inbox.
+        if (r.inbox !== false && actor.via === 'token' && req.headers['x-dragonfly-client'] !== 'web') {
+          const notice = svc.comms.notice(actor);
+          if (notice) reply.header(INBOX_HEADER, JSON.stringify(notice));
+        }
         if (out instanceof WithStatus) return reply.status(out.status).send(out.body);
         const status = (out as any)?.idempotent_replay ? 200 : (out as any)?.created === false ? 200 : (r.status ?? 200);
         return reply.status(status).send(out);
@@ -884,7 +896,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       });
       if (opts?.binary && res.statusCode < 400)
         return { status: res.statusCode, json: null, bytes: res.rawPayload, contentType: String(res.headers['content-type'] ?? '') };
-      return { status: res.statusCode, json: res.body ? JSON.parse(res.body) : null };
+      return { status: res.statusCode, json: res.body ? JSON.parse(res.body) : null, inbox: parseInbox(res.headers[INBOX_HEADER]) };
     };
     // /mcp?project=KEY: that project's skills are offered as prompts under their bare names.
     const project = typeof (req.query as any)?.project === 'string' && /^[A-Za-z][A-Za-z0-9]{1,9}$/.test((req.query as any).project) ? (req.query as any).project : undefined;
