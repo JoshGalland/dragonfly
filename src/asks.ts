@@ -66,9 +66,9 @@ export function withoutCode(body: string): string {
 
 const MENTION = /(?<![\w@.`])@([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})/g;
 
-/** One line, at most n characters, for chat messages. */
+/** One line, at most n characters, for chat messages. Quoted text mentions nobody: the notice mentions who it is for. */
 const oneLine = (s: string, n = 400) => {
-  const t = s.trim().replace(/\s+/g, ' ');
+  const t = s.trim().replace(/\s+/g, ' ').replace(/(^|[^\w@.])@(?=[a-zA-Z0-9])/g, '$1');
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
 
@@ -81,6 +81,11 @@ export class AskService {
 
   private ts() {
     return this.now().toISOString();
+  }
+
+  /** A user's role on a project (administrators: every project), for checking who can be asked or mentioned. */
+  private levelOf(u: Row, projectId: number): number {
+    return this.svc.roles({ ...this.svc.actorForUser(u), isAdmin: !!u.is_admin }).get(projectId) ?? 0;
   }
 
   // ---------------------------------------------------------------- reading
@@ -310,7 +315,7 @@ export class AskService {
     const u = this.db.prepare('SELECT * FROM users WHERE username = ? AND disabled = 0').get(name) as Row | undefined;
     if (!u) throw invalid('to', `No user '${name}'`, 'Pass the username of a person in the project; get_project lists its members.');
     if (u.kind !== 'human') throw invalid('to', `${u.username} is an agent: asks go to people`, 'To hand work to an agent, assign the ticket or leave a handoff note; ask a person here.');
-    if (!this.svc.roles(this.svc.actorForUser(u)).has(project.id))
+    if (!this.levelOf(u, project.id))
       throw invalid('to', `${u.username} can't see ${key}`, `Ask a member of ${project.key}, or ask a project manager to add ${u.username}.`);
     return u;
   }
@@ -464,7 +469,7 @@ export class AskService {
       const u = (find.get(name) ?? find.get(name.replace(/[._-]+$/, ''))) as Row | undefined;
       if (!u || u.id === actor.id || seen.has(u.id)) continue;
       seen.add(u.id);
-      const level = this.svc.roles(this.svc.actorForUser(u)).get(issue.project_id) ?? 0;
+      const level = this.levelOf(u, issue.project_id);
       if (!level || (visibility === 'private' && level < ROLES.developer)) continue;
       ins.run(noteId, u.id, this.ts());
     }
@@ -521,7 +526,6 @@ export class AskService {
             .run(now, actor.id, JSON.stringify(input.note_ids)).changes,
         );
     });
-    const unread = (this.db.prepare('SELECT count(*) AS n FROM note_mentions WHERE user_id = ? AND read_at IS NULL').get(actor.id) as Row).n as number;
-    return { marked: n, unread };
+    return { marked: n, unread: this.noteMentions(actor, { unreadOnly: true, limit: 1000 }).length };
   }
 }
