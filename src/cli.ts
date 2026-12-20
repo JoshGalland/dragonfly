@@ -104,6 +104,10 @@ Agent runs (a runner works a ticket in a sandbox; see the runner guide):
   dfly run start YT-12 [--reason "why"] [--adapter claude|fake] [--model M] [--minutes 30]
   dfly run stop ID [--note ..] | dfly run show ID | dfly run log ID [--follow]
   dfly run eligible YT                       tickets a run can start on now, and free run slots
+  dfly runs schedules YT [--archived]        a project's scheduled runs, next due time and last run
+  dfly runs schedules add YT --name N --time 03:00 [--tz Australia/Sydney] [--days mon,tue,...]
+              [--prompt "…" | --prompt-file F] [--kind prompt] [--agent U] [--adapter A] [--model M] [--minutes 30] [--disabled]
+  dfly runs schedules show ID | edit ID [the add flags] | enable ID | disable ID | archive ID | unarchive ID
   dfly runner [--name N] [--max 2] [--executor docker|local] [--image dragonfly-sandbox] [--work-dir DIR]
               [--adapters claude,fake] [--egress host]... [--sandbox-url URL] [--keep-days 7] [--poll 10]
                                              the runner daemon (a runner token: dragonfly create-runner NAME)
@@ -135,6 +139,7 @@ const { values: o, positionals } = parseArgs({
     port: { type: 'string' }, max: { type: 'string' }, executor: { type: 'string' }, image: { type: 'string' }, adapters: { type: 'string' }, poll: { type: 'string' },
     'keep-days': { type: 'string' }, 'sandbox-url': { type: 'string' }, egress: { type: 'string', multiple: true }, reason: { type: 'string' }, adapter: { type: 'string' },
     model: { type: 'string' }, minutes: { type: 'string' }, follow: { type: 'boolean' }, prefix: { type: 'string' }, 'host-gateway': { type: 'boolean' }, live: { type: 'boolean' },
+    time: { type: 'string' }, prompt: { type: 'string' }, 'prompt-file': { type: 'string' }, agent: { type: 'string' }, disabled: { type: 'boolean' },
     'stop-all': { type: 'boolean' }, heartbeat: { type: 'string' }, cpus: { type: 'string' }, memory: { type: 'string' }, 'max-runs': { type: 'string' },
     file: { type: 'string', multiple: true }, cursor: { type: 'string' }, desc: { type: 'boolean' }, channel: { type: 'string' }, newest: { type: 'boolean' }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
     functions: { type: 'string' }, role: { type: 'string' }, audience: { type: 'string' }, revision: { type: 'string' },
@@ -519,7 +524,36 @@ async function main() {
     changes: () => call('GET', `/api/v1/changes${qs({ project: o.project, waiting_on: o.waiting ? 'me' : undefined, state: o.state, limit: o.limit })}`),
     'test-run': () => G.testRun(call, positionals.slice(1), gitOpts),
     tidy: () => G.tidy(call, gitOpts),
-    runs: () => call('GET', `/api/v1/runs${qs({ project: o.project, state: o.state, live: o.live, limit: o.limit })}`),
+    runs: async () => {
+      if (a1 !== 'schedules') {
+        if (a1) throw new Error(`unknown runs subcommand "${a1}" (schedules, or none to list runs)\n\n${USAGE}`);
+        return call('GET', `/api/v1/runs${qs({ project: o.project, state: o.state, live: o.live, limit: o.limit })}`);
+      }
+      // dfly runs schedules …: scheduled runs (DF-44).
+      const fields = () =>
+        clean({
+          name: o.name, kind: o.kind, time: o.time, time_zone: o.tz, agent: o.agent, adapter: o.adapter, model: o.model, max_minutes: num(o.minutes),
+          days: o.days !== undefined ? o.days.split(',').map((d) => d.trim().toLowerCase().slice(0, 3)).filter(Boolean) : undefined,
+          prompt: o['prompt-file'] ? readFileSync(o['prompt-file'], 'utf8') : o.prompt,
+        });
+      const sid = () => enc(need(a3, 'schedule id'));
+      switch (a2) {
+        case 'add':
+          return call('POST', `/api/v1/projects/${enc(need(a3 ?? o.project, 'project key'))}/schedules`, { ...fields(), ...(o.disabled ? { enabled: false } : {}) });
+        case 'show':
+          return call('GET', `/api/v1/schedules/${sid()}`);
+        case 'edit':
+          return call('PATCH', `/api/v1/schedules/${sid()}`, fields());
+        case 'enable':
+        case 'disable':
+          return call('PATCH', `/api/v1/schedules/${sid()}`, { enabled: a2 === 'enable' });
+        case 'archive':
+        case 'unarchive':
+          return call('PATCH', `/api/v1/schedules/${sid()}`, { archived: a2 === 'archive' });
+        default:
+          return call('GET', `/api/v1/projects/${enc(need(a2 ?? o.project, 'project key'))}/schedules${qs({ archived: o.archived })}`);
+      }
+    },
     run: async () => {
       const id = () => need(a2, 'run id');
       switch (a1) {
