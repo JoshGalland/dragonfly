@@ -889,6 +889,106 @@ const MIGRATIONS: string[] = [
   CREATE INDEX runs_schedule ON runs (schedule_id, id) WHERE schedule_id IS NOT NULL;
   CREATE UNIQUE INDEX runs_one_scheduled ON runs (schedule_id) WHERE state IN ('queued','starting','running') AND schedule_id IS NOT NULL;
   `,
+  // 0.17.0 asks: one question to one person on a ticket (src/asks.ts), and @mentions in ticket notes. At most one open
+  // ask per ticket. prev_status is where the ticket goes back to when the ask is answered, withdrawn or declined.
+  // Existing tickets in feedback become asks, so Waiting on you shows them the new way (the tags stay, untouched):
+  //   1. tagged owner-<username> for an enabled human user: an ask to that user (the earliest such tag); kind account
+  //      when also tagged business, else decision;
+  //   2. then, tagged needs-hands or needs-human: a hands ask to the project's one person who manages it (human,
+  //      enabled, non-admin members with the manager role on the project itself; if there are none, the human
+  //      administrators); skipped unless there is exactly one.
+  // The question is the latest public handoff note, else the description, else the summary (at most 4000 characters).
+  // asked_by is the reporter, asked_at when the ticket entered feedback. prev_status is the status the ticket had before
+  // its latest move into feedback (from the events table) when that was new, acknowledged, confirmed or assigned, else
+  // confirmed (a valid move from feedback). A backfill: no events, no chat messages, and issues are not touched.
+  `
+  CREATE TABLE asks (
+    id INTEGER PRIMARY KEY,
+    issue_id INTEGER NOT NULL REFERENCES issues(id),
+    to_id INTEGER NOT NULL REFERENCES users(id),
+    kind TEXT NOT NULL CHECK (kind IN ('decision','hands','account','info')),
+    question TEXT NOT NULL,
+    options TEXT NOT NULL DEFAULT '[]',
+    recommended TEXT,
+    asked_by INTEGER NOT NULL REFERENCES users(id),
+    asked_at TEXT NOT NULL,
+    prev_status TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','answered','withdrawn','declined')),
+    answer TEXT NOT NULL DEFAULT '',
+    choice TEXT,
+    answered_by INTEGER REFERENCES users(id),
+    answered_at TEXT,
+    note_id INTEGER REFERENCES notes(id),
+    withdrawn_by INTEGER REFERENCES users(id),
+    withdrawn_at TEXT,
+    reason TEXT NOT NULL DEFAULT '',
+    snoozed_until TEXT,
+    migrated INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE UNIQUE INDEX asks_one_open ON asks (issue_id) WHERE state = 'open';
+  CREATE INDEX asks_issue ON asks (issue_id, id);
+  CREATE INDEX asks_to ON asks (to_id, state);
+  CREATE INDEX asks_by ON asks (asked_by, state);
+  CREATE TABLE note_mentions (
+    note_id INTEGER NOT NULL REFERENCES notes(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    read_at TEXT,
+    PRIMARY KEY (note_id, user_id)
+  );
+  CREATE INDEX note_mentions_user ON note_mentions (user_id, read_at);
+
+  INSERT INTO asks (issue_id, to_id, kind, question, asked_by, asked_at, prev_status, migrated)
+  SELECT c.id, c.to_id,
+    CASE WHEN EXISTS (SELECT 1 FROM issue_tags it JOIN tags t ON t.id = it.tag_id WHERE it.issue_id = c.id AND t.name = 'business') THEN 'account' ELSE 'decision' END,
+    CASE WHEN length(c.q) > 4000 THEN substr(c.q, 1, 3999) || '…' ELSE c.q END,
+    c.reporter_id, c.since, c.prev, 1
+  FROM (
+    SELECT i.id, i.reporter_id, COALESCE(i.status_changed_at, i.created_at) AS since,
+      (SELECT u.id FROM issue_tags it JOIN tags t ON t.id = it.tag_id JOIN users u ON t.name = 'owner-' || u.username
+        WHERE it.issue_id = i.id AND u.kind = 'human' AND u.disabled = 0 ORDER BY t.id LIMIT 1) AS to_id,
+      COALESCE(
+        (SELECT n.body FROM notes n WHERE n.issue_id = i.id AND n.kind = 'handoff' AND n.visibility = 'public' AND trim(n.body) <> '' ORDER BY n.id DESC LIMIT 1),
+        NULLIF(trim(i.description), ''), i.summary) AS q,
+      CASE WHEN (SELECT e.old_value FROM events e WHERE e.issue_id = i.id AND e.type = 'status_changed' AND e.new_value = 'feedback' ORDER BY e.id DESC LIMIT 1)
+             IN ('new','acknowledged','confirmed','assigned')
+           THEN (SELECT e.old_value FROM events e WHERE e.issue_id = i.id AND e.type = 'status_changed' AND e.new_value = 'feedback' ORDER BY e.id DESC LIMIT 1)
+           ELSE 'confirmed' END AS prev
+    FROM issues i
+    WHERE i.status = 'feedback' AND NOT EXISTS (SELECT 1 FROM asks a WHERE a.issue_id = i.id AND a.state = 'open')
+  ) c
+  WHERE c.to_id IS NOT NULL;
+
+  INSERT INTO asks (issue_id, to_id, kind, question, asked_by, asked_at, prev_status, migrated)
+  SELECT c.id, c.to_id, 'hands',
+    CASE WHEN length(c.q) > 4000 THEN substr(c.q, 1, 3999) || '…' ELSE c.q END,
+    c.reporter_id, c.since, c.prev, 1
+  FROM (
+    SELECT i.id, i.reporter_id, COALESCE(i.status_changed_at, i.created_at) AS since,
+      CASE
+        WHEN (SELECT count(*) FROM memberships m JOIN users u ON u.id = m.user_id
+              WHERE m.project_id = i.project_id AND m.role >= 70 AND u.kind = 'human' AND u.disabled = 0 AND u.is_admin = 0) = 1
+          THEN (SELECT u.id FROM memberships m JOIN users u ON u.id = m.user_id
+                WHERE m.project_id = i.project_id AND m.role >= 70 AND u.kind = 'human' AND u.disabled = 0 AND u.is_admin = 0)
+        WHEN (SELECT count(*) FROM memberships m JOIN users u ON u.id = m.user_id
+              WHERE m.project_id = i.project_id AND m.role >= 70 AND u.kind = 'human' AND u.disabled = 0 AND u.is_admin = 0) = 0
+             AND (SELECT count(*) FROM users u WHERE u.kind = 'human' AND u.disabled = 0 AND u.is_admin = 1) = 1
+          THEN (SELECT u.id FROM users u WHERE u.kind = 'human' AND u.disabled = 0 AND u.is_admin = 1)
+      END AS to_id,
+      COALESCE(
+        (SELECT n.body FROM notes n WHERE n.issue_id = i.id AND n.kind = 'handoff' AND n.visibility = 'public' AND trim(n.body) <> '' ORDER BY n.id DESC LIMIT 1),
+        NULLIF(trim(i.description), ''), i.summary) AS q,
+      CASE WHEN (SELECT e.old_value FROM events e WHERE e.issue_id = i.id AND e.type = 'status_changed' AND e.new_value = 'feedback' ORDER BY e.id DESC LIMIT 1)
+             IN ('new','acknowledged','confirmed','assigned')
+           THEN (SELECT e.old_value FROM events e WHERE e.issue_id = i.id AND e.type = 'status_changed' AND e.new_value = 'feedback' ORDER BY e.id DESC LIMIT 1)
+           ELSE 'confirmed' END AS prev
+    FROM issues i
+    WHERE i.status = 'feedback'
+      AND NOT EXISTS (SELECT 1 FROM asks a WHERE a.issue_id = i.id AND a.state = 'open')
+      AND EXISTS (SELECT 1 FROM issue_tags it JOIN tags t ON t.id = it.tag_id WHERE it.issue_id = i.id AND t.name IN ('needs-hands','needs-human'))
+  ) c
+  WHERE c.to_id IS NOT NULL;
+  `,
 ];
 
 export function openDb(path: string): DB {

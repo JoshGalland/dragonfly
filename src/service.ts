@@ -16,6 +16,7 @@ import { AttachmentService } from './attachments.js';
 import { MARK_CLOSE, MARK_OPEN, ftsQuery, hasMark, parseSnippet } from './search.js';
 import { FactoryService } from './factory.js';
 import { SkillService } from './skills.js';
+import { AskService } from './asks.js';
 import { GitService } from './git/service.js';
 import { RunService } from './runs/service.js';
 import { abilitiesOf } from './runs/jobs.js';
@@ -131,6 +132,8 @@ export class Service {
   readonly attachments: AttachmentService;
   /** Skills agents load on demand, global or per project (src/skills.ts). */
   readonly skills: SkillService;
+  /** Questions to one person on a ticket, and @mentions in notes (src/asks.ts). */
+  readonly asks: AskService;
   /** The Factory view: a project's work as a flow (src/factory.ts). buildApp gives it a GitHub client. */
   factory: FactoryService;
   /** Version control: repos, branches per issue, changes, the merge queue (src/git/service.ts). */
@@ -146,6 +149,7 @@ export class Service {
     this.chat = new ChatService(db, now, this, hub);
     this.attachments = new AttachmentService(db, now, this);
     this.skills = new SkillService(db, now, this);
+    this.asks = new AskService(db, now, this);
     this.factory = new FactoryService(db, now, this);
     this.git = new GitService(db, now, this);
     this.runs = new RunService(db, now, this);
@@ -827,6 +831,32 @@ export class Service {
     return changed;
   }
 
+  /** The people (never agents) who manage a project: its human managers, else the human administrators. */
+  humanManagers(projectId: number): Row[] {
+    return this.signoffApprovers(projectId);
+  }
+
+  /**
+   * Move an issue to a status for an ask (src/asks.ts; the caller has checked the move): status_changed_at, the event,
+   * and a new revision. No WIP check: feedback is waiting, not work.
+   */
+  statusAs(actor: Actor, row: Row, to: Status) {
+    this.db.prepare('UPDATE issues SET status = ?, status_changed_at = ? WHERE id = ?').run(to, this.ts(), row.id);
+    this.event(actor, row.project_id, row.id, 'status_changed', 'status', row.status, to);
+    this.touch(row.id);
+  }
+
+  /** Release the actor's own claim on an issue (asking a person hands the ticket over to them). */
+  dropClaim(actor: Actor, row: Row) {
+    this.db.prepare('UPDATE issues SET claim_user_id = NULL, claim_expires_at = NULL WHERE id = ?').run(row.id);
+    this.event(actor, row.project_id, row.id, 'claim_released', null, row.claim_holder ?? actor.username, null);
+  }
+
+  /** Bump updated_at (activity) without changing the revision. */
+  noteActivity(issueId: number) {
+    this.touchUpdated(issueId);
+  }
+
   addTag(actor: Actor, issueId: number, name: string) {
     const row = this.db.prepare('SELECT id, project_id FROM issues WHERE id = ?').get(issueId) as Row;
     const have = (this.db.prepare('SELECT t.name FROM issue_tags it JOIN tags t ON t.id = it.tag_id WHERE it.issue_id = ?').all(issueId) as Row[]).map((t) => String(t.name).toLowerCase());
@@ -940,7 +970,8 @@ export class Service {
       (SELECT count(*) FROM relationships rl JOIN issues bi ON bi.id = rl.source_id
          WHERE rl.type = 'blocks' AND rl.target_id = i.id AND bi.status NOT IN ('resolved','closed')) AS open_blockers,
       rv.id AS review_id, rv.requested_by AS review_requested_by, rv.author_handler_id AS review_handler_id, rq.username AS review_requester,
-      rv.request_note AS review_note, rv.requested_at AS review_requested_at
+      rv.request_note AS review_note, rv.requested_at AS review_requested_at,
+      (SELECT wu.username FROM asks wa JOIN users wu ON wu.id = wa.to_id WHERE wa.issue_id = i.id AND wa.state = 'open') AS waiting_on
     FROM issues i
       JOIN projects p ON p.id = i.project_id
       JOIN users r ON r.id = i.reporter_id
@@ -1025,6 +1056,8 @@ export class Service {
       done: this.doneCheck(row, verification, cycle),
       /** Whether a person must sign off before an agent resolves or closes it, and where that stands. */
       signoff: this.signoffState(row, cycle),
+      /** The person an open ask on it waits on (src/asks.ts), else null. */
+      waiting_on: (row.waiting_on ?? null) as string | null,
       allowed_transitions: role >= ROLES.developer ? WORKFLOW[row.status as Status] : [],
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -1079,6 +1112,8 @@ export class Service {
       signoffs: this.signoffsFor(row.id),
       /** Whether you can approve or decline its sign-off: a person (not an agent) who manages the project. */
       can_sign_off: this.canSignOff(actor, row.project_id),
+      /** The open question to a person (null when none), and earlier ones with their answers (src/asks.ts). */
+      ...this.asks.forIssue(actor, row.id),
       /** Branches, changes and commits for it, when its project has a repo. */
       code: this.git.issueCode(row.id),
     };
@@ -1585,6 +1620,7 @@ export class Service {
       .prepare('INSERT INTO notes (issue_id, author_id, kind, visibility, body, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(issue.id, actor.id, kind, visibility, body, this.ts());
     if (emit) this.event(actor, issue.project_id, issue.id, 'note_added', null, null, null, { note_id: Number(r.lastInsertRowid), kind, visibility });
+    this.asks.mentionNote(actor, issue, Number(r.lastInsertRowid), visibility, body);
     return Number(r.lastInsertRowid);
   }
 
@@ -2114,9 +2150,14 @@ export class Service {
         .all(...canApprove, q.limit) as Row[]
     ).map((r) => ({ ...brief(r), signoff_id: r.signoff_id as number, action: r.action as string, note: r.note as string, requested_by: r.requested_by as string, requested_at: r.requested_at as string }));
 
+    // Open asks to the actor (src/asks.ts), not snoozed: most unblocking first, then oldest.
+    const asks = this.asks.waiting(actor, ids, q.limit);
+
     // Feedback tickets wait on a person when they reported or handle it, when it is tagged owner-<username> (a decision,
     // account or purchase for them), and, for managers, when it is tagged needs-hands or needs-human (someone must do
-    // something physical). One row per ticket; `as` names the first rule that matched, in that order.
+    // something physical). One row per ticket; `as` names the first rule that matched, in that order. A ticket with an
+    // open ask to the actor is in asks instead; one with an open ask to someone else waits on them, so the tag rules
+    // (kept for agents that still only tag) apply only to tickets with no open ask.
     const managed = ids.filter((id) => (roles.get(id) ?? 0) >= ROLES.manager);
     const hasTag = (names: string) => `EXISTS (SELECT 1 FROM issue_tags it JOIN tags t ON t.id = it.tag_id WHERE it.issue_id = i.id AND t.name IN (${names}))`;
     const ownerTag = `owner-${actor.username}`;
@@ -2128,11 +2169,13 @@ export class Service {
              (SELECT json_group_array(t.name) FROM issue_tags it JOIN tags t ON t.id = it.tag_id WHERE it.issue_id = i.id) AS tags_json
            FROM issues i JOIN projects p ON p.id = i.project_id
            WHERE i.status = 'feedback' AND i.project_id IN (${marks(ids)})
-             AND (i.reporter_id = ? OR i.handler_id = ? OR ${hasTag('?')}
-               OR (i.project_id IN (${marks(managed)}) AND ${hasTag("'needs-hands','needs-human'")}))
+             AND NOT EXISTS (SELECT 1 FROM asks oa WHERE oa.issue_id = i.id AND oa.state = 'open' AND oa.to_id = ?)
+             AND (i.reporter_id = ? OR i.handler_id = ?
+               OR (NOT EXISTS (SELECT 1 FROM asks oa WHERE oa.issue_id = i.id AND oa.state = 'open')
+                 AND (${hasTag('?')} OR (i.project_id IN (${marks(managed)}) AND ${hasTag("'needs-hands','needs-human'")}))))
            ORDER BY since LIMIT ?`,
         )
-        .all(ownerTag, ...ids, actor.id, actor.id, ownerTag, ...managed, q.limit) as Row[]
+        .all(ownerTag, ...ids, actor.id, actor.id, actor.id, ownerTag, ...managed, q.limit) as Row[]
     ).map((r) => ({
       ...brief(r),
       as: r.handler_id === actor.id ? ('handler' as const) : r.reporter_id === actor.id ? ('reporter' as const) : r.owner_tag ? ('owner' as const) : ('hands' as const),
@@ -2152,15 +2195,22 @@ export class Service {
         .all(...managed, actor.id, actor.id, actor.id, this.ts(), q.limit) as Row[]
     ).map((r) => ({ ...brief(r), note: r.request_note as string, requested_by: r.requested_by as string, requested_at: r.requested_at as string }));
 
-    const mentions = this.chat
+    // Unread @mentions: in chat (source chat) and in ticket notes (source note: issue and note_id say where), newest first.
+    const chatMentions = this.chat
       .inbox(actor, { limit: 100 })
       .mentions.filter((m) => m.unread)
-      .slice(0, q.limit)
-      .map((m) => ({ id: m.id, channel: m.channel, parent_id: m.parent_id, author: m.author.username, body: m.body.length > 280 ? m.body.slice(0, 280) + '…' : m.body, created_at: m.created_at }));
+      .map((m) => ({
+        source: 'chat' as const, id: m.id, channel: m.channel as string | null, parent_id: m.parent_id as number | null, author: m.author.username,
+        body: m.body.length > 280 ? m.body.slice(0, 280) + '…' : m.body, created_at: m.created_at as string,
+      }));
+    const noteMentions = this.asks
+      .noteMentions(actor, { unreadOnly: true, limit: q.limit, projectIds: ids })
+      .map(({ unread: _u, ...m }) => ({ ...m, id: m.note_id, channel: null, parent_id: null }));
+    const mentions = [...chatMentions, ...noteMentions].sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0)).slice(0, q.limit);
 
     const runs = this.runs.waiting(actor, ids, q.limit);
-    const counts = { signoffs: signoffs.length, feedback: feedback.length, reviews: reviews.length, mentions: mentions.length, runs: runs.length };
-    return { signoffs, feedback, reviews, mentions, runs, counts, total: counts.signoffs + counts.feedback + counts.reviews + counts.mentions + counts.runs };
+    const counts = { asks: asks.length, signoffs: signoffs.length, feedback: feedback.length, reviews: reviews.length, mentions: mentions.length, runs: runs.length };
+    return { asks, signoffs, feedback, reviews, mentions, runs, counts, total: counts.asks + counts.signoffs + counts.feedback + counts.reviews + counts.mentions + counts.runs };
   }
 
   // ---------------------------------------------------------------- review

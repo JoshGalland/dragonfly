@@ -63,7 +63,14 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
               --override: a person who manages the project resolves although Definition of Done rules fail (recorded)
   dfly signoff YT-12 [--note "what to check"] [--close]     ask a person to approve resolving (or closing) the ticket
   dfly approve-signoff YT-12 [--note ..] | dfly decline-signoff YT-12 --note "why"   (people who manage the project)
-  dfly waiting [--project YT]   what waits on you: sign-offs, feedback questions and tickets tagged for you, reviews, unread mentions
+  dfly waiting [--project YT]   what waits on you: asks, sign-offs, feedback questions and tickets tagged for you, reviews, unread mentions
+  dfly ask YT-12 "question" [--to sam] [--kind decision|hands|account|info] [--option "Ship it"]... [--recommended "Ship it"]
+              ask one person one question: the ticket moves to feedback until they answer (one open ask per ticket)
+  dfly asks [--asked] [--to sam] [--state open|answered|withdrawn|declined|closed|all] [--project YT]
+              asks to you (default), or that you asked (--asked), with their answers
+  dfly answer 7 ["answer"] [--choice "Ship it"]    answer ask 7 (the person asked; never an agent)
+  dfly snooze-ask 7 --until 2026-12-21T09:00:00+11:00 | dfly decline-ask 7 --reason "not mine: ask sam" | dfly withdraw-ask 7 [--reason ..]
+  dfly read-mentions YT-12      mark @mentions of you in that ticket's notes read
   dfly link YT-12 duplicate_of YT-3
   dfly test YT-12 --name "drops call after 30s keepalive" --result pass|fail|skipped [--kind unit|integration|e2e|manual]
               [--location path] [--command "npm test"] [--commit SHA] [--env ..] [--output-file log.txt] [--key ..]
@@ -141,6 +148,7 @@ const { values: o, positionals } = parseArgs({
     model: { type: 'string' }, minutes: { type: 'string' }, follow: { type: 'boolean' }, prefix: { type: 'string' }, 'host-gateway': { type: 'boolean' }, live: { type: 'boolean' },
     time: { type: 'string' }, prompt: { type: 'string' }, 'prompt-file': { type: 'string' }, agent: { type: 'string' }, disabled: { type: 'boolean' },
     'stop-all': { type: 'boolean' }, heartbeat: { type: 'string' }, cpus: { type: 'string' }, memory: { type: 'string' }, 'max-runs': { type: 'string' },
+    to: { type: 'string' }, option: { type: 'string', multiple: true }, recommended: { type: 'string' }, choice: { type: 'string' }, until: { type: 'string' }, asked: { type: 'boolean' },
     file: { type: 'string', multiple: true }, cursor: { type: 'string' }, desc: { type: 'boolean' }, channel: { type: 'string' }, newest: { type: 'boolean' }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
     functions: { type: 'string' }, role: { type: 'string' }, audience: { type: 'string' }, revision: { type: 'string' },
   },
@@ -437,6 +445,16 @@ async function main() {
     'decline-signoff': () =>
       call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/signoff/decide`, { verdict: 'decline', note: need(o.note, '--note (why it is declined)') }),
     waiting: () => call('GET', `/api/v1/waiting${qs({ project: o.project, limit: o.limit })}`),
+    ask: () =>
+      call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/asks`,
+        clean({ question: need(a2, 'the question, in quotes'), to: o.to, kind: o.kind, options: o.option?.length ? o.option : undefined, recommended: o.recommended })),
+    asks: () =>
+      call('GET', `/api/v1/asks${qs({ asked_by: o.asked ? 'me' : undefined, to: o.to, state: o.state, project: o.project, limit: o.limit })}`),
+    answer: () => call('POST', `/api/v1/asks/${enc(need(a1, 'ask id'))}/answer`, clean({ answer: a2, choice: o.choice })),
+    'snooze-ask': () => call('POST', `/api/v1/asks/${enc(need(a1, 'ask id'))}/snooze`, { until: o.until === 'none' ? null : need(o.until, '--until (an ISO date-time, or none)') }),
+    'decline-ask': () => call('POST', `/api/v1/asks/${enc(need(a1, 'ask id'))}/decline`, { reason: need(o.reason, '--reason (why it is not yours)') }),
+    'withdraw-ask': () => call('POST', `/api/v1/asks/${enc(need(a1, 'ask id'))}/withdraw`, clean({ reason: o.reason })),
+    'read-mentions': () => call('POST', '/api/v1/mentions/read', { issue: need(a1, 'ticket key') }),
     'request-review': () => call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/review`, clean({ note: o.note })),
     approve: () =>
       call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/review/submit`,

@@ -680,7 +680,7 @@ export class ChatService {
       .filter((m) => visible(m.channel_id))
       .slice(0, q.limit);
     const dtos = this.messageDtos(r, rows);
-    const mentions = dtos.map((d, i) => ({ ...d, unread: !!rows[i]!.is_unread }));
+    const mentions = dtos.map((d, i) => ({ ...d, source: 'chat' as const, unread: !!rows[i]!.is_unread }));
     const joined = this.db
       .prepare('SELECT c.* FROM chat_channels c JOIN chat_members m ON m.channel_id = c.id WHERE m.user_id = ? AND m.left_at IS NULL ORDER BY c.id')
       .all(actor.id) as Row[];
@@ -693,7 +693,9 @@ export class ChatService {
       if (ch.kind === 'dm' && dto.unread > 0) unreadDms.push(dto);
     }
     unreadDms.sort((a, b) => (b.last_message_id ?? 0) - (a.last_message_id ?? 0));
-    return { mentions, unread_dms: unreadDms, total_unread: total };
+    // @mentions in ticket notes (0.17.0) come separately, each with the ticket and note id; cleared with POST /mentions/read.
+    const noteMentions = this.svc.asks.noteMentions(actor, { unreadOnly: false, limit: q.limit });
+    return { mentions, note_mentions: noteMentions, unread_note_mentions: this.svc.asks.noteMentions(actor, { unreadOnly: true, limit: 1000 }).length, unread_dms: unreadDms, total_unread: total };
   }
 
   /** Full-text search (FTS5, bm25) over messages in channels and DMs the actor can see. Each hit carries a snippet. */

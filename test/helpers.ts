@@ -40,8 +40,12 @@ export async function setup(opts: Partial<AppOptions> = {}) {
   return { app, db, clock, svc, admin, asAdmin, client, member, filesDir };
 }
 
-/** SQL that undoes the DF-44 migration (scheduled runs). */
+/** SQL that undoes the asks migration (DF-39, DF-40: asks, and @mentions in ticket notes). */
+export const UNDO_0170 = 'DROP TABLE note_mentions; DROP TABLE asks; ';
+
+/** SQL that undoes the DF-44 migration (scheduled runs) and the later ones. */
 export const UNDO_SCHEDULES =
+  UNDO_0170 +
   'DROP INDEX runs_one_scheduled; DROP INDEX runs_schedule; ALTER TABLE runs DROP COLUMN schedule_id; DROP TABLE run_schedule_slots; DROP TABLE run_schedules; ';
 
 /** SQL that undoes the skills-by-function migration and the later ones (DF-42: member functions, skill audience, briefs, files, usage). */

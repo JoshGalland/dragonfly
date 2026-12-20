@@ -89,6 +89,15 @@ export type DoneMode = (typeof DONE_MODES)[number];
 export const DONE_RULES = ['tests_verified', 'commit_recorded', 'reviewed', 'docs_linked', 'change_merged', 'checks_passing'] as const;
 export type DoneRule = (typeof DONE_RULES)[number];
 export const SIGNOFF_VERDICTS = ['approve', 'decline'] as const;
+/**
+ * Asks (0.17.0): one question from someone (usually an agent) to one person, on a ticket. decision: choose or approve;
+ * hands: a physical test or action; account: sign up, pay or buy; info: tell me something.
+ */
+export const ASK_KINDS = ['decision', 'hands', 'account', 'info'] as const;
+export type AskKind = (typeof ASK_KINDS)[number];
+/** open, then answered, withdrawn (by the asker or a manager) or declined (the person asked sent it back: not mine). */
+export const ASK_STATES = ['open', 'answered', 'withdrawn', 'declined'] as const;
+export type AskState = (typeof ASK_STATES)[number];
 export type SignoffVerdict = (typeof SIGNOFF_VERDICTS)[number];
 export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
 

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   DOC_KINDS, LINK_TYPES, NOTE_KINDS, TEST_KINDS, TEST_RESULTS, PRIORITIES, REPRODUCIBILITY, RESOLUTIONS, REVIEW_VERDICTS, ROLE_NAMES, SCOPES, SEVERITIES, STATUSES, TICKET_TYPES,
-  USER_KINDS, WIP_MODES, WIP_STATUSES, DONE_MODES, DONE_RULES, SIGNOFF_VERDICTS,
+  USER_KINDS, WIP_MODES, WIP_STATUSES, DONE_MODES, DONE_RULES, SIGNOFF_VERDICTS, ASK_KINDS, ASK_STATES,
 } from './enums.js';
 
 const text = (max: number) => z.string().max(max);
@@ -285,6 +285,61 @@ export const WaitingQuery = z.object({
   project: z.string().optional().describe('Only this project'),
   limit: z.number().int().min(1).max(500).default(200).describe('Most items per section'),
 });
+
+// ---------------------------------------------------------------- asks (src/asks.ts)
+
+export const ASK_OPTIONS_MAX = 8;
+const askOption = z.string().trim().min(1).max(100);
+
+export const AskPerson = z
+  .object({
+    to: username
+      .optional()
+      .describe("The person to ask (a human member of the ticket's project). Optional only when the project has exactly one person who manages it"),
+    kind: z
+      .enum(ASK_KINDS)
+      .default('decision')
+      .describe('decision (choose or approve something), hands (a physical test or action, e.g. try it on a phone), account (sign up, pay or buy), info (tell me something)'),
+    question: z.string().trim().min(1).max(20000).describe('The question (Markdown): what you need, why, and what you will do with the answer'),
+    options: z
+      .array(askOption)
+      .max(ASK_OPTIONS_MAX)
+      .optional()
+      .describe(`Up to ${ASK_OPTIONS_MAX} short answers the person can pick with one tap, e.g. ["Ship it", "Hold for 0.18"]`),
+    recommended: askOption.optional().describe('The option you recommend (one of options)'),
+  })
+  .refine((a) => !a.options || new Set(a.options.map((o) => o.toLowerCase())).size === a.options.length, { message: 'options must be different from each other', path: ['options'] })
+  .refine((a) => a.recommended === undefined || (a.options ?? []).includes(a.recommended), { message: 'recommended must be one of options', path: ['recommended'] });
+
+export const AnswerAsk = z
+  .object({
+    answer: text(20000).default('').describe('The answer (Markdown); may be empty when choice is given'),
+    choice: askOption.optional().describe("One of the ask's options"),
+  })
+  .refine((a) => a.answer.trim().length > 0 || a.choice !== undefined, { message: 'give an answer, a choice, or both', path: ['answer'] });
+
+export const WithdrawAsk = z.object({ reason: text(2000).default('').describe('Why the question no longer needs an answer') });
+
+export const SnoozeAsk = z.object({
+  until: z.string().datetime({ offset: true }).nullable().describe('Hide it from your Waiting on you until then (ISO date-time); null shows it again now'),
+});
+
+export const DeclineAsk = z.object({ reason: z.string().trim().min(1).max(2000).describe('Why it is not yours, and who to ask instead if you know') });
+
+export const AsksQuery = z.object({
+  to: z.string().optional().describe('Asks addressed to this username ("me" for you)'),
+  asked_by: z.string().optional().describe('Asks made by this username ("me" for you)'),
+  state: z.enum([...ASK_STATES, 'closed', 'all']).default('open').describe('open (default), answered, withdrawn, declined, closed (any but open) or all'),
+  project: z.string().optional().describe('Only this project'),
+  limit: z.number().int().min(1).max(500).default(100),
+});
+
+export const MentionsRead = z
+  .object({
+    note_ids: z.array(z.number().int().min(1)).max(500).optional().describe('Notes whose mentions of you to mark read'),
+    issue: z.string().optional().describe('Mark every mention of you in this ticket\'s notes read, e.g. YT-12'),
+  })
+  .refine((m) => (m.note_ids?.length ?? 0) > 0 || m.issue !== undefined, { message: 'give note_ids or issue', path: ['note_ids'] });
 
 export const Release = z.object({ note: text(50000).optional().describe('Handoff note for whoever picks it up next') });
 

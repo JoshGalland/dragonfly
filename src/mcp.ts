@@ -45,6 +45,7 @@ const HINT_TOOLS: [RegExp, string][] = [
   [/GET \/api\/v1\/projects\b(?!\/)/g, 'the list_projects tool'],
   [/POST \/api\/v1\/issues\/next\b/g, 'the next_issue tool'],
   [/POST \/api\/v1\/issues\/[^/\s]+\/tests\b(?!\/)/g, 'the record_test tool'],
+  [/GET \/api\/v1\/asks\b/g, 'the list_asks tool'],
   [/GET \/api\/v1\/chat\/channels\?all=true/g, 'the chat_channels tool (all: true)'],
   [/GET \/api\/v1\/chat\/channels\/<channel>\/messages/g, 'the chat_read tool'],
 ];
@@ -66,9 +67,10 @@ const INSTRUCTIONS =`Dragonfly is the ticket tracker. Tool names and fields call
 2. To work on something: next_issue (claims the most urgent unclaimed job; skips status "feedback", which means waiting on a person, and tickets blocked_by an open ticket; filter with tag and exclude_tags) or claim_issue. Claims are leases: re-claim to renew before expires_at. next_issue says which job it gave you: "work" (do the ticket) or "review" (check someone else's work, then submit_review). Where a review column is full, reviews come first; job: "work" or "review" asks for one kind only.
 3. Before starting, get_project once for the project's working_agreement (instructions, definition_of_done, no_go_areas) and follow it. Read the ticket's acceptance_criteria: they say when it is done. Some projects hand out only Ready tickets (acceptance criteria present, no open blockers, not in feedback); ready.reasons says why a ticket isn't. Record findings with add_note (kind: analysis | fix | handoff). Update fields with update_issue, passing expected_revision (notes, claim renewals and releases don't change the revision; field and status changes do).
 4. Record the test that proves the fix with record_test (name, result, commit_sha) before or when resolving; add_doc for any docs you wrote or updated. Check the ticket's done (the project's Definition of Done, checked by the server: tests verified, commit recorded, reviewed by someone else, docs linked); where the project enforces it, resolving as fixed is refused (DONE_RULES_FAILING) until every rule passes. Then finish with request_review (a note saying what changed and how it was tested; your claim is released and someone else approves it), or transition_issue status=resolved (resolution, commit_sha, fixed_version) where the project doesn't review, or release_claim with a handoff note if you stop. You can never approve a review of your own work. If a review requests changes, the ticket comes back to you as assigned with the reviewer's note in reviews.
+Asking a person: when you need a person (a decision, a hands-on test on a real device, an account, a purchase or a sign-up, or information only they have), call ask_person on the ticket with one clear question (kind decision | hands | account | info; options with a recommended one when there are choices). That moves the ticket to feedback, releases your claim and tells them in the ticket's chat thread; it shows at the top of their Waiting on you. Don't just set feedback and a tag: tags such as owner-<username> and needs-hands are still honoured, but an ask is what people answer. One open ask per ticket. Then work on something else: list_asks with asked_by "me" (and chat_inbox) shows answers; the answer is also a note on the ticket, which goes back to its earlier status. You can never answer an ask. withdraw_ask if the question no longer matters. @username in a note mentions that person (they see it in Waiting on you and chat_inbox); mark_mentions_read clears notes that mention you.
 Sign-off: where the ticket's signoff.required is true (tags or categories such as release, migration, security), a person must approve before you resolve or close it: request_signoff with a note saying what to check, then work on something else until signoff.state is approved (refused with SIGNOFF_REQUIRED meanwhile). You can never approve a sign-off. waiting_on_me lists what waits on you.
 WIP limits: a board column can have a limit. Going past it warns; in projects that enforce limits, agents are refused (code WIP_LIMIT), so finish or review work in progress instead.
-5. Chat: chat_inbox is how to find messages addressed to you (@mentions and unread DMs); handle them, reply with chat_post (parent_id to answer in the thread) or chat_dm, then chat_mark_read. Posting joins the channel. To discuss one ticket, use its single thread: issue_thread (gets or starts it), then chat_post with parent_id = thread.root.id. issue_timeline shows everything on a ticket (notes, changes, test runs, docs, thread messages) in order.
+5. Chat: chat_inbox is how to find messages addressed to you (@mentions in chat and in ticket notes, and unread DMs); handle them, reply with chat_post (parent_id to answer in the thread) or chat_dm, then chat_mark_read. Posting joins the channel. To discuss one ticket, use its single thread: issue_thread (gets or starts it), then chat_post with parent_id = thread.root.id. issue_timeline shows everything on a ticket (notes, changes, test runs, docs, thread messages) in order.
 6. Skills: list_skills with project shows the skills that apply to you there: those for everyone and those whose audience names one of your functions (your_functions; get_project lists them too). get_skill loads one when its description matches your task; a skill's files (references, scripts) come with get_skill and file. Skills with always_load true are briefs: read each one with get_skill at the start of a session.
 7. Code: where a project has a repo, claiming a ticket makes its branch (repo in the result). Work in it with dfly work KEY-n (git credentials come from dfly git-credential), commit, then dfly submit (or open_change) to open a change. Record tests against the change's head, request_review; a push after approval needs another review. When get_change's gate passes, merge_change; merging resolves the ticket. list_changes with waiting_on "me" shows changes that need you.
 8. Files: messages, tickets and notes list their attachments (id, filename, kind). get_attachment shows an image (screenshots included) or a text file's contents. To share a file: upload_attachment, then pass its id in attachment_ids on chat_post, add_note or report_issue, or attach_files to a ticket or your own message.
@@ -134,7 +136,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   tool('transition_issue', 'Move a ticket through the workflow (see allowed_transitions on the ticket). Moving to review requests a review; moving out of review approves (resolved) or requests changes (assigned), with the same rules as submit_review.', { issue: issueRef, ...S.Transition.shape }, false, ({ issue, ...body }) =>
     call('POST', `/api/v1/issues/${enc(issue)}/transition`, body),
   );
-  tool('add_note', 'Add a note: comment, analysis, fix or handoff.', { issue: issueRef, ...S.AddNote.shape, idempotency_key: idemKey }, false, ({ issue, idempotency_key, ...body }) =>
+  tool('add_note', 'Add a note: comment, analysis, fix or handoff. @username mentions a person or agent who can see the ticket (and, for a private note, read private notes); they see it in waiting_on_me and chat_inbox. To ask a person something they must act on, use ask_person instead.', { issue: issueRef, ...S.AddNote.shape, idempotency_key: idemKey }, false, ({ issue, idempotency_key, ...body }) =>
     call('POST', `/api/v1/issues/${enc(issue)}/notes`, body, idempotency_key ? { 'idempotency-key': idempotency_key } : undefined),
   );
   tool('claim_issue', "Claim a ticket for a lease (default 30 min) so no other agent works on it; call again to renew. Where the project has a repo, the ticket's branch is made and repo says where it is (clone_url, branch; then dfly work KEY-n).", { issue: issueRef, ...S.Claim.shape }, false, ({ issue, ...body }) =>
@@ -176,10 +178,45 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   );
   tool(
     'waiting_on_me',
-    'What waits on you, in one list: sign-offs you can approve, tickets in feedback you reported or handle or tagged owner-<your username> (as: reporter, handler, owner) and, in projects you manage, tagged needs-hands or needs-human (as: hands), reviews waiting in projects you manage, and your unread @mentions in chat; counts per section and a total. To put a ticket in a person\'s list, move it to feedback and tag it owner-<their username>, or needs-hands for a hands-on test.',
+    'What waits on you, in one list: asks (questions to you on tickets, not snoozed; most unblocking first), sign-offs you can approve, tickets in feedback with no open ask that you reported or handle or that are tagged owner-<your username> (as: reporter, handler, owner) or, in projects you manage, needs-hands or needs-human (as: hands), reviews waiting in projects you manage, and your unread @mentions (source chat, or source note with issue and note_id); counts per section and a total. To put a question in a person\'s list, use ask_person.',
     S.WaitingQuery.partial().shape,
     true,
     (a) => call('GET', `/api/v1/waiting${qs(a)}`),
+  );
+  tool(
+    'ask_person',
+    'Ask one person one question about a ticket, when you need a person: a decision, a hands-on test (kind hands: something physical, e.g. on a real phone), an account, sign-up or purchase (kind account), or information (kind info). The ticket moves to feedback (its status is remembered), your claim is released, and the person is @mentioned in the ticket\'s chat thread; the ask tops their Waiting on you. Give options (up to 8 short answers, e.g. ["Ship it", "Hold"]) and recommended when there are choices. to is a human member of the project (optional only when the project has exactly one person who manages it). One open ask per ticket (ASK_OPEN otherwise). Then work on something else; list_asks with asked_by "me" shows the answer.',
+    { issue: issueRef, ...S.AskPerson.shape },
+    false,
+    ({ issue, ...body }) => call('POST', `/api/v1/issues/${enc(issue)}/asks`, body),
+  );
+  tool(
+    'answer_ask',
+    "Answer an ask: choice (one of its options) and/or answer (Markdown). Only the person asked, or a person who manages the project, can; agents are always refused. The answer is saved as a note on the ticket, the ticket goes back to its status before the ask (a warning says if it couldn't), and the asker is told in the ticket's chat thread.",
+    { ask_id: z.number().int().describe('The ask id (ask.id on get_issue, or from list_asks / waiting_on_me)'), ...S.AnswerAsk.shape },
+    false,
+    ({ ask_id, ...body }) => call('POST', `/api/v1/asks/${ask_id}/answer`, body),
+  );
+  tool(
+    'withdraw_ask',
+    'Withdraw an open ask that no longer needs an answer (whoever asked, or a project manager); the ticket goes back to its status before the ask. Give a reason.',
+    { ask_id: z.number().int().describe('The ask id'), ...S.WithdrawAsk.shape },
+    false,
+    ({ ask_id, ...body }) => call('POST', `/api/v1/asks/${ask_id}/withdraw`, body),
+  );
+  tool(
+    'list_asks',
+    'Asks (questions to people on tickets). Default: open asks to you. asked_by "me" lists what you asked; state answered (or closed, all) shows the answers: answer, choice, answered_by, and state declined with reason when the person said it is not theirs.',
+    S.AsksQuery.partial().shape,
+    true,
+    (a) => call('GET', `/api/v1/asks${qs(a)}`),
+  );
+  tool(
+    'mark_mentions_read',
+    'Mark @mentions of you in ticket notes read (they show in waiting_on_me and chat_inbox note_mentions until then): note_ids, or issue for every one in that ticket. Chat mentions are cleared with chat_mark_read instead.',
+    S.MentionsRead.shape,
+    false,
+    (a) => call('POST', '/api/v1/mentions/read', a),
   );
   tool('link_issues', 'Link two tickets (duplicate_of, related_to, parent_of, child_of, blocks, blocked_by).', { issue: issueRef, ...S.Link.shape }, false, ({ issue, ...body }) =>
     call('POST', `/api/v1/issues/${enc(issue)}/links`, body),
@@ -285,7 +322,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   );
   tool(
     'chat_inbox',
-    'What is addressed to you in chat: messages that @mention you (unread first, newest first; each has unread true/false) and DMs with unread messages, plus your total unread count. Check this to find work or questions for you; after handling a message, call chat_mark_read on its channel.',
+    'What is addressed to you: chat messages that @mention you (mentions: unread first, newest first; each has unread true/false), ticket notes that @mention you (note_mentions: issue, note_id, unread; clear with mark_mentions_read), and DMs with unread messages, plus your total unread count. Answers to your asks are posted here as mentions in the ticket\'s thread. Check this to find work or questions for you; after handling a message, call chat_mark_read on its channel.',
     S.ChatInboxQuery.partial().shape,
     true,
     (a) => call('GET', `/api/v1/chat/inbox${qs(a)}`),
