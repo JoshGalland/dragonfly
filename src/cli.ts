@@ -27,11 +27,17 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
               the same, but agents connect straight to the server's /mcp and read the token from that variable
               (for machines without Node; the folder still holds no token)
   dfly sync [--dir .] [--dry-run] [--force] [--agents ...]
-              in a folder set up by dfly init: writes the project's skills into each agent's skill folder
-              (.claude/skills, .agents/skills) and its working agreement into AGENTS.md; removes archived skills.
-              Touches only skill folders it wrote (listed in .dragonfly-skills.json)
-  dfly skills [--project YT] [--archived]   skills you can read (with --project: those that apply there)
-  dfly skill <id> | dfly skill --project YT --name NAME     one skill with its body
+              in a folder set up by dfly init: writes the skills that apply to you (for everyone or for your functions),
+              with their files, into each agent's skill folder (.claude/skills, .agents/skills), and the working
+              agreement and your briefs (always-load skills) into AGENTS.md; removes skills that no longer apply.
+              Touches only skill folders and files it wrote (listed in .dragonfly-skills.json); in a git repository,
+              lists them in .gitignore unless git already tracks them
+  dfly skills [--project YT] [--audience mine|all] [--archived]
+              skills you can read (with --project: those that apply to you there; --audience all for every one)
+  dfly skill <id> | dfly skill --project YT --name NAME [--file PATH [--revision N]]
+              one skill with its body and file list (--file: that file's content)
+  dfly member KEY USERNAME [--role developer] [--functions lead,web]
+              adds a member or changes their role or functions (manager); --functions "" clears them
   dfly whoami | projects | project KEY
   dfly flow KEY [--wip assigned=5,review=3,new=none] [--wip-mode warn|enforce] [--require-ready on|off]
               shows (and, as a manager, changes) a project's WIP limits per column and its Ready gate
@@ -131,6 +137,7 @@ const { values: o, positionals } = parseArgs({
     model: { type: 'string' }, minutes: { type: 'string' }, follow: { type: 'boolean' }, prefix: { type: 'string' }, 'host-gateway': { type: 'boolean' }, live: { type: 'boolean' },
     'stop-all': { type: 'boolean' }, heartbeat: { type: 'string' }, cpus: { type: 'string' }, memory: { type: 'string' }, 'max-runs': { type: 'string' },
     file: { type: 'string', multiple: true }, cursor: { type: 'string' }, desc: { type: 'boolean' }, channel: { type: 'string' }, newest: { type: 'boolean' }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
+    functions: { type: 'string' }, role: { type: 'string' }, audience: { type: 'string' }, revision: { type: 'string' },
   },
 });
 const [cmd, a1, a2, a3] = positionals;
@@ -183,12 +190,14 @@ function profiles() {
   console.log(JSON.stringify(list, null, 2));
 }
 
-/** What dfly sync needs from the server: the working agreement and the skills that apply to the project. */
-async function syncData(call: Caller, project: string, proj?: CallResult): Promise<{ agreement: Agreement; skills: SyncSkill[] }> {
-  const [p, sk] = await Promise.all([proj ?? call('GET', `/api/v1/projects/${enc(project)}`), call('GET', `/api/v1/skills?project=${enc(project)}&include_body=true`)]);
+/** What dfly sync needs from the server: the working agreement and the skills that apply to you in the project. */
+async function syncData(call: Caller, project: string, proj?: CallResult): Promise<{ agreement: Agreement; skills: SyncSkill[]; functions?: string[] }> {
+  const [p, pulled] = await Promise.all([proj ?? call('GET', `/api/v1/projects/${enc(project)}`), call('GET', `/api/v1/skills/pull?project=${enc(project)}`)]);
   if (p.status !== 200) throw new Error(`project ${project}: ${p.json?.error?.message ?? p.status}`);
+  // Servers before skill functions have no /skills/pull (GET /skills/pull reads as skill "pull": 404).
+  const sk = pulled.status === 200 ? pulled : await call('GET', `/api/v1/skills?project=${enc(project)}&include_body=true`);
   if (sk.status !== 200) throw new Error(`skills for ${project}: ${sk.json?.error?.message ?? sk.status}${sk.status === 404 ? ' (is the server older than 0.10.0?)' : ''}`);
-  return { agreement: p.json.working_agreement ?? {}, skills: sk.json.skills };
+  return { agreement: p.json.working_agreement ?? {}, skills: sk.json.skills, functions: sk.json.your_functions };
 }
 
 const rel = (p: string) => relative(process.cwd(), p) || p;
@@ -201,14 +210,24 @@ async function sync() {
   const agents = o.agents ? parseAgents(o.agents) : (config.agents ?? [...AGENTS]);
   const creds = resolveCredentials({ profile: o.profile, cwd: dir });
   const call = httpCaller(creds.url, creds.token);
-  const { agreement, skills } = await syncData(call, project);
+  const { agreement, skills, functions } = await syncData(call, project);
   const plan = planSync({ dir, project, agents, skills, agreement, force: o.force });
   if (!o['dry-run']) applyInit(plan.changes);
   console.log(JSON.stringify({
-    dry_run: !!o['dry-run'], project, dir: relative(process.cwd(), dir) || '.', agents, skills: skills.map((s) => s.name),
+    dry_run: !!o['dry-run'], project, dir: relative(process.cwd(), dir) || '.', agents, ...(functions ? { your_functions: functions } : {}),
+    skills: skills.map((s) => s.name), briefs: skills.filter((s) => s.always_load).map((s) => s.name),
     files: plan.changes.map((c) => ({ path: rel(c.path), action: c.action, what: c.note })),
     ...(plan.skipped.length ? { skipped: plan.skipped } : {}),
+    ...(plan.gitignore ? { gitignore: gitignoreNote(plan.gitignore) } : {}),
   }, null, 2));
+}
+
+/** What dfly sync did about .gitignore, for the output. */
+function gitignoreNote(g: NonNullable<ReturnType<typeof planSync>['gitignore']>) {
+  return {
+    ...g,
+    ...(g.tracked.length ? { note: `git already tracks ${g.tracked.join(', ')}, so they were not added to .gitignore; to keep them out of git, run git rm -r --cached on them and sync again` } : {}),
+  };
 }
 
 async function init() {
@@ -227,7 +246,7 @@ async function init() {
   const role: string | undefined = me.json.projects?.find((p: { key: string }) => p.key === project)?.role;
   const canWork = me.json.is_admin || ['developer', 'manager'].includes(role ?? '');
   const synced = o['no-sync'] ? null : await syncData(call, project, proj);
-  const changes = planInit({ dir, url: creds.url, profile: creds.profile ?? '', project, agents, remoteTokenEnv: tokenEnv, agreement: synced?.agreement });
+  const changes = planInit({ dir, url: creds.url, profile: creds.profile ?? '', project, agents, remoteTokenEnv: tokenEnv, agreement: synced?.agreement, briefs: synced?.skills.filter((s) => s.always_load) });
   const plan = synced ? planSync({ dir, project, agents, skills: synced.skills, agreement: synced.agreement, agentsMd: false, force: o.force }) : null;
   if (plan) changes.push(...plan.changes);
   if (!o['dry-run']) applyInit(changes);
@@ -235,7 +254,7 @@ async function init() {
     dry_run: !!o['dry-run'], project, mode: remote ? 'remote' : 'local', profile: remote ? undefined : creds.profile, token_env: tokenEnv, username: me.json.username, role: me.json.is_admin ? 'admin' : role ?? null, agents,
     ...(canWork ? {} : { warning: `${me.json.username} is ${role ?? 'not a member'} on ${project}, so next_issue and claim_issue will refuse; a manager can make them a developer.` }),
     files: changes.map((c) => ({ path: rel(c.path), action: c.action, what: c.note })),
-    synced: synced ? { skills: synced.skills.map((s) => s.name), ...(plan!.skipped.length ? { skipped: plan!.skipped } : {}) } : false,
+    synced: synced ? { skills: synced.skills.map((s) => s.name), ...(plan!.skipped.length ? { skipped: plan!.skipped } : {}), ...(plan!.gitignore ? { gitignore: gitignoreNote(plan!.gitignore) } : {}) } : false,
     next: remote ? [
       `Agents connect to ${creds.url.replace(/\/+$/, '')}/mcp and send the token from $${tokenEnv}: set it in the shell you start them from (a password manager CLI or direnv works well). The identity is whoever that token belongs to.`,
       'Commit .dragonfly.json, AGENTS.md, CLAUDE.md and the agent config files if you like; they hold no token. Keep .claude/settings.local.json out of git.',
@@ -479,13 +498,18 @@ async function main() {
     doc: () =>
       call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/docs`,
         clean({ title: need(o.title, '--title'), url: o.url, path: o.path, kind: o.kind, note: o.note }), o.key ? { 'idempotency-key': o.key } : undefined),
-    skills: () => call('GET', `/api/v1/skills${qs({ project: o.project, archived: o.archived })}`),
+    skills: () => call('GET', `/api/v1/skills${qs({ project: o.project, archived: o.archived, audience: o.audience })}`),
     skill: async () => {
-      if (a1) return call('GET', `/api/v1/skills/${enc(a1)}`);
-      const res = await call('GET', `/api/v1/skills${qs({ project: o.project, name: need(o.name, 'skill id, or --name'), include_body: true })}`);
+      const get = (id: string | number) => call('GET', `/api/v1/skills/${enc(String(id))}${qs({ project: o.project, file: o.file?.[0], revision: o.revision })}`);
+      if (a1) return get(a1);
+      const res = await call('GET', `/api/v1/skills${qs({ project: o.project, name: need(o.name, 'skill id, or --name'), audience: 'all' })}`);
       if (res.status >= 400) return res;
       const hit = res.json.skills[0];
-      return hit ? { status: 200, json: hit } : { status: 404, json: { error: { code: 'NOT_FOUND', message: `Skill '${o.name}' not found`, hint: 'List skills with dfly skills.' } } };
+      return hit ? get(hit.id) : { status: 404, json: { error: { code: 'NOT_FOUND', message: `Skill '${o.name}' not found`, hint: 'List skills with dfly skills.' } } };
+    },
+    member: () => {
+      const fns = o.functions === undefined ? undefined : o.functions.split(',').map((f) => f.trim()).filter(Boolean);
+      return call('PUT', `/api/v1/projects/${enc(need(a1, 'project key'))}/members`, clean({ username: need(a2, 'username'), role: o.role, functions: fns }));
     },
     repos: () => call('GET', `/api/v1/projects/${enc(need(a1 ?? o.project, 'project key'))}/repos`),
     clone: () => G.clone(call, need(a1, 'project key (KEY or KEY/repo)'), a2, gitOpts),

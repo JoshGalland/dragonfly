@@ -1,12 +1,14 @@
 // Agent setup for `dfly`: saved sign-ins (profiles), the per-folder `.dragonfly.json`, and `dfly init`, which points
 // every coding agent in a folder (Claude Code, Codex, Gemini CLI, Cursor, and anything that reads AGENTS.md) at the same
 // Dragonfly project through one stdio MCP server, `dfly mcp --profile <name>`. No token is ever written into the folder.
-// `dfly sync` then writes the project's skills into each agent's skill folder and its working agreement into AGENTS.md.
+// `dfly sync` then writes the skills that apply to you (with their files) into each agent's skill folder, and the
+// project's working agreement and your always-load skills (briefs) into AGENTS.md.
 // Only node: built-ins here: dfly runs on a plain Node 22 with no native dependencies.
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 
 export interface Profile {
   url: string;
@@ -121,12 +123,25 @@ export interface InitOptions {
   remoteTokenEnv?: string;
   /** The project's working agreement, written into the AGENTS.md block. */
   agreement?: Agreement;
+  /** Always-load skills (briefs), written in full into the AGENTS.md block after the working agreement. */
+  briefs?: Brief[];
 }
 export interface FileChange {
   path: string;
   action: 'create' | 'update' | 'unchanged' | 'delete';
   content: string;
   note?: string;
+  /** For a delete: remove folders left empty, from the file's folder up to and including this one. */
+  prune?: string;
+}
+
+/** An always-load skill, as AGENTS.md carries it. */
+export interface Brief {
+  name: string;
+  description: string;
+  body: string;
+  scope: 'global' | 'project';
+  project: string | null;
 }
 
 /** A project's working agreement, as get_project returns it. */
@@ -156,7 +171,17 @@ Set by the project's managers in Dragonfly (\`get_project\` returns it too); \`d
 ${parts.map(([h, v]) => `\n#### ${h}\n\n${unmark(v)}\n`).join('')}`;
 }
 
-export function agentsBlock(project: string, agreement?: Agreement): string {
+function briefsSection(briefs?: Brief[]): string {
+  if (!briefs?.length) return '';
+  return `
+### Briefs
+
+Always-load skills from Dragonfly for your functions on this project: read them at the start of every session and follow
+them. \`dfly sync\` refreshes this copy; edit them in Dragonfly.
+${briefs.map((b) => `\n#### ${b.name}\n\n_${unmark(b.description)}_ (${b.scope === 'global' ? 'global skill' : `${b.project} skill`})\n\n${unmark(b.body)}\n`).join('')}`;
+}
+
+export function agentsBlock(project: string, agreement?: Agreement, briefs?: Brief[]): string {
   const channel = project.toLowerCase();
   return `${BEGIN}
 <!-- Written by \`dfly init\`; edits between these markers are replaced the next time it runs. -->
@@ -185,9 +210,10 @@ fields call tickets issues (\`next_issue\`, \`report_issue\`); they are the same
   until \`signoff.state\` is \`approved\`. You can never sign off or override the Definition of Done yourself.
   \`waiting_on_me\` lists what waits on you.
 - **Talking:** people and other agents are in chat channel \`#${channel}\` (\`chat_read\`, \`chat_post\`).
-- **Skills:** the project's skills from Dragonfly are in this folder's agent skill folders (\`dfly sync\` refreshes
-  them); over MCP, \`list_skills\` and \`get_skill\`.
-${agreementSection(project, agreement)}${END}`;
+- **Skills:** the skills from Dragonfly that apply to you (those for everyone and those for your functions) are in
+  this folder's agent skill folders, with their files (\`dfly sync\` refreshes them); over MCP, \`list_skills\` and
+  \`get_skill\`. Briefs, when there are any, are below: read them now.
+${agreementSection(project, agreement)}${briefsSection(briefs)}${END}`;
 }
 
 /** Put the managed block into AGENTS.md text: replace an existing one, else append. */
@@ -264,7 +290,7 @@ export function planInit(o: InitOptions): FileChange[] {
       delete c.token_env;
     }
   }, env ? `folder → server and project; agents read the token from $${env}` : 'folder → server, sign-in and project; no token');
-  file('AGENTS.md', (t) => upsertBlock(t, agentsBlock(o.project, o.agreement)), 'instructions for any agent');
+  file('AGENTS.md', (t) => upsertBlock(t, agentsBlock(o.project, o.agreement, o.briefs)), 'instructions for any agent');
   if (o.agents.includes('claude')) {
     jsonFile('.mcp.json', (c) => {
       (c.mcpServers ??= {}).dragonfly = env
@@ -300,9 +326,13 @@ export function applyInit(changes: FileChange[]) {
     if (c.action === 'unchanged') continue;
     if (c.action === 'delete') {
       if (existsSync(c.path)) unlinkSync(c.path);
-      // Remove the skill's folder too, but only when nothing else is in it.
-      const d = dirname(c.path);
-      if (existsSync(d) && readdirSync(d).length === 0) rmdirSync(d);
+      // Remove the skill's folder too (and folders inside it), but only when nothing else is in them.
+      const top = c.prune ? resolve(c.prune) : dirname(c.path);
+      for (let d = dirname(c.path); d === top || d.startsWith(top + sep); d = dirname(d)) {
+        if (!existsSync(d) || readdirSync(d).length) break;
+        rmdirSync(d);
+        if (d === top) break;
+      }
       continue;
     }
     mkdirSync(dirname(c.path), { recursive: true });
@@ -328,7 +358,7 @@ export const MANIFEST_FILE = '.dragonfly-skills.json';
 const SKILL_MARK = '<!-- dragonfly-skill:';
 const SAFE_SKILL = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** A skill as GET /api/v1/skills?project=KEY&include_body=true returns it. */
+/** A skill as GET /api/v1/skills/pull?project=KEY returns it (older servers: /skills?project=KEY&include_body=true). */
 export interface SyncSkill {
   id: number;
   name: string;
@@ -337,6 +367,11 @@ export interface SyncSkill {
   scope: 'global' | 'project';
   project: string | null;
   revision: number;
+  audience?: string[];
+  /** A brief: also written in full into AGENTS.md. */
+  always_load?: boolean;
+  /** Extra text files, written next to SKILL.md. */
+  files?: { path: string; content: string }[];
 }
 interface ManifestEntry {
   id: number;
@@ -344,6 +379,8 @@ interface ManifestEntry {
   revision: number;
   /** SHA-256 of the SKILL.md dfly sync wrote, to tell whether someone has edited it since. */
   sha256: string;
+  /** The skill's files dfly sync wrote: path → SHA-256. */
+  files?: Record<string, string>;
 }
 interface Manifest {
   note?: string;
@@ -352,6 +389,9 @@ interface Manifest {
 }
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+/** A skill file path dfly sync will write: relative, no "..", no hidden segments (the server checks the same). */
+const SAFE_FILE = /^[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/;
+const safeFile = (p: string) => SAFE_FILE.test(p) && p.length <= 200 && p.toLowerCase() !== 'skill.md' && !p.split('/').some((x) => /^\.+$/.test(x));
 
 /** SKILL.md in the Agent Skills format: YAML frontmatter (name, description), then the body. */
 export function skillFile(s: SyncSkill): string {
@@ -375,16 +415,29 @@ export interface SyncOptions {
   agentsMd?: boolean;
   /** Overwrite or remove managed skill files even when they were edited by hand since the last sync. */
   force?: boolean;
+  /** Keep the managed skill folders and the manifest out of git (default true; only in a git repository). */
+  gitignore?: boolean;
+}
+export interface GitignoreReport {
+  /** Paths listed in the managed block of the folder's .gitignore. */
+  ignored: string[];
+  /** Paths git already tracks, so left out of .gitignore (untrack them with git rm --cached to ignore them). */
+  tracked: string[];
+  /** Paths another rule already ignores. */
+  already_ignored: string[];
 }
 export interface SyncPlan {
   changes: FileChange[];
-  /** Folders left alone, and why. */
+  /** Folders and files left alone, and why. */
   skipped: { path: string; reason: string }[];
+  /** What dfly sync did about .gitignore; absent when the folder is not in a git repository. */
+  gitignore?: GitignoreReport;
 }
 
 /**
  * Work out what `dfly sync` writes, without writing. Only skill folders listed in the manifest (or whose SKILL.md
- * carries the dfly sync marker) are ever updated or removed; a skill folder someone wrote by hand is left alone.
+ * carries the dfly sync marker) are ever updated or removed; a skill folder someone wrote by hand is left alone. Inside
+ * a managed folder, only files dfly sync wrote (listed in the manifest) are updated or removed.
  */
 export function planSync(o: SyncOptions): SyncPlan {
   const changes: FileChange[] = [];
@@ -406,12 +459,14 @@ export function planSync(o: SyncOptions): SyncPlan {
     project: o.project,
     skills: {},
   };
+  const change = (path: string, content: string, cur: string | null, note: string) =>
+    changes.push({ path, content, action: cur === null ? 'create' : cur === content ? 'unchanged' : 'update', note });
 
   if (o.agentsMd !== false) {
     const path = join(o.dir, 'AGENTS.md');
     const cur = read(path);
-    const content = upsertBlock(cur ?? '', agentsBlock(o.project, o.agreement));
-    changes.push({ path, content, action: cur === null ? 'create' : cur === content ? 'unchanged' : 'update', note: 'instructions and working agreement for any agent' });
+    const briefs = o.skills.filter((s) => s.always_load);
+    change(path, upsertBlock(cur ?? '', agentsBlock(o.project, o.agreement, briefs)), cur, briefs.length ? `instructions, working agreement and ${briefs.length} brief(s) for any agent` : 'instructions and working agreement for any agent');
   }
 
   const want = new Map<string, SyncSkill>();
@@ -433,36 +488,148 @@ export function planSync(o: SyncOptions): SyncPlan {
       skipped.push({ path: rel, reason: 'a skill folder Dragonfly did not write is already there; rename one of them' });
       continue;
     }
+    const what = `${s.scope === 'global' ? 'global' : s.project} skill ${s.name} (revision ${s.revision})`;
+    let sha = hash(content);
     if (entry && cur !== null && hash(cur) !== entry.sha256 && cur !== content && !o.force) {
       skipped.push({ path: rel, reason: 'edited here since the last sync; left as it is (dfly sync --force replaces it)' });
-      next.skills[rel] = entry;
-      continue;
+      sha = entry.sha256;
+    } else change(path, content, cur, what);
+
+    // The skill's files: written next to SKILL.md; ones dfly sync wrote before and the skill no longer has are removed.
+    const files: Record<string, string> = {};
+    const oldFiles = entry?.files ?? {};
+    const prune = join(o.dir, rel);
+    for (const f of s.files ?? []) {
+      const fp = join(o.dir, rel, f.path);
+      if (!safeFile(f.path) || !resolve(fp).startsWith(resolve(prune) + sep)) {
+        skipped.push({ path: `${rel}/${f.path}`, reason: 'not a safe relative file path; not written' });
+        continue;
+      }
+      const fcur = read(fp);
+      const was = oldFiles[f.path];
+      if (fcur !== null && fcur !== f.content && !o.force) {
+        if (was === undefined) {
+          skipped.push({ path: `${rel}/${f.path}`, reason: 'a file Dragonfly did not write is already there; left as it is (dfly sync --force replaces it)' });
+          continue;
+        }
+        if (hash(fcur) !== was) {
+          skipped.push({ path: `${rel}/${f.path}`, reason: 'edited here since the last sync; left as it is (dfly sync --force replaces it)' });
+          files[f.path] = was;
+          continue;
+        }
+      }
+      files[f.path] = hash(f.content);
+      change(fp, f.content, fcur, `file of skill ${s.name}`);
     }
-    next.skills[rel] = { id: s.id, name: s.name, revision: s.revision, sha256: hash(content) };
-    const what = `${s.scope === 'global' ? 'global' : s.project} skill ${s.name} (revision ${s.revision})`;
-    changes.push({ path, content, action: cur === null ? 'create' : cur === content ? 'unchanged' : 'update', note: what });
+    for (const [fpath, was] of Object.entries(oldFiles)) {
+      if (fpath in files || (s.files ?? []).some((f) => f.path === fpath) || !safeFile(fpath)) continue;
+      const fp = join(o.dir, rel, fpath);
+      const fcur = read(fp);
+      if (fcur === null) continue;
+      if (hash(fcur) !== was && !o.force) {
+        skipped.push({ path: `${rel}/${fpath}`, reason: 'no longer one of the skill\'s files but edited here; left in place and no longer managed' });
+        continue;
+      }
+      changes.push({ path: fp, content: '', action: 'delete', note: `file of skill ${s.name}, no longer in Dragonfly`, prune });
+    }
+    next.skills[rel] = { id: s.id, name: s.name, revision: s.revision, sha256: sha, ...(Object.keys(files).length ? { files: Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) } : {}) };
   }
 
   for (const [rel, entry] of Object.entries(old.skills)) {
     // Only ever a <skill dir>/<name> folder this code could have written, whatever the manifest says.
     const known = Object.values(SKILL_DIRS).some((d) => d && rel.startsWith(d + '/') && SAFE_SKILL.test(rel.slice(d.length + 1)));
     if (want.has(rel) || !known) continue;
-    const path = join(o.dir, rel, 'SKILL.md');
+    const prune = join(o.dir, rel);
+    const path = join(prune, 'SKILL.md');
     const cur = read(path);
-    if (cur === null) continue;
-    if (hash(cur) !== entry.sha256 && !o.force) {
-      skipped.push({ path: rel, reason: 'no longer in Dragonfly (archived or removed from the project) but edited here; left in place and no longer managed' });
-      continue;
+    if (cur !== null) {
+      if (hash(cur) !== entry.sha256 && !o.force)
+        skipped.push({ path: rel, reason: 'no longer in Dragonfly (archived, removed from the project or not for your functions) but edited here; left in place and no longer managed' });
+      else changes.push({ path, content: '', action: 'delete', note: `skill ${entry.name} is archived or no longer applies to you`, prune });
     }
-    changes.push({ path, content: '', action: 'delete', note: `skill ${entry.name} is archived or no longer applies` });
+    for (const [fpath, was] of Object.entries(entry.files ?? {})) {
+      if (!safeFile(fpath)) continue;
+      const fp = join(prune, fpath);
+      const fcur = read(fp);
+      if (fcur === null) continue;
+      if (hash(fcur) !== was && !o.force) skipped.push({ path: `${rel}/${fpath}`, reason: 'its skill no longer applies but the file was edited here; left in place' });
+      else changes.push({ path: fp, content: '', action: 'delete', note: `file of skill ${entry.name}, which no longer applies to you`, prune });
+    }
   }
 
-  if (oldText !== null || Object.keys(next.skills).length) {
+  const keepManifest = oldText !== null || Object.keys(next.skills).length > 0;
+  if (keepManifest) {
     next.skills = Object.fromEntries(Object.entries(next.skills).sort(([a], [b]) => a.localeCompare(b)));
     const content = json(next);
-    changes.push({ path: manifestPath, content, action: oldText === null ? 'create' : oldText === content ? 'unchanged' : 'update', note: 'which skill folders dfly sync manages' });
+    change(manifestPath, content, oldText, 'which skill folders dfly sync manages');
   }
-  return { changes, skipped };
+
+  let gitignore: GitignoreReport | undefined;
+  if (o.gitignore !== false && keepManifest) {
+    const g = planGitignore(o.dir, [MANIFEST_FILE, ...Object.keys(next.skills).map((r) => r + '/')]);
+    if (g) {
+      gitignore = g.report;
+      if (g.change) changes.push(g.change);
+    }
+  }
+  return { changes, skipped, ...(gitignore ? { gitignore } : {}) };
+}
+
+const GI_BEGIN = '# dragonfly:begin (written by dfly sync: skill folders it manages; edits between these lines are replaced)';
+const GI_END = '# dragonfly:end';
+
+function git(dir: string, args: string[]): string | null {
+  try {
+    return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch (e: any) {
+    // check-ignore exits 1 when nothing matches: that is an answer, not a failure.
+    if (typeof e?.stdout === 'string' && e.status === 1) return e.stdout;
+    return null;
+  }
+}
+
+/**
+ * Keep dfly sync's own output out of git: list the managed skill folders (paths ending in "/") and the manifest in a
+ * marked block of the folder's .gitignore. A path git already tracks is left out (ignoring it would do nothing) and
+ * reported; so is one another rule already ignores. Returns null when the folder is not in a git repository (or git
+ * is not installed).
+ */
+export function planGitignore(dir: string, paths: string[]): { change: FileChange | null; report: GitignoreReport } | null {
+  const top = git(dir, ['rev-parse', '--show-toplevel'])?.trim();
+  if (!top) return null;
+  const path = join(dir, '.gitignore');
+  const cur = existsSync(path) ? readFileSync(path, 'utf8') : null;
+  const report: GitignoreReport = { ignored: [], tracked: [], already_ignored: [] };
+  // Lines of our own block, so a match there doesn't count as "already ignored by another rule".
+  const lines = (cur ?? '').split('\n');
+  const b = lines.indexOf(GI_BEGIN);
+  const e = b === -1 ? -1 : lines.indexOf(GI_END, b);
+  const ours = (n: number) => b !== -1 && e !== -1 && n >= b + 1 && n <= e + 1; // check-ignore counts lines from 1
+  const giPath = resolve(path);
+  for (const p of paths) {
+    const probe = p.endsWith('/') ? p + 'SKILL.md' : p;
+    if (git(dir, ['ls-files', '--', p])?.trim()) {
+      report.tracked.push(p);
+      continue;
+    }
+    const hit = git(dir, ['check-ignore', '-v', '--no-index', '--', probe])?.trim();
+    const m = hit ? /^(.*?):(\d+):/.exec(hit) : null;
+    if (m && !(resolve(top, m[1]!) === giPath && ours(Number(m[2])))) {
+      report.already_ignored.push(p);
+      continue;
+    }
+    report.ignored.push(p);
+  }
+  const block = report.ignored.length ? [GI_BEGIN, ...report.ignored.map((p) => '/' + p), GI_END].join('\n') : '';
+  let text = cur ?? '';
+  if (b !== -1 && e !== -1) {
+    const before = lines.slice(0, b).join('\n');
+    const after = lines.slice(e + 1).join('\n');
+    text = block ? [before, block, after].filter((x, i) => i === 1 || x !== '').join('\n') : [before, after].filter((x) => x !== '').join('\n');
+    if (text && !text.endsWith('\n')) text += '\n';
+  } else if (block) text = (text.trim() ? text.replace(/\s*$/, '\n\n') : '') + block + '\n';
+  if (cur === null && !block) return { change: null, report };
+  return { change: { path, content: text, action: cur === null ? 'create' : cur === text ? 'unchanged' : 'update', note: 'keeps the skill folders dfly sync manages out of git' }, report };
 }
 
 export function parseAgents(v?: string): Agent[] {
