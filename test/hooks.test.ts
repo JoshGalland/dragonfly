@@ -2,7 +2,7 @@
 // dfly installed, the Stop hook's decision (never loops, never blocks twice for the same unread set), and the
 // session-start text.
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -76,7 +76,13 @@ describe('merging hooks into Claude Code settings', () => {
 });
 
 describe('the hook commands', () => {
-  const run = (cmd: string, path: string, input = '{}') => execFileSync('sh', ['-c', cmd], { env: { PATH: path }, input, encoding: 'utf8' });
+  // spawnSync, not execFileSync: when dfly is missing the command exits without reading stdin, and writing the hook
+  // input to it can then fail with EPIPE, which is not a failure of the hook.
+  const run = (cmd: string, path: string, input = '{}') => {
+    const r = spawnSync('sh', ['-c', cmd], { env: { PATH: path }, input, encoding: 'utf8' });
+    expect(r.status).toBe(0);
+    return r.stdout;
+  };
 
   it('do nothing and exit 0 when dfly is not installed', () => {
     const empty = tmp();
