@@ -351,7 +351,7 @@ describe('waiting on you', () => {
       expect.objectContaining({ channel: 'yt', author: 'josh', parent_id: null }),
       expect.objectContaining({ channel: 'yt', author: 'bot', body: expect.stringContaining('Sign-off needed to resolve YT-1') }),
     ]);
-    expect(w.counts).toEqual({ asks: 0, runs: 0, signoffs: 1, feedback: 1, reviews: 1, mentions: 2 });
+    expect(w.counts).toEqual({ asks: 0, runs: 0, signoffs: 1, feedback: 1, reviews: 1, mentions: 2, skill_proposals: 0 });
     expect(w.total).toBe(5);
 
     // The admin sees both projects' sign-offs; a developer sees none, and no reviews (not a manager).

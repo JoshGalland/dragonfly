@@ -35,6 +35,34 @@ export async function fakeAgent(opts: { mode?: string; dfly: string[]; job: stri
     say({ type: 'result', subtype: isError ? 'error_during_execution' : 'success', is_error: isError, num_turns: 3, total_cost_usd: 0, duration_ms: Date.now() - started, result });
     return isError ? 1 : 0;
   };
+  // The skills curator (DF-45): propose an edit to the project's first skill, citing two resolved tickets, and report
+  // in the project channel. The way a real curator session uses its token: read, propose, chat.
+  if (!key && job.run.schedule?.kind === 'curate_skills') {
+    const P = encodeURIComponent(job.run.project);
+    const skills = await call('GET', `/api/v1/skills?project=${P}&scope=project&audience=all`);
+    const issues = await call('GET', `/api/v1/issues?project=${P}&status=resolved&limit=5`);
+    const skill = skills.json?.skills?.[0];
+    const keys: string[] = (issues.json?.issues ?? []).map((i: any) => i.key).slice(0, 2);
+    let report = 'Skills curator (fake): nothing was worth proposing.';
+    if (skill && keys.length >= 2) {
+      const full = await call('GET', `/api/v1/skills/${skill.id}?track=false`);
+      tool('mcp__dragonfly__propose_skill_change', { kind: 'edit', skill: skill.id });
+      const made = await call('POST', '/api/v1/skills/proposals', {
+        kind: 'edit', project: job.run.project, skill: skill.id, base_revision: full.json.revision,
+        body: `${full.json.body.trimEnd()}\n\n- Check the release notes before tagging (seen in ${keys.join(' and ')}).\n`,
+        reason: `Two tickets (${keys.join(', ')}) needed the same step that the skill leaves out.`, evidence: keys,
+      });
+      report = made.status < 400 ? `Skills curator (fake): proposed #${made.json.id}: edit ${skill.name}.` : `Skills curator (fake): proposing failed: ${made.json?.error?.message}`;
+    }
+    const channels = await call('GET', '/api/v1/chat/channels?all=true');
+    const ch = (channels.json?.channels ?? []).find((c: any) => c.project === job.run.project);
+    if (ch) {
+      tool('mcp__dragonfly__chat_post', { channel: ch.slug });
+      await call('POST', `/api/v1/chat/channels/${encodeURIComponent(ch.slug)}/messages`, { body: report });
+    }
+    text(report);
+    return finish(report);
+  }
   // A run with no ticket (a scheduled run, or the assigner): read the brief, say so, and stop.
   if (!key) {
     text(`No ticket: a ${job.run.schedule ? `scheduled run (${job.run.schedule.kind})` : 'run without a ticket'} in ${job.run.project}. Read the brief; nothing to change.`);

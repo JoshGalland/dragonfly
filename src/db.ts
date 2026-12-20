@@ -991,6 +991,39 @@ const MIGRATIONS: string[] = [
   ) c
   WHERE c.to_id IS NOT NULL;
   `,
+  // DF-45 skill change proposals: anyone who can read a scope suggests a change to its skills (create, edit, archive, or
+  // merge: edit one and archive others); only a person who may write that scope decides. project_id is the scope (NULL:
+  // global). skill_id is the skill changed (merge: the one kept), base_revision its revision when proposed; changes is
+  // the proposed fields (JSON), merge_from the skills a merge archives ([{id, revision}]), evidence the ticket keys.
+  // applied records what approving wrote. A revision made by approving one names it (skill_revisions.proposal_id).
+  // Nothing is deleted: proposals end approved, rejected, withdrawn or superseded.
+  `
+  CREATE TABLE skill_proposals (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('create','edit','archive','merge')),
+    project_id INTEGER REFERENCES projects(id),
+    skill_id INTEGER REFERENCES skills(id),
+    name TEXT NOT NULL,
+    base_revision INTEGER,
+    changes TEXT NOT NULL DEFAULT '{}',
+    merge_from TEXT NOT NULL DEFAULT '[]',
+    reason TEXT NOT NULL,
+    evidence TEXT NOT NULL DEFAULT '[]',
+    state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','approved','rejected','withdrawn','superseded')),
+    proposed_by INTEGER NOT NULL REFERENCES users(id),
+    proposed_at TEXT NOT NULL,
+    run_id INTEGER REFERENCES runs(id),
+    schedule_id INTEGER REFERENCES run_schedules(id),
+    decided_by INTEGER REFERENCES users(id),
+    decided_at TEXT,
+    decision_note TEXT NOT NULL DEFAULT '',
+    applied TEXT,
+    superseded_by INTEGER REFERENCES skill_proposals(id)
+  );
+  CREATE INDEX skill_proposals_state ON skill_proposals (state, project_id);
+  CREATE INDEX skill_proposals_proposer ON skill_proposals (proposed_by, proposed_at);
+  ALTER TABLE skill_revisions ADD COLUMN proposal_id INTEGER REFERENCES skill_proposals(id);
+  `,
 ];
 
 export function openDb(path: string): DB {

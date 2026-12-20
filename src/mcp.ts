@@ -7,6 +7,7 @@ import * as S from './schemas.js';
 import * as G from './git/schemas.js';
 import * as R from './runs/schemas.js';
 import { VERSION } from './version.js';
+import { PROPOSAL_INSTRUCTIONS, registerProposalTools } from './mcp-proposals.js';
 
 /** What a Caller returns: the JSON body, or for binary: true (and a status under 400) the raw bytes. */
 export interface CallResult {
@@ -71,7 +72,7 @@ Asking a person: when you need a person (a decision, a hands-on test on a real d
 Sign-off: where the ticket's signoff.required is true (tags or categories such as release, migration, security), a person must approve before you resolve or close it: request_signoff with a note saying what to check, then work on something else until signoff.state is approved (refused with SIGNOFF_REQUIRED meanwhile). You can never approve a sign-off. waiting_on_me lists what waits on you.
 WIP limits: a board column can have a limit. Going past it warns; in projects that enforce limits, agents are refused (code WIP_LIMIT), so finish or review work in progress instead.
 5. Chat: chat_inbox is how to find messages addressed to you (@mentions in chat and in ticket notes, and unread DMs); handle them, reply with chat_post (parent_id to answer in the thread) or chat_dm, then chat_mark_read. Posting joins the channel. To discuss one ticket, use its single thread: issue_thread (gets or starts it), then chat_post with parent_id = thread.root.id. issue_timeline shows everything on a ticket (notes, changes, test runs, docs, thread messages) in order.
-6. Skills: list_skills with project shows the skills that apply to you there: those for everyone and those whose audience names one of your functions (your_functions; get_project lists them too). get_skill loads one when its description matches your task; a skill's files (references, scripts) come with get_skill and file. Skills with always_load true are briefs: read each one with get_skill at the start of a session.
+6. Skills: list_skills with project shows the skills that apply to you there: those for everyone and those whose audience names one of your functions (your_functions; get_project lists them too). get_skill loads one when its description matches your task; a skill's files (references, scripts) come with get_skill and file. Skills with always_load true are briefs: read each one with get_skill at the start of a session. ${PROPOSAL_INSTRUCTIONS}
 7. Code: where a project has a repo, claiming a ticket makes its branch (repo in the result). Work in it with dfly work KEY-n (git credentials come from dfly git-credential), commit, then dfly submit (or open_change) to open a change. Record tests against the change's head, request_review; a push after approval needs another review. When get_change's gate passes, merge_change; merging resolves the ticket. list_changes with waiting_on "me" shows changes that need you.
 8. Files: messages, tickets and notes list their attachments (id, filename, kind). get_attachment shows an image (screenshots included) or a text file's contents. To share a file: upload_attachment, then pass its id in attachment_ids on chat_post, add_note or report_issue, or attach_files to a ticket or your own message.
 9. Runs: start_run puts an agent run on a ticket (people with developer or above, or an agent granted start_runs, such as a project's assigner, giving a reason); eligible_issues lists what can start, list_runs and get_run show runs, stop_run stops one. Runs never merge.
@@ -422,6 +423,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
       return call('PATCH', `/api/v1/skills/${made.json.id}`, { archived: true });
     },
   );
+  registerProposalTools(tool, call);
   tool('changelog', 'Released versions with the tickets fixed in each', { project: z.string() }, true, (a) => call('GET', `/api/v1/projects/${enc(a.project)}/changelog`));
 
   // attachments

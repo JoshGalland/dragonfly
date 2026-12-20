@@ -141,7 +141,8 @@ export class SkillService {
 
   // ---- permissions -----------------------------------------------------------------------------------------------
 
-  private canEdit(actor: Actor, projectId: number | null, roles = this.svc.roles(actor)): boolean {
+  /** Whether the actor may write skills in this scope (null: global). Also who may decide proposals (src/proposals.ts). */
+  canEdit(actor: Actor, projectId: number | null, roles = this.svc.roles(actor)): boolean {
     if (!actor.scopes.includes('write')) return false;
     if (projectId === null) return actor.isAdmin && actor.scopes.includes('admin');
     return (roles.get(projectId) ?? 0) >= ROLES.manager;
@@ -214,6 +215,23 @@ export class SkillService {
     const total = [...next.values()].reduce((n, c) => n + bytes(c), 0);
     if (total > SKILL_FILES_TOTAL_MAX) throw invalid('files', `A skill's files can be at most ${SKILL_FILES_TOTAL_MAX} bytes together (this would be ${total})`, 'Trim or remove some files.');
     return next;
+  }
+
+  /** A skill's current files with their contents (none for a new skill), for proposals and their diffs. */
+  currentFiles(skillId: number | null): Map<string, string> {
+    if (!skillId) return new Map();
+    const r = this.db.prepare('SELECT revision FROM skills WHERE id = ?').get(skillId) as Row | undefined;
+    return new Map(r ? this.revisionFiles(skillId, r.revision).map((f) => [f.path, f.content] as const) : []);
+  }
+
+  /** Check a files patch against a skill's current files and the limits (a proposal is checked when it is made). */
+  checkFiles(skillId: number | null, patch: { path: string; content: string | null }[] | undefined): Map<string, string> {
+    return this.patchFiles(this.currentFiles(skillId), patch);
+  }
+
+  /** Usage of these skills, by id (the curator's brief). */
+  usage(ids: number[]): Map<number, SkillUsage> {
+    return this.usageOf(ids);
   }
 
   private usageOf(ids: number[]): Map<number, SkillUsage> {
@@ -391,8 +409,9 @@ export class SkillService {
     const r = this.readable(actor, id);
     const revs = this.db
       .prepare(
-        `SELECT v.revision, v.description, v.body, v.archived, v.audience, v.always_load, u.username AS edited_by, v.edited_at
-         FROM skill_revisions v JOIN users u ON u.id = v.edited_by WHERE v.skill_id = ? ORDER BY v.revision DESC`,
+        `SELECT v.revision, v.description, v.body, v.archived, v.audience, v.always_load, u.username AS edited_by, v.edited_at, v.proposal_id, pu.username AS proposed_by
+         FROM skill_revisions v JOIN users u ON u.id = v.edited_by LEFT JOIN skill_proposals sp ON sp.id = v.proposal_id LEFT JOIN users pu ON pu.id = sp.proposed_by
+         WHERE v.skill_id = ? ORDER BY v.revision DESC`,
       )
       .all(r.id) as Row[];
     const files = new Map<number, SkillFileInfo[]>();
@@ -404,7 +423,11 @@ export class SkillService {
     }
     return {
       skill: { id: r.id, name: r.name, project: r.project_key ?? null },
-      revisions: revs.map((v) => ({ ...v, archived: !!v.archived, audience: parseList(v.audience), always_load: !!v.always_load, files: files.get(v.revision) ?? [] })),
+      revisions: revs.map(({ proposal_id, proposed_by, ...v }) => ({
+        ...v, archived: !!v.archived, audience: parseList(v.audience), always_load: !!v.always_load, files: files.get(v.revision) ?? [],
+        // Made by approving a skill change proposal (DF-45): which one, and who proposed it.
+        proposal: proposal_id ? { id: proposal_id as number, proposed_by: (proposed_by ?? null) as string | null } : null,
+      })),
     };
   }
 

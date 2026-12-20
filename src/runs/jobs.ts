@@ -7,7 +7,7 @@
 // has the `chat` ability (it may post in its project's channels and ticket threads). It can't claim, report, note,
 // change or tag tickets, start or stop runs, merge, or change settings. A kind's extra abilities are checked where
 // the action lives, with runAbility(actor, name).
-import type { Actor } from '../service.js';
+import type { Actor, Service } from '../service.js';
 import { CONTEXT_MAX } from './context.js';
 
 type Row = Record<string, any>;
@@ -26,6 +26,19 @@ export interface ScheduledPackInput {
   actor: Actor;
   /** The abilities the run's token has (BASE_ABILITIES plus the kind's). */
   abilities: string[];
+  /** The server, for builders that gather their own data (the run's start time is svc's clock). */
+  svc: Service;
+}
+
+/** A setting a job kind reads from its schedule's options, shown in the schedule editor (whole numbers only, for now). */
+export interface JobOption {
+  key: string;
+  label: string;
+  hint: string;
+  type: 'integer';
+  default: number;
+  min: number;
+  max: number;
 }
 
 export interface JobKind {
@@ -42,6 +55,8 @@ export interface JobKind {
   context(i: ScheduledPackInput): string;
   /** Lines added to the fixed system prompt. */
   system?: string[];
+  /** Settings it reads from the schedule's options. */
+  options?: JobOption[];
 }
 
 const KINDS = new Map<string, JobKind>();

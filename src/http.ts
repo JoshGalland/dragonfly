@@ -18,6 +18,7 @@ import { VERSION } from './version.js';
 import { FactoryService } from './factory.js';
 import * as G from './git/schemas.js';
 import * as R from './runs/schemas.js';
+import * as P from './proposal-schemas.js';
 import type { GitOptions } from './git/service.js';
 import { GitHub, githubFromEnv } from './github.js';
 import { OidcVerifier, oidcConfigFromEnv, type OidcConfig } from './oidc.js';
@@ -134,6 +135,13 @@ export const ROUTES: Route[] = [
   { method: 'GET', url: '/skills/:id', tag: 'skills', summary: 'A skill with its body and file list (recorded as a load); ?file=PATH returns one file instead', query: S.SkillGetQuery, run: (s, c) => s.skills.load(c.actor, Number(c.params.id), c.query) },
   { method: 'PATCH', url: '/skills/:id', tag: 'skills', summary: 'Edit a skill, or archive it (archived: true); every revision is kept', body: S.UpdateSkill, run: (s, c) => s.skills.update(c.actor, Number(c.params.id), c.body) },
   { method: 'GET', url: '/skills/:id/revisions', tag: 'skills', summary: "A skill's revisions, newest first", run: (s, c) => s.skills.revisions(c.actor, Number(c.params.id)) },
+  // skill change proposals (DF-45): anyone who can read the scope proposes; a person who may write it decides
+  { method: 'POST', url: '/skills/proposals', tag: 'skills', summary: 'Propose a skill change (create, edit, archive or merge) with a reason and evidence tickets; a person who may write the skills decides', body: P.ProposeSkillChange, status: 201, run: (s, c) => s.proposals.propose(c.actor, c.body) },
+  { method: 'GET', url: '/skills/proposals', tag: 'skills', summary: 'Skill change proposals you can see (default: open ones); ?project=KEY, ?state=, ?skill=ID', query: P.ProposalsQuery, run: (s, c) => s.proposals.list(c.actor, c.query) },
+  { method: 'GET', url: '/skills/proposals/:id', tag: 'skills', summary: 'One proposal, with a unified diff of description, body and files against the skill as it is now', run: (s, c) => s.proposals.get(c.actor, c.params.id!) },
+  { method: 'POST', url: '/skills/proposals/:id/approve', tag: 'skills', summary: 'Approve a proposal (people who may write the skills; never agents): applies it as a new revision by you, optionally with your edits', body: P.ApproveProposal, run: (s, c) => s.proposals.approve(c.actor, c.params.id!, c.body) },
+  { method: 'POST', url: '/skills/proposals/:id/reject', tag: 'skills', summary: 'Reject a proposal with a reason (people who may write the skills; never agents)', body: P.RejectProposal, run: (s, c) => s.proposals.reject(c.actor, c.params.id!, c.body) },
+  { method: 'POST', url: '/skills/proposals/:id/withdraw', tag: 'skills', summary: 'Withdraw your own open proposal', body: P.WithdrawProposal, run: (s, c) => s.proposals.withdraw(c.actor, c.params.id!, c.body ?? {}) },
   // chat (live updates: GET /api/v1/chat/stream, Server-Sent Events)
   { method: 'GET', url: '/chat/channels', tag: 'chat', summary: 'Channels and DMs you have joined (?all=true adds visible channels you have not; ?archived=true includes archived)', query: S.ChatChannelsQuery, run: (s, c) => s.chat.listChannels(c.actor, c.query) },
   { method: 'POST', url: '/chat/channels', tag: 'chat', summary: 'Create a channel (workspace: any user; project channel: developer or higher)', body: S.CreateChannel, status: 201, run: (s, c) => s.chat.createChannel(c.actor, c.body) },

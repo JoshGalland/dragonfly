@@ -17,6 +17,8 @@ import { MARK_CLOSE, MARK_OPEN, ftsQuery, hasMark, parseSnippet } from './search
 import { FactoryService } from './factory.js';
 import { SkillService } from './skills.js';
 import { AskService } from './asks.js';
+import { ProposalService } from './proposals.js';
+import './curator.js';
 import { GitService } from './git/service.js';
 import { RunService } from './runs/service.js';
 import { abilitiesOf } from './runs/jobs.js';
@@ -140,6 +142,8 @@ export class Service {
   readonly git: GitService;
   /** Agent runs: runners, runs, run tokens, the assigner (src/runs/service.ts). */
   readonly runs: RunService;
+  /** Skill change proposals: suggested, then decided by a person (src/proposals.ts). */
+  readonly proposals: ProposalService;
 
   constructor(
     private db: DB,
@@ -153,6 +157,7 @@ export class Service {
     this.factory = new FactoryService(db, now, this);
     this.git = new GitService(db, now, this);
     this.runs = new RunService(db, now, this);
+    this.proposals = new ProposalService(db, now, this);
   }
 
   private ts() {
@@ -2215,7 +2220,10 @@ export class Service {
 
     const runs = this.runs.waiting(actor, ids, q.limit);
     const counts = { asks: asks.length, signoffs: signoffs.length, feedback: feedback.length, reviews: reviews.length, mentions: mentions.length, runs: runs.length };
-    return { asks, signoffs, feedback, reviews, mentions, runs, counts, total: counts.asks + counts.signoffs + counts.feedback + counts.reviews + counts.mentions + counts.runs };
+    const out = { asks, signoffs, feedback, reviews, mentions, runs, counts, total: counts.asks + counts.signoffs + counts.feedback + counts.reviews + counts.mentions + counts.runs };
+    // Skill change proposals the actor may decide (DF-45): people who may write the scope; global ones without a project filter.
+    const skill_proposals = this.proposals.waiting(actor, ids, !q.project, q.limit);
+    return { ...out, skill_proposals, counts: { ...out.counts, skill_proposals: skill_proposals.length }, total: out.total + skill_proposals.length };
   }
 
   // ---------------------------------------------------------------- review

@@ -113,6 +113,7 @@ export class ScheduleService {
       project: this.svc.getProject(agentActor, p.key),
       actor: agentActor,
       abilities: abilitiesOf(sched.kind),
+      svc: this.svc,
     });
   }
 
@@ -281,7 +282,7 @@ export class ScheduleService {
       project: p.key as string,
       time_zone: this.runs.timeZone(),
       catch_up_hours: CATCH_UP_MS / 3600_000,
-      kinds: jobKinds().map((k) => ({ kind: k.kind, label: k.label, description: k.description, needs_prompt: k.needs_prompt, abilities: abilitiesOf(k.kind) })),
+      kinds: jobKinds().map((k) => ({ kind: k.kind, label: k.label, description: k.description, needs_prompt: k.needs_prompt, abilities: abilitiesOf(k.kind), options: k.options ?? [] })),
       schedules: rows.map((r) => this.dto(r, actor)),
       can_edit: this.canEdit(actor, p.id),
     };
@@ -309,9 +310,14 @@ export class ScheduleService {
     if (!actor.isAdmin && this.svc.roleLevel(actor, p.id) < ROLES.manager) throw forbidden(`You need the manager role on ${p.key} to change its schedules`);
   }
 
-  private check(p: Row, v: { kind: string; prompt: string; time_zone: string; agent: string | null; adapter: string | null; max_minutes: number | null }) {
+  private check(p: Row, v: { kind: string; prompt: string; time_zone: string; agent: string | null; adapter: string | null; max_minutes: number | null; options?: Row }) {
     const k = jobKind(v.kind);
     if (!k) throw invalid('kind', `There is no job kind ${v.kind}`, `Use one of: ${jobKinds().map((x) => x.kind).join(', ')}.`);
+    for (const o of k.options ?? []) {
+      const val = v.options?.[o.key];
+      if (val !== undefined && val !== null && (typeof val !== 'number' || !Number.isInteger(val) || val < o.min || val > o.max))
+        throw invalid('options', `${o.key} must be a whole number from ${o.min} to ${o.max}`, `${o.label}: ${o.hint}`);
+    }
     if (k.needs_prompt && !v.prompt.trim()) throw invalid('prompt', 'A prompt schedule needs instructions', 'Write what the session should do, in Markdown.');
     if (!validTimeZone(v.time_zone)) throw invalid('time_zone', `'${v.time_zone}' is not a time zone`, 'Use an IANA name such as Australia/Sydney.');
     const s = this.runs.settingsOf(p);
@@ -335,7 +341,7 @@ export class ScheduleService {
     this.mayEdit(actor, p);
     const v = {
       kind: input.kind, prompt: input.prompt, time_zone: input.time_zone ?? this.runs.timeZone(), agent: input.agent ?? null, adapter: input.adapter ?? null,
-      max_minutes: input.max_minutes ?? null,
+      max_minutes: input.max_minutes ?? null, options: (input.options ?? {}) as Row,
     };
     this.check(p, v);
     const days = WEEKDAYS.filter((d) => (input.days ?? WEEKDAYS).includes(d));
@@ -380,7 +386,7 @@ export class ScheduleService {
       max_minutes: input.max_minutes === undefined ? cur.max_minutes : input.max_minutes,
       options: input.options === undefined ? cur.options : JSON.stringify(input.options),
     };
-    this.check(p, next);
+    this.check(p, { ...next, options: input.options ?? undefined });
     const now = this.ts();
     const firing = (r: { enabled: boolean; archived: boolean }) => r.enabled && !r.archived;
     // Slots before active_since never fire: turning a schedule back on, or moving its time, starts it afresh from now

@@ -14,6 +14,7 @@ import { startEgressProxy } from './runner/egress.js';
 import { fakeAgent } from './runner/fake.js';
 import { sandboxRun } from './runner/sandbox.js';
 import { homedir } from 'node:os';
+import { PROPOSALS_USAGE, proposalsCommand } from './cli-proposals.js';
 
 const USAGE = `dfly: Dragonfly client
 Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DRAGONFLY_PROFILE; the nearest .dragonfly.json; the default profile.
@@ -36,6 +37,7 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
               skills you can read (with --project: those that apply to you there; --audience all for every one)
   dfly skill <id> | dfly skill --project YT --name NAME [--file PATH [--revision N]]
               one skill with its body and file list (--file: that file's content)
+${PROPOSALS_USAGE}
   dfly member KEY USERNAME [--role developer] [--functions lead,web]
               adds a member or changes their role or functions (manager); --functions "" clears them
   dfly whoami | projects | project KEY
@@ -151,6 +153,7 @@ const { values: o, positionals } = parseArgs({
     to: { type: 'string' }, option: { type: 'string', multiple: true }, recommended: { type: 'string' }, choice: { type: 'string' }, until: { type: 'string' }, asked: { type: 'boolean' },
     file: { type: 'string', multiple: true }, cursor: { type: 'string' }, desc: { type: 'boolean' }, channel: { type: 'string' }, newest: { type: 'boolean' }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
     functions: { type: 'string' }, role: { type: 'string' }, audience: { type: 'string' }, revision: { type: 'string' },
+    skill: { type: 'string' }, evidence: { type: 'string' },
   },
 });
 const [cmd, a1, a2, a3] = positionals;
@@ -521,7 +524,8 @@ async function main() {
     doc: () =>
       call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/docs`,
         clean({ title: need(o.title, '--title'), url: o.url, path: o.path, kind: o.kind, note: o.note }), o.key ? { 'idempotency-key': o.key } : undefined),
-    skills: () => call('GET', `/api/v1/skills${qs({ project: o.project, archived: o.archived, audience: o.audience })}`),
+    skills: () =>
+      a1 ? proposalsCommand(call, a1, a2, o, need) : call('GET', `/api/v1/skills${qs({ project: o.project, archived: o.archived, audience: o.audience })}`),
     skill: async () => {
       const get = (id: string | number) => call('GET', `/api/v1/skills/${enc(String(id))}${qs({ project: o.project, file: o.file?.[0], revision: o.revision })}`);
       if (a1) return get(a1);
