@@ -247,7 +247,13 @@ export class AskService {
   private notice(actor: Actor, key: string, body: string) {
     try {
       const t = this.svc.chat.issueThread(actor, key, true, 1);
-      if (t.thread) this.svc.chat.postMessage(actor, t.thread.channel.slug, { body, parent_id: t.thread.root.id } as any);
+      if (!t.thread) return;
+      // Posting marks the channel read for the poster; a notice sent from an ask shouldn't clear their other unread
+      // messages there, so their read marker goes back to where it was (their own message never counts as unread).
+      const chId = (this.db.prepare('SELECT id FROM chat_channels WHERE slug = ?').get(t.thread.channel.slug) as Row).id;
+      const before = this.db.prepare('SELECT last_read_id FROM chat_members WHERE channel_id = ? AND user_id = ?').get(chId, actor.id) as Row | undefined;
+      this.svc.chat.postMessage(actor, t.thread.channel.slug, { body, parent_id: t.thread.root.id } as any);
+      if (before) this.db.prepare('UPDATE chat_members SET last_read_id = ? WHERE channel_id = ? AND user_id = ?').run(before.last_read_id, chId, actor.id);
     } catch {
       // no channel, archived, or the actor can't post there: the ask still stands, and shows in Waiting on you
     }

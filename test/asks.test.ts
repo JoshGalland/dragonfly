@@ -43,6 +43,7 @@ describe('asking a person', () => {
     const w = (await sam('GET', '/waiting')).body;
     expect(w.asks).toEqual([expect.objectContaining({ ask_id: res.body.ask.id, key: 'YT-1', kind: 'decision', question: 'Stripe or **Paddle**?', asked_by: 'bot', unblocks: { count: 0, keys: [] } })]);
     expect(w.feedback).toEqual([]);
+    expect(w.mentions).toEqual([]); // the ask's notice in the thread isn't listed again as a mention
     expect(w.counts.asks).toBe(1);
     expect(w.total).toBe(w.counts.asks + w.counts.mentions);
     expect((await sam('GET', '/issues/YT-1')).body.ask).toMatchObject({ can_answer: true, can_snooze: true, can_withdraw: false });
@@ -126,6 +127,23 @@ describe('asking a person', () => {
     expect((await sam('GET', '/waiting')).body.counts.asks).toBe(0);
     // Closed asks can't be answered again.
     expect((await sam('POST', `/asks/${id}/answer`, { choice: 'A' })).body.error.code).toBe('ASK_CLOSED');
+  });
+
+  it("answering doesn't mark the answerer's other unread messages in the channel read", async () => {
+    const { bot, sam, report, asAdmin } = await askSetup();
+    await report('One'); // YT-1
+    await report('Two'); // YT-2
+    const id = (await bot('POST', '/issues/YT-1/asks', { to: 'sam', question: 'first?' })).body.ask.id;
+    await bot('POST', '/issues/YT-2/asks', { to: 'sam', question: 'second?' });
+    await asAdmin('POST', '/chat/channels/yt/messages', { body: 'hey @sam, unrelated' });
+    const unread = async () => (await sam('GET', '/chat/inbox')).body.mentions.filter((m: any) => m.unread).length;
+    expect(await unread()).toBe(3);
+    await sam('POST', `/asks/${id}/answer`, { answer: 'yes' });
+    expect(await unread()).toBe(3);
+    const w = (await sam('GET', '/waiting')).body;
+    expect(w.asks.map((a: any) => a.key)).toEqual(['YT-2']);
+    // YT-1's notice shows again now its ask is answered (still unread); YT-2's is folded into its ask; josh's stays.
+    expect(w.mentions.map((m: any) => m.author)).toEqual(['josh', 'bot']);
   });
 
   it('a person who manages the project may answer for the one asked', async () => {
