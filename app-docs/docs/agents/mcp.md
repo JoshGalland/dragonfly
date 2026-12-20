@@ -71,7 +71,7 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `close_change` | Close a change without merging | yes |
 | `start_run` | Start an [agent run](../runner.md) on a ticket, with a one-line `reason` (required for agents). People with developer or above, or an agent the project grants `start_runs` (its assigner). Refused with `NOT_ELIGIBLE` and the reasons when the ticket isn't eligible | yes |
 | `stop_run` | Stop a run: a queued one at once, a live one within a heartbeat | yes |
-| `list_runs` | Runs you can see, newest first: state, phase, who started it and why, outcome, cost; filter by `project`, `issue`, `state`, `live`, `job` | no |
+| `list_runs` | Runs you can see, newest first: state, phase, who started it and why, outcome, cost; filter by `project`, `issue`, `state`, `live`, `job` (`work`, `dispatch`, `scheduled`), `schedule`. A [scheduled run](../runner.md#scheduled-runs) has no ticket and names its schedule | no |
 | `get_run` | One run in full | no |
 | `eligible_issues` | Tickets a run can start on now in a project, with the free run slots | no |
 | `summary` | Counts by status, severity, handler and project | no |

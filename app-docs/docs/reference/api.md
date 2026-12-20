@@ -223,7 +223,7 @@ See [Agent runs](../runner.md). Run ids are numbers.
 
 | Method and path | What it does |
 |---|---|
-| `GET /runs` | Runs you can see, newest first; `project`, `issue`, `state`, `live`, `job` (`work`, `dispatch`), `limit`, `before` (the `next_before` of the last page) |
+| `GET /runs` | Runs you can see, newest first; `project`, `issue`, `state`, `live`, `job` (`work`, `dispatch`, `scheduled`), `schedule` (a schedule's id), `limit`, `before` (the `next_before` of the last page). A scheduled run has `issue: null` and `schedule` (`id`, `name`, `kind`) |
 | `GET /runs/eligible?project=KEY` | Tickets a run can start on now, with `slots` (free run slots, today's count) |
 | `GET /runs/{id}` | One run: `state`, `phase`, `reason`, `outcome`, `trigger`, `started_by`, `request_reason`, `agent`, `runner`, `branch`, `change`, `usage`, `cost_usd`, timings, `can` (`stop`, `log`) |
 | `GET /runs/{id}/log?offset=0` | The log from a byte offset: `lines` (`at`, `stream`: `runner`, `agent`, `stderr`, `egress`; `text`), `next_offset`, `done`. Developers and above |
@@ -234,12 +234,18 @@ See [Agent runs](../runner.md). Run ids are numbers.
 | `GET` / `PATCH /projects/{key}/runner` | A project's [runner settings](../runner.md#project-settings), the pool and `start_runs` users with their roles, `warnings`; managers change them |
 | `POST /projects/{key}/runner/dispatch` | Start the project's assigner now (manager) |
 | `GET` / `PATCH /runner/settings` | Global: `paused`, `max_concurrent`, `time_zone`, `aud_per_usd`, runners; `stop_all` with `paused` also stops live runs (administrators) |
+| `GET /projects/{key}/schedules` | A project's [scheduled runs](../runner.md#scheduled-runs) (`archived=true` includes archived ones), the default `time_zone`, `catch_up_hours`, the job `kinds` this server has, and `can_edit` |
+| `POST /projects/{key}/schedules` | Add a schedule (manager): `name`, `time` (`HH:MM`), and optionally `kind` (default `prompt`), `prompt` (required for `prompt`), `time_zone` (IANA; default the runner time zone), `days` (`mon` … `sun`; default every day), `enabled` (default `true`), `agent`, `adapter`, `model`, `max_minutes`, `options`. 201 with the schedule |
+| `GET /schedules/{id}` | A schedule and its last 30 `slots`: `slot_at`, `local_time`, `outcome` (`queued`, `refused`, `missed`), `reason`, `detail`, `run` |
+| `PATCH /schedules/{id}` | Change a schedule (manager); omitted keys are kept. `enabled: false` turns it off, `archived: true` archives it. Schedules are never deleted |
+
+A schedule has `id`, `project`, `name`, `kind`, `prompt`, `time`, `time_zone`, `days`, `enabled`, `archived`, `agent` (`null`: the pool), `adapter`, `model`, `max_minutes`, `options`, `abilities` (what its runs' tokens may do), `next_due_at` (UTC) and `next_due_local`, `last_slot`, `last_run`, `created_by`, `created_at`, `updated_at` and `can_edit`. A refused slot's `reason` is `paused`, `runs_off`, `live_run`, `daily_limit`, `no_agent` or `unknown_kind`; a missed one's is `server_down`. A taken name is `409 SCHEDULE_NAME_TAKEN`.
 
 Eligibility `reasons` codes: `RUNS_OFF`, `NO_POOL`, `NOT_OPEN`, `IN_REVIEW`, `FEEDBACK`, `NOT_READY`, `BLOCKED`, `EXCLUDED_TAG`, `MISSING_TAG`, `SEVERITY`, `CATEGORY`, `AGENT_REPORT`, `CLAIMED`, `LIVE_RUN`, `ATTEMPTS`, `DAILY_LIMIT`.
 
 The runner protocol needs a token with only the `runner` scope (`dragonfly create-runner NAME`; administrators can also create one with `POST /tokens`, `scopes: ["runner"]`): `POST /runner/register`, `POST /runner/lease` (the next run with its run token and brief, or `run: null`), `GET /runner/runs`, `POST /runner/runs/{id}/heartbeat` (answers `cancel`), `POST /runner/runs/{id}/log`, `POST /runner/runs/{id}/finish`.
 
-A **run token** (handed to the runner at lease) belongs to a pool user but sees only the run's project, at most as a developer; it can claim only its own ticket and is refused (`403`) for merging, creating tokens, changing settings and `next_issue`. Opening a change that touches a never-touch path is refused with `409 NEVER_TOUCH` (`details.files`).
+A **run token** (handed to the runner at lease) belongs to a pool user but sees only the run's project, at most as a developer; it can claim only its own ticket and is refused (`403`) for merging, creating tokens, changing settings and `next_issue`. A scheduled run's token sees its project as a viewer and may also post in the project's chat channels and ticket threads; everything else that writes is refused. Opening a change that touches a never-touch path is refused with `409 NEVER_TOUCH` (`details.files`).
 
 ### Skills
 

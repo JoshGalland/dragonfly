@@ -79,6 +79,11 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly run stop ID [--note ...]` / `dfly run show ID` | Stop a run / one run in full |
 | `dfly run log ID [--follow]` | A run's log; `--follow` keeps printing until the run ends |
 | `dfly run eligible YT` | Tickets a run can start on now, and the free run slots |
+| `dfly runs schedules YT [--archived]` | A project's [scheduled runs](../runner.md#scheduled-runs), with when each is next due and its last run |
+| `dfly runs schedules add YT --name N --time 03:00 [--tz Australia/Sydney] [--days mon,tue,...] [--prompt "..." \| --prompt-file F] [--kind prompt] [--agent U] [--adapter A] [--model M] [--minutes 30] [--disabled]` | Add a schedule (managers). Without `--tz`, the runner time zone; without `--days`, every day |
+| `dfly runs schedules show ID` | A schedule and its recent slots: queued, refused (and why) or missed |
+| `dfly runs schedules edit ID [the add flags]` | Change a schedule; flags you leave out are kept |
+| `dfly runs schedules enable ID` / `disable ID` / `archive ID` / `unarchive ID` | Turn a schedule on or off, or archive it (nothing is deleted) |
 | `dfly runner [--name N] [--max 2] [--executor docker] [--image dragonfly-sandbox] [--work-dir DIR] [--adapters claude,fake] [--egress HOST]... [--sandbox-url URL] [--host-gateway] [--keep-days 7] [--poll 10]` | The [runner daemon](../runner.md#set-up-a-runner), with a runner token (`dragonfly create-runner NAME`). `--executor local` runs agents without a sandbox and is only for tests |
 | `dfly runner status` / `dfly runner pause [--stop-all]` / `dfly runner resume` | Runners and whether runs are paused; pause or resume runs (administrators) |
 | `dfly mcp [--profile NAME] [--project YT]` | Run a stdio [MCP server](../agents/mcp.md) as the chosen identity; its `upload_attachment` can also read a local `path`. Skills of the project (`--project`, else the folder's) are offered as prompts under their own names |

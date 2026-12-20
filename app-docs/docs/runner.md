@@ -19,7 +19,7 @@ Dragonfly itself never runs repository code. It queues runs, hands them to runne
 | `change_opened` | A change is open (for example a draft from a run that was stopped); the ticket was handed back |
 | `released` | The ticket was handed back with a note, without a change |
 | `dispatched` | An assigner run: how many runs it started |
-| `none` | Nothing was handed on |
+| `none` | Nothing was handed on (always, for a [scheduled run](#scheduled-runs): it has no ticket; its last message says what it did) |
 
 A run ends `succeeded`, `failed`, `cancelled` (stopped) or `timed_out`. A failed run has a reason, for example `no_go_path` (it changed a never-touch path), `no_handoff` (the agent ended without handing the ticket on), `runner_lost` (no heartbeat for 5 minutes), `budget` or `agent_error`.
 
@@ -54,9 +54,9 @@ Every start is checked on the server, whoever starts the run. A ticket is eligib
 | Limit | Default | Where |
 |---|---|---|
 | Wall-clock time per run | 45 minutes | Project setting `max_minutes`; a start may ask for less |
-| Runs per project per day | 5 | `max_runs_per_day`; days are in the server's runner time zone |
+| Runs per project per day | 5 | `max_runs_per_day`; days are in the server's runner time zone. Scheduled runs count too |
 | Runs per ticket | 2 | `max_attempts` |
-| Live runs per project | 2 | `max_concurrent` |
+| Live runs per project | 2 | `max_concurrent` (work and scheduled runs; the assigner's short runs don't count) |
 | Live runs across every runner | 2 | Global setting (or `DRAGONFLY_RUNNER_MAX`) |
 | Live runs per runner | 2 | `dfly runner --max` |
 | Spend per run | none | `max_usd`: when set, Claude Code stops at that much |
@@ -72,6 +72,51 @@ A project can have an **assigner**: an agent user (for example `yt-assigner`) th
 Its brief gets the skills for its own [functions](agents/skills.md#functions-and-audience), so give it a function such as `assigner` and write its dispatch rules as an always-load skill for that function.
 
 The assigner can only read, comment, tag and start or stop runs. Give it the **updater** role: it can't claim, code, merge, override a gate or change settings, and its run token can't either. It starts runs only because the project grants it `start_runs`; the server checks eligibility on each start as for anyone else.
+
+## Scheduled runs
+
+A project manager can **schedule** runs: Dragonfly queues one at a time of day, on chosen days of the week, in a time zone. A scheduled run has no ticket. It reads the project, can post in its chat, and ends with a few lines saying what it did, which are kept with the run (its *last message*).
+
+Add schedules on the project's **Agents** tab, under **Scheduled runs**, with `dfly runs schedules add`, or with `POST /api/v1/projects/{key}/schedules`. A schedule has:
+
+| Field | What it is |
+|---|---|
+| `name` | Unique in the project |
+| `kind` | The job: `prompt` runs the schedule's own instructions. The server may have other kinds built in; the Agents tab and `GET /projects/{key}/schedules` list them |
+| `prompt` | Markdown instructions, for `prompt` schedules |
+| `time`, `time_zone` | The time of day (`03:00`) in an IANA time zone (`Australia/Sydney`). The time zone defaults to the runner time zone (Runs page, administrators) |
+| `days` | `mon` to `sun`; every day by default |
+| `enabled` | Off: nothing is queued |
+| `agent` | The agent user its runs act as. It needs a role on the project (viewer is enough). Empty: a free user from the project's pool |
+| `adapter`, `model`, `max_minutes` | As for other runs; empty takes the project's. `max_minutes` is at most the project's |
+
+Schedules are never deleted: turn one off, or archive it.
+
+### When a schedule fires
+
+Every minute (and when the server starts) Dragonfly looks for schedules that are due. Each due time, a **slot**, is handled exactly once, even with two servers or a restart in between, and recorded on the schedule (`GET /schedules/{id}`, `dfly runs schedules show ID`):
+
+- **Queued**: a run was queued (`job` `scheduled`, `trigger` `schedule`). A runner picks it up like any other run.
+- **Refused**, with the reason, and not tried again: runs are paused (`paused`), runs are off in the project (`runs_off`), the schedule's last run is still going (`live_run`), the project has used up today's runs (`daily_limit`), there is no agent user to act as (`no_agent`), or the server doesn't know the job kind (`unknown_kind`).
+- **Missed**: the server wasn't running at the time. When it comes back, a slot less than 6 hours old still fires, once; older ones are recorded as missed (`server_down`).
+
+Turning a schedule back on, or changing its time, days or time zone, starts it afresh: a slot that was due meanwhile doesn't fire.
+
+**Daylight saving.** A time that doesn't happen on the night the clocks go forward (02:30 when 02:00 jumps to 03:00) fires once, at 03:30. A time that happens twice on the night they go back fires once, the first time.
+
+### What a scheduled run can do
+
+A scheduled run's token belongs to its agent user but works only for the run and only in the run's project:
+
+- it **reads** the project as a viewer: tickets, notes a viewer can see, the project, runs and chat;
+- it **posts** in the project's chat channels and ticket threads (and in workspace channels, like anyone);
+- it can't claim, report, comment on, change or tag tickets, start or stop runs, merge, change settings or schedules, create channels or create tokens.
+
+A job kind can grant its runs more, as named abilities (a skills review job, for example, could be allowed to propose skill changes); the schedule's `abilities` lists what its runs get. The token expires 10 minutes after the run's deadline and is revoked when the run ends.
+
+The run's brief has the schedule's instructions, the project's description, working agreement and skills, what the run may do and how to finish. It runs in a scratch folder in the sandbox, without the repository. The Factory's runner panel shows the next scheduled run, and **Runs** marks scheduled runs (filter: *Scheduled*).
+
+For developers adding a built-in job kind: register it in `src/runs/jobs.ts` with `registerJobKind` (its name, whether it needs a prompt, the abilities its token gets, and a `context` function that builds the brief, usually by wrapping `scheduledPack`). Check an ability where its action is handled with `runAbility(actor, name)`.
 
 ## Never-touch paths
 
@@ -111,7 +156,7 @@ Each run gets its own Docker container from the `dragonfly-sandbox` image (Node 
 
 The allowlist is the Dragonfly server, `github.com`, `api.anthropic.com` and `registry.npmjs.org`, plus the runner's `--egress` hosts and the project's `egress` setting.
 
-The **run token** belongs to the pool user but works only for this run: it sees only the run's project (with at most the developer role), can claim only the run's ticket, and can't merge, create tokens, change settings or start runs. It expires 10 minutes after the run's deadline and is revoked when the run ends. An assigner run's token is capped at the updater role and may start and stop runs.
+The **run token** belongs to the pool user but works only for this run: it sees only the run's project (with at most the developer role), can claim only the run's ticket, and can't merge, create tokens, change settings or start runs. It expires 10 minutes after the run's deadline and is revoked when the run ends. An assigner run's token is capped at the updater role and may start and stop runs. A [scheduled run's](#what-a-scheduled-run-can-do) token is capped at viewer and may post in the project's chat.
 
 ## Set up a runner
 
@@ -202,5 +247,5 @@ A stopped or restarted runner stops its live runs and reports them; one that cra
 | | |
 |---|---|
 | MCP | `start_run` (with `reason`), `stop_run`, `list_runs`, `get_run`, `eligible_issues` ([MCP tools](agents/mcp.md)) |
-| CLI | `dfly runs`, `dfly run start/stop/show/log/eligible`, `dfly runner`, `dfly runner pause/resume/status` ([CLI](reference/cli.md)) |
+| CLI | `dfly runs`, `dfly run start/stop/show/log/eligible`, `dfly runs schedules`, `dfly runner`, `dfly runner pause/resume/status` ([CLI](reference/cli.md)) |
 | REST | [Agent runs](reference/api.md#agent-runs) |
