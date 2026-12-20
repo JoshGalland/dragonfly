@@ -10,6 +10,7 @@ import { ago, dateTime, plural } from '../lib/format';
 import { can, now, store, toast } from '../lib/store';
 import { safe } from '../lib/resource';
 import { Markdown } from '../components/Markdown';
+import { ProposedChanges } from '../components/proposals/ProposalBits';
 import { Button, EmptyState, ErrorBox, Field, Group, Input, PageHeader, Segmented, Select, Skeleton, TextArea, cx } from '../components/ui';
 
 /** Where I may create skills: "" for global (administrators), or project keys I manage. */
@@ -118,6 +119,7 @@ export function Skills() {
         <Show when={data.error}>
           <ErrorBox error={data.error} />
         </Show>
+        <ProposedChanges />
         <Show when={data()} fallback={<Show when={!data.error}><Skeleton rows={3} /></Show>}>
           <Show
             when={skills().length}
@@ -331,6 +333,7 @@ export function SkillView() {
               <Show when={s().archived}>
                 <p class="rounded-2xl bg-fill px-4 py-3 text-[15px] text-ink-2">Archived: agents no longer get this skill. Nothing is deleted; it can be restored.</p>
               </Show>
+              <ProposedChanges skill={s().id} />
               <Group title="Description">
                 <p class="px-4 py-3 text-[15px]">{s().description}</p>
               </Group>
@@ -380,6 +383,13 @@ export function SkillView() {
                             {r.always_load ? ' · always load' : ''}
                             {r.audience?.length ? ` · for ${r.audience.join(', ')}` : ''}
                             {r.files?.length ? ` · ${plural(r.files.length, 'file')}` : ''}
+                            <Show when={r.proposal}>
+                              {' · '}
+                              <A href={`/skills/proposals/${r.proposal!.id}`} class="text-accent-text hover:underline">
+                                from proposal #{r.proposal!.id}
+                                {r.proposal!.proposed_by ? ` by ${r.proposal!.proposed_by}` : ''}
+                              </A>
+                            </Show>
                           </summary>
                           <p class="mt-2 text-sm text-ink-2">{r.description}</p>
                           <pre class="mt-2 max-h-80 overflow-auto rounded-xl bg-fill p-3 text-[13px] whitespace-pre-wrap">{r.body}</pre>

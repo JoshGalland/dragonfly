@@ -8,6 +8,7 @@ import { runReasonText, runStateText } from '../lib/runs';
 import { now, store } from '../lib/store';
 import { waiting } from '../lib/waiting';
 import { AskControls, AskQuestion } from '../components/AskCard';
+import { ProposalRow } from '../components/proposals/ProposalBits';
 import { EmptyState, ErrorBox, Group, PageHeader, Skeleton, cx } from '../components/ui';
 
 /** Rows a group shows before "Show all": keeps a long list (80 rows on a phone) scannable. */
@@ -160,7 +161,7 @@ export function WaitingPage() {
                   <EmptyState
                     icon={<Inbox class="size-7" aria-hidden="true" />}
                     title="Nothing is waiting on you"
-                    body="Questions agents ask you, sign-offs you can approve, questions on tickets you reported or handle, tickets in feedback tagged owner-<your username>, hands-on tests (needs-hands, needs-human) and reviews in projects you manage, agent runs that need a person, and @mentions show up here."
+                    body="Questions agents ask you, sign-offs and skill changes you can approve, questions on tickets you reported or handle, tickets in feedback tagged owner-<your username>, hands-on tests (needs-hands, needs-human) and reviews in projects you manage, agent runs that need a person, and @mentions show up here."
                   />
                 </Group>
               }
@@ -288,6 +289,11 @@ export function WaitingPage() {
                       />
                     )}
                   </For>
+                </Group>
+              </Show>
+              <Show when={d().skill_proposals?.length}>
+                <Group title="Skill changes" footer="Proposed changes to skills you may write, from people, agents or the nightly curator. Nothing changes until you approve; agents can't decide.">
+                  <For each={d().skill_proposals ?? []}>{(p) => <ProposalRow p={p} />}</For>
                 </Group>
               </Show>
               <Show when={d().mentions.length}>

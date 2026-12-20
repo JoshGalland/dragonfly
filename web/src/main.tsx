@@ -20,6 +20,7 @@ import { Chat } from './pages/Chat';
 import { SkillNew, SkillView, Skills } from './pages/Skills';
 import { NotFound } from './pages/NotFound';
 import { WaitingPage } from './pages/Waiting';
+import { SkillProposalView } from './pages/SkillProposal';
 import { Git } from './pages/Git';
 import { GitChange } from './pages/GitChange';
 import { GitAdmin } from './pages/GitAdmin';
@@ -90,6 +91,7 @@ function App() {
       <Route path="/skills" component={Skills} />
       <Route path="/skills/new" component={SkillNew} />
       <Route path="/skills/:id" component={SkillView} />
+      <Route path="/skills/proposals/:id" component={SkillProposalView} />
       <Route path="/activity" component={ActivityFeed} />
       <Route path="/waiting" component={WaitingPage} />
       <Route path="/account" component={Account} />

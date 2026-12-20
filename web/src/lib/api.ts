@@ -194,8 +194,24 @@ export interface Waiting {
   mentions: WaitingMention[];
   /** Failed agent runs that need a person (0.15.0). */
   runs?: WaitingRun[];
-  counts: { asks?: number; signoffs: number; feedback: number; reviews: number; mentions: number; runs?: number };
+  /** Skill change proposals you may decide (DF-45). */
+  skill_proposals?: WaitingProposal[];
+  counts: { asks?: number; signoffs: number; feedback: number; reviews: number; mentions: number; runs?: number; skill_proposals?: number };
   total: number;
+}
+export interface WaitingProposal {
+  id: number;
+  kind: 'create' | 'edit' | 'archive' | 'merge';
+  name: string;
+  scope: 'global' | 'project';
+  project: string | null;
+  proposed_by: string;
+  proposed_at: string;
+  /** Clamped to 280 characters. */
+  reason: string;
+  evidence: string[];
+  stale: boolean;
+  from_run: { id: number; schedule: { id: number; name: string } | null } | null;
 }
 export interface WaitingRun {
   key: string;
@@ -442,6 +458,8 @@ export interface SkillRevision {
   files: SkillFileInfo[];
   edited_by: string;
   edited_at: string;
+  /** Made by approving a skill change proposal. */
+  proposal?: { id: number; proposed_by: string | null } | null;
 }
 /** Member function names: lowercase letters, digits and hyphens, at most 32. */
 export const FUNCTION_NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -1108,6 +1126,17 @@ export interface JobKindInfo {
   description: string;
   needs_prompt: boolean;
   abilities: string[];
+  /** Settings it reads from the schedule's options (e.g. the curator's window_hours). */
+  options?: JobOptionInfo[];
+}
+export interface JobOptionInfo {
+  key: string;
+  label: string;
+  hint: string;
+  type: 'integer';
+  default: number;
+  min: number;
+  max: number;
 }
 export interface ProjectSchedules {
   project: string;
@@ -1130,6 +1159,7 @@ export interface ScheduleInput {
   adapter?: string | null;
   model?: string | null;
   max_minutes?: number | null;
+  options?: Record<string, unknown>;
 }
 
 /** Scheduled run calls (src/http.ts, tag runs). */

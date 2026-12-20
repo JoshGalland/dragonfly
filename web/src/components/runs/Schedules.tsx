@@ -188,6 +188,8 @@ interface Draft {
   agent: string;
   minutes: string;
   enabled: boolean;
+  /** The job kind's options (e.g. the curator's window_hours), as typed. */
+  options: Record<string, string>;
 }
 
 function ScheduleForm(props: { d: ProjectSchedules; schedule?: Schedule; onCancel: () => void; onSaved: (s: Schedule) => void }) {
@@ -202,6 +204,7 @@ function ScheduleForm(props: { d: ProjectSchedules; schedule?: Schedule; onCance
     agent: cur?.agent ?? '',
     minutes: cur?.max_minutes == null ? '' : String(cur.max_minutes),
     enabled: cur?.enabled ?? true,
+    options: Object.fromEntries(Object.entries(cur?.options ?? {}).map(([k, v]) => [k, v == null ? '' : String(v)])),
   });
   const [busy, setBusy] = createSignal<string | null>(null);
   const [error, setError] = createSignal<unknown>(null);
@@ -212,7 +215,16 @@ function ScheduleForm(props: { d: ProjectSchedules; schedule?: Schedule; onCance
     const d = draft();
     const minutes = d.minutes.trim() ? Number(d.minutes) : null;
     if (minutes !== null && !Number.isInteger(minutes)) throw new Error('Minutes must be a whole number, or blank for the project’s limit');
+    const options: Record<string, unknown> = {};
+    for (const o of kind()?.options ?? []) {
+      const v = (d.options[o.key] ?? '').trim();
+      if (!v) continue;
+      const n = Number(v);
+      if (!Number.isInteger(n)) throw new Error(`${o.label} must be a whole number`);
+      options[o.key] = n;
+    }
     return {
+      options,
       name: d.name.trim(), kind: d.kind, prompt: d.prompt, time: d.time, time_zone: d.time_zone.trim(), days: WEEKDAYS.filter((x) => d.days.includes(x)),
       agent: d.agent.trim() || null, max_minutes: minutes, enabled: d.enabled,
     };
@@ -265,6 +277,23 @@ function ScheduleForm(props: { d: ProjectSchedules; schedule?: Schedule; onCance
             class="min-h-28 font-mono text-[14px]"
           />
         </Field>
+      </Show>
+      <Show when={kind()?.options?.length}>
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <For each={kind()!.options!}>
+            {(o) => (
+              <Field label={o.label} id={id(`opt-${o.key}`)} hint={`${o.hint}. Blank: ${o.default}.`}>
+                <Input
+                  id={id(`opt-${o.key}`)}
+                  inputmode="numeric"
+                  value={draft().options[o.key] ?? ''}
+                  placeholder={String(o.default)}
+                  onInput={(e) => set('options', { ...draft().options, [o.key]: e.currentTarget.value })}
+                />
+              </Field>
+            )}
+          </For>
+        </div>
       </Show>
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Field label="Time of day" id={id('time')}>
