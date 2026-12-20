@@ -108,9 +108,10 @@ Turning a schedule back on, or changing its time, days or time zone, starts it a
 
 A scheduled run's token belongs to its agent user but works only for the run and only in the run's project:
 
-- it **reads** the project as a viewer: tickets, notes a viewer can see, the project, runs and chat;
+- it **reads** the project as a viewer: tickets, notes a viewer can see, the project, runs and chat, and it can get read-only git credentials to clone the project's repositories;
 - it **posts** in the project's chat channels and ticket threads (and in workspace channels, like anyone);
-- it can't claim, report, comment on, change or tag tickets, start or stop runs, merge, change settings or schedules, create channels or create tokens.
+- it can do the small things any viewer can for themselves: watch a ticket, react to and mark chat messages read, save a search;
+- it can't claim, report, comment on, change or tag tickets, push, start or stop runs, merge, change settings or schedules, create channels or create tokens.
 
 A job kind can grant its runs more, as named abilities (a skills review job, for example, could be allowed to propose skill changes); the schedule's `abilities` lists what its runs get. The token expires 10 minutes after the run's deadline and is revoked when the run ends.
 
