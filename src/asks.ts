@@ -1,4 +1,4 @@
-// Asks (0.17.0): one question from someone (usually an agent) to one person, on a ticket. Asking moves the ticket to
+// Asks (0.18.0): one question from someone (usually an agent) to one person, on a ticket. Asking moves the ticket to
 // feedback (remembering where it was), releases the asker's claim and tells the person in the ticket's chat thread.
 // The person answers (a note on the ticket, and the ticket goes back), snoozes it ("not now"), or sends it back
 // ("not mine"); the asker or a manager can withdraw it. At most one open ask per ticket. Nothing is deleted.
@@ -40,7 +40,7 @@ export interface AskDto {
   /** Why it was withdrawn or declined. */
   reason: string;
   snoozed_until: string | null;
-  /** Made by the 0.17.0 migration from a feedback ticket's owner-/needs-hands tags. */
+  /** Made by the 0.18.0 migration from a feedback ticket's owner-/needs-hands tags. */
   migrated: boolean;
   /** What you may do with it. */
   can_answer: boolean;

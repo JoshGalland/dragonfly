@@ -401,9 +401,9 @@ describe('migration 24', () => {
     const messages = (db.prepare('SELECT count(*) AS n FROM chat_messages').get() as any).n;
     const events = (db.prepare('SELECT count(*) AS n FROM events').get() as any).n;
 
-    db.exec(UNDO_0170 + 'PRAGMA user_version = 23;');
+    db.exec(UNDO_0170 + 'PRAGMA user_version = 25;');
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(24);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(26);
 
     const asks = db
       .prepare(

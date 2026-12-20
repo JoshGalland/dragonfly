@@ -90,7 +90,7 @@ export const DONE_RULES = ['tests_verified', 'commit_recorded', 'reviewed', 'doc
 export type DoneRule = (typeof DONE_RULES)[number];
 export const SIGNOFF_VERDICTS = ['approve', 'decline'] as const;
 /**
- * Asks (0.17.0): one question from someone (usually an agent) to one person, on a ticket. decision: choose or approve;
+ * Asks (0.18.0): one question from someone (usually an agent) to one person, on a ticket. decision: choose or approve;
  * hands: a physical test or action; account: sign up, pay or buy; info: tell me something.
  */
 export const ASK_KINDS = ['decision', 'hands', 'account', 'info'] as const;

@@ -889,7 +889,7 @@ const MIGRATIONS: string[] = [
   CREATE INDEX runs_schedule ON runs (schedule_id, id) WHERE schedule_id IS NOT NULL;
   CREATE UNIQUE INDEX runs_one_scheduled ON runs (schedule_id) WHERE state IN ('queued','starting','running') AND schedule_id IS NOT NULL;
   `,
-  // 0.17.0 asks: one question to one person on a ticket (src/asks.ts), and @mentions in ticket notes. At most one open
+  // 0.18.0 asks: one question to one person on a ticket (src/asks.ts), and @mentions in ticket notes. At most one open
   // ask per ticket. prev_status is where the ticket goes back to when the ask is answered, withdrawn or declined.
   // Existing tickets in feedback become asks, so Waiting on you shows them the new way (the tags stay, untouched):
   //   1. tagged owner-<username> for an enabled human user: an ask to that user (the earliest such tag); kind account

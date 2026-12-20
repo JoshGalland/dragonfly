@@ -88,7 +88,7 @@ A ticket's open ask is `ask` on `GET /issues/{ref}`, and earlier ones are in `as
 | `withdrawn_by`, `withdrawn_at` | Who withdrew it, and when |
 | `reason` | Why it was withdrawn or declined |
 | `snoozed_until` | Hidden from the person's Waiting on you until then (still open) |
-| `migrated` | Made from a tagged `feedback` ticket when upgrading to 0.17.0 |
+| `migrated` | Made from a tagged `feedback` ticket when upgrading to 0.18.0 |
 | `can_answer`, `can_withdraw`, `can_snooze` | What you may do with it |
 
 ## Notes

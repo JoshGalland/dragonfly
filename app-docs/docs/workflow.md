@@ -170,7 +170,7 @@ In one step, the ticket moves to `feedback` (its status is remembered as `prev_s
 
 **Tags still work.** Tickets in `feedback` with no open ask still show in Waiting on you by their tags: `owner-<username>` for that person, and `needs-hands` or `needs-human` for the people who manage the project. A ticket with an open ask shows only as an ask, to the person asked.
 
-**Tickets that were already waiting.** Upgrading to 0.17.0 turned tagged `feedback` tickets into asks, without changing the tickets or their tags and without posting any messages:
+**Tickets that were already waiting.** Upgrading to 0.18.0 turned tagged `feedback` tickets into asks, without changing the tickets or their tags and without posting any messages:
 
 1. A ticket tagged `owner-<username>` for a person got an ask to them (the earliest such tag, if there were several): kind `account` when it was also tagged `business`, else `decision`.
 2. Then a ticket tagged `needs-hands` or `needs-human` got a `hands` ask to the one person who manages its project: the people with the manager role on the project itself, or, if there are none, the administrators. It was skipped when there wasn't exactly one.

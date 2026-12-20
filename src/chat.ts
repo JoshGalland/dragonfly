@@ -693,7 +693,7 @@ export class ChatService {
       if (ch.kind === 'dm' && dto.unread > 0) unreadDms.push(dto);
     }
     unreadDms.sort((a, b) => (b.last_message_id ?? 0) - (a.last_message_id ?? 0));
-    // @mentions in ticket notes (0.17.0) come separately, each with the ticket and note id; cleared with POST /mentions/read.
+    // @mentions in ticket notes (0.18.0) come separately, each with the ticket and note id; cleared with POST /mentions/read.
     const noteMentions = this.svc.asks.noteMentions(actor, { unreadOnly: false, limit: q.limit });
     return { mentions, note_mentions: noteMentions, unread_note_mentions: this.svc.asks.noteMentions(actor, { unreadOnly: true, limit: 1000 }).length, unread_dms: unreadDms, total_unread: total };
   }

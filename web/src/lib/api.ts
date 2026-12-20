@@ -83,7 +83,7 @@ export interface Issue {
   done: DoneState;
   /** Whether a person must approve before an agent resolves or closes it, and where that stands. */
   signoff: SignoffState;
-  /** The person an open ask on it waits on (0.17.0). */
+  /** The person an open ask on it waits on (0.18.0). */
   waiting_on?: string | null;
   allowed_transitions: Status[];
   created_at: string;
@@ -119,7 +119,7 @@ export interface SignoffState {
 }
 export const ASK_KINDS = ['decision', 'account', 'hands', 'info'] as const;
 export type AskKind = (typeof ASK_KINDS)[number];
-/** One question from someone (usually an agent) to one person, on a ticket (0.17.0). */
+/** One question from someone (usually an agent) to one person, on a ticket (0.18.0). */
 export interface Ask {
   id: number;
   issue: string;
