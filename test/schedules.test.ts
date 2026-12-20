@@ -46,11 +46,11 @@ async function world(opts: { settings?: Record<string, unknown> } = {}) {
 describe('migration 24', () => {
   it('adds schedules, their slots and runs.schedule_id to an existing database', async () => {
     const { db } = await setup();
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(24);
-    db.exec(UNDO_SCHEDULES + 'PRAGMA user_version = 23;');
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(25);
+    db.exec(UNDO_SCHEDULES + 'PRAGMA user_version = 24;');
     expect(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name IN ('run_schedules','run_schedule_slots')").get()).toEqual({ n: 0 });
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(24);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(25);
     expect(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name IN ('run_schedules','run_schedule_slots','runs_schedule','runs_one_scheduled')").get()).toEqual({ n: 4 });
     expect(db.prepare("SELECT count(*) AS n FROM pragma_table_info('runs') WHERE name = 'schedule_id'").get()).toEqual({ n: 1 });
   });
@@ -278,7 +278,7 @@ describe('a scheduled run', () => {
     const job = await w.lease();
     expect(job.run.agent).toBe('run-1'); // from the pool (a developer), capped to viewer for this run
     const as = w.client(job.token);
-    expect((await as('GET', '/me')).body.projects).toEqual([{ key: 'YT', role: 'viewer' }]);
+    expect((await as('GET', '/me')).body.projects).toEqual([{ key: 'YT', role: 'viewer', functions: [] }]);
     expect((await as('GET', `/issues/${key}`)).status).toBe(200);
     expect((await as('GET', '/issues?project=YT')).status).toBe(200);
     expect((await as('GET', `/issues/${otKey}`)).status).toBe(404);

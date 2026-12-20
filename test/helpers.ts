@@ -40,18 +40,19 @@ export async function setup(opts: Partial<AppOptions> = {}) {
   return { app, db, clock, svc, admin, asAdmin, client, member, filesDir };
 }
 
-/** SQL that undoes the skills-by-function migration (DF-42: member functions, skill audience, briefs, files, usage). */
-export const UNDO_SKILL_FUNCTIONS =
-  'DROP INDEX skill_usage_skill; DROP TABLE skill_usage; DROP TABLE skill_revision_files; DROP TABLE skill_blobs; ' +
-  'ALTER TABLE skill_revisions DROP COLUMN always_load; ALTER TABLE skill_revisions DROP COLUMN audience; ' +
-  'ALTER TABLE skills DROP COLUMN always_load; ALTER TABLE skills DROP COLUMN audience; ALTER TABLE memberships DROP COLUMN functions; ';
-
 /** SQL that undoes the DF-44 migration (scheduled runs). */
 export const UNDO_SCHEDULES =
   'DROP INDEX runs_one_scheduled; DROP INDEX runs_schedule; ALTER TABLE runs DROP COLUMN schedule_id; DROP TABLE run_schedule_slots; DROP TABLE run_schedules; ';
 
+/** SQL that undoes the skills-by-function migration and the later ones (DF-42: member functions, skill audience, briefs, files, usage). */
+export const UNDO_SKILL_FUNCTIONS =
+  UNDO_SCHEDULES +
+  'DROP INDEX skill_usage_skill; DROP TABLE skill_usage; DROP TABLE skill_revision_files; DROP TABLE skill_blobs; ' +
+  'ALTER TABLE skill_revisions DROP COLUMN always_load; ALTER TABLE skill_revisions DROP COLUMN audience; ' +
+  'ALTER TABLE skills DROP COLUMN always_load; ALTER TABLE skills DROP COLUMN audience; ALTER TABLE memberships DROP COLUMN functions; ';
+
 /** SQL that undoes the 0.16.0 migration (ticket types), and the later ones. */
-export const UNDO_0160 = UNDO_SCHEDULES + UNDO_SKILL_FUNCTIONS + 'DROP INDEX issues_type; ALTER TABLE issues DROP COLUMN type; ';
+export const UNDO_0160 = UNDO_SKILL_FUNCTIONS + 'DROP INDEX issues_type; ALTER TABLE issues DROP COLUMN type; ';
 
 /** SQL that undoes the 0.15.0 migration (agent runs: runners, runs, run tokens, runner settings), and the later ones. */
 export const UNDO_0150 =
