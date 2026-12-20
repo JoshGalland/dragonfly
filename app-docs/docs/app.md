@@ -106,10 +106,12 @@ What needs you, in one list, with a count next to **Waiting on you** in the side
 
 - **Sign-offs**: tickets an agent asked you to approve (if you manage the project).
 - **Questions**: tickets in `feedback` that you reported or handle.
+- **Decisions and accounts**: tickets in `feedback` tagged `owner-<your username>`, such as a choice, an account or a purchase only you can make.
+- **Hands-on tests**: tickets in `feedback` tagged `needs-hands` or `needs-human` in projects you manage: a person has to try something for real.
 - **Reviews**: work waiting for review in projects you manage, done by someone else.
 - **Mentions**: chat messages that mention you and you haven't read.
 
-Each row opens the ticket or the message. It only shows what you can see, and refreshes every minute while the tab is open.
+A ticket shows once, in the first of these groups that fits. Each row opens the ticket or the message. It only shows what you can see, and refreshes every minute while the tab is open.
 
 ## Activity
 

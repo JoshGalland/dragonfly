@@ -57,7 +57,7 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
               --override: a person who manages the project resolves although Definition of Done rules fail (recorded)
   dfly signoff YT-12 [--note "what to check"] [--close]     ask a person to approve resolving (or closing) the ticket
   dfly approve-signoff YT-12 [--note ..] | dfly decline-signoff YT-12 --note "why"   (people who manage the project)
-  dfly waiting [--project YT]   what waits on you: sign-offs, feedback questions, reviews, unread mentions
+  dfly waiting [--project YT]   what waits on you: sign-offs, feedback questions and tickets tagged for you, reviews, unread mentions
   dfly link YT-12 duplicate_of YT-3
   dfly test YT-12 --name "drops call after 30s keepalive" --result pass|fail|skipped [--kind unit|integration|e2e|manual]
               [--location path] [--command "npm test"] [--commit SHA] [--env ..] [--output-file log.txt] [--key ..]

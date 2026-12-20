@@ -372,6 +372,52 @@ describe('waiting on you', () => {
     await mgr('POST', '/issues/YT-1/signoff/decide', { verdict: 'approve' });
     expect((await mgr('GET', '/waiting')).body.signoffs).toEqual([]);
   });
+
+  it('lists feedback tickets tagged owner-<username>, and needs-hands / needs-human for managers, each once with a reason', async () => {
+    const { asAdmin, member } = await setup();
+    await asAdmin('POST', '/projects', { key: 'SEC', name: 'Secret' });
+    const bot = await member('bot', 'developer');
+    await asAdmin('PUT', '/projects/SEC/members', { username: 'bot', role: 'developer' });
+    const mgr = await member('mgr', 'manager', 'human');
+    const dev = await member('dev', 'developer', 'human');
+    const feedback = async (as: any, summary: string, tags: string[], project = 'YT') => {
+      const key = (await as('POST', '/issues', { project, summary, tags })).body.issue.key;
+      await asAdmin('POST', `/issues/${key}/transition`, { status: 'feedback' });
+      return key;
+    };
+
+    await feedback(bot, 'Pick a plan for the account', ['owner-Dev']); // YT-1: owner tag, any case
+    await feedback(bot, 'Plug in the test phone', ['needs-hands']); // YT-2
+    await feedback(bot, 'Try it on a real printer', ['needs-human', 'printing']); // YT-3
+    await feedback(mgr, 'Mine, and tagged twice', ['needs-hands', 'owner-mgr']); // YT-4: reporter wins, listed once
+    await feedback(bot, 'Buy a domain', ['owner-mgr']); // YT-5
+    await bot('POST', '/issues', { project: 'YT', summary: 'Not in feedback', tags: ['owner-mgr', 'needs-hands'] }); // YT-6
+    await feedback(bot, 'Hidden from dev', ['owner-dev', 'needs-hands'], 'SEC'); // SEC-1
+
+    const d = (await dev('GET', '/waiting')).body;
+    expect(d.feedback.map((f: any) => [f.key, f.as])).toEqual([['YT-1', 'owner']]); // a developer gets no needs-hands
+    expect(d.feedback[0].tags).toEqual(['owner-dev']);
+    expect(d.counts.feedback).toBe(1);
+    expect(d.total).toBe(1);
+
+    const m = (await mgr('GET', '/waiting')).body;
+    expect(m.feedback.map((f: any) => [f.key, f.as])).toEqual([
+      ['YT-2', 'hands'],
+      ['YT-3', 'hands'],
+      ['YT-4', 'reporter'],
+      ['YT-5', 'owner'],
+    ]);
+    expect(m.feedback[1].tags).toEqual(['needs-human', 'printing']);
+    expect(m.counts.feedback).toBe(4);
+    expect(m.total).toBe(m.counts.signoffs + m.counts.feedback + m.counts.reviews + m.counts.mentions + m.counts.runs);
+
+    // The admin manages every project, so SEC-1's needs-hands shows; it is not tagged for them.
+    const a = (await asAdmin('GET', '/waiting')).body;
+    expect(a.feedback.map((f: any) => f.key)).toEqual(['YT-2', 'YT-3', 'YT-4', 'SEC-1']);
+    // The handler rule still comes first.
+    await asAdmin('PATCH', '/issues/YT-5', { handler: 'mgr' });
+    expect((await mgr('GET', '/waiting')).body.feedback.find((f: any) => f.key === 'YT-5').as).toBe('handler');
+  });
 });
 
 describe('quality gates over MCP', () => {

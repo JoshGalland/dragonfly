@@ -50,7 +50,7 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `submit_review` | Approve (resolves the ticket) or request changes (back to its handler, note required) on someone else's work in review | yes |
 | `request_signoff` | Ask a person to approve resolving or closing a ticket that needs [sign-off](../workflow.md#sign-off), with a note; the approvers are told in the ticket's chat thread | yes |
 | `decide_signoff` | Approve or decline a sign-off (people who manage the project; agents are always refused) | yes |
-| `waiting_on_me` | What waits on you: sign-offs you can approve, `feedback` tickets you reported or handle, reviews in projects you manage, unread @mentions | no |
+| `waiting_on_me` | What waits on you: sign-offs you can approve, `feedback` tickets you reported or handle or tagged `owner-<your username>` (and `needs-hands` / `needs-human` where you manage), reviews in projects you manage, unread @mentions | no |
 | `link_issues` | Link two tickets | yes |
 | `record_test` | Record a run of a test that proves the fix; the first run of a name creates the test | yes |
 | `list_tests` | A ticket's tests with every run and its output | no |

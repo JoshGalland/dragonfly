@@ -2073,7 +2073,8 @@ export class Service {
 
   /**
    * What waits on the actor, across the projects they can see: sign-offs they can approve, issues in feedback they
-   * reported or handle, reviews they could do in projects they manage, and unread @mentions. Never anything they can't see.
+   * reported or handle or that are tagged for them (owner-<username>; needs-hands or needs-human where they manage),
+   * reviews they could do in projects they manage, and unread @mentions. Never anything they can't see.
    */
   waitingOnMe(actor: Actor, q: In<typeof S.WaitingQuery>) {
     this.need(actor, 'read');
@@ -2094,17 +2095,32 @@ export class Service {
         .all(...canApprove, q.limit) as Row[]
     ).map((r) => ({ ...brief(r), signoff_id: r.signoff_id as number, action: r.action as string, note: r.note as string, requested_by: r.requested_by as string, requested_at: r.requested_at as string }));
 
+    // Feedback tickets wait on a person when they reported or handle it, when it is tagged owner-<username> (a decision,
+    // account or purchase for them), and, for managers, when it is tagged needs-hands or needs-human (someone must do
+    // something physical). One row per ticket; `as` names the first rule that matched, in that order.
+    const managed = ids.filter((id) => (roles.get(id) ?? 0) >= ROLES.manager);
+    const hasTag = (names: string) => `EXISTS (SELECT 1 FROM issue_tags it JOIN tags t ON t.id = it.tag_id WHERE it.issue_id = i.id AND t.name IN (${names}))`;
+    const ownerTag = `owner-${actor.username}`;
     const feedback = (
       this.db
         .prepare(
-          `SELECT i.id, i.number, i.summary, i.status, i.reporter_id, i.handler_id, COALESCE(i.status_changed_at, i.created_at) AS since, p.key AS project_key
+          `SELECT i.id, i.number, i.summary, i.status, i.reporter_id, i.handler_id, COALESCE(i.status_changed_at, i.created_at) AS since, p.key AS project_key,
+             ${hasTag('?')} AS owner_tag,
+             (SELECT json_group_array(t.name) FROM issue_tags it JOIN tags t ON t.id = it.tag_id WHERE it.issue_id = i.id) AS tags_json
            FROM issues i JOIN projects p ON p.id = i.project_id
-           WHERE i.status = 'feedback' AND i.project_id IN (${marks(ids)}) AND (i.reporter_id = ? OR i.handler_id = ?) ORDER BY since LIMIT ?`,
+           WHERE i.status = 'feedback' AND i.project_id IN (${marks(ids)})
+             AND (i.reporter_id = ? OR i.handler_id = ? OR ${hasTag('?')}
+               OR (i.project_id IN (${marks(managed)}) AND ${hasTag("'needs-hands','needs-human'")}))
+           ORDER BY since LIMIT ?`,
         )
-        .all(...ids, actor.id, actor.id, q.limit) as Row[]
-    ).map((r) => ({ ...brief(r), as: r.handler_id === actor.id ? ('handler' as const) : ('reporter' as const), since: r.since as string }));
+        .all(ownerTag, ...ids, actor.id, actor.id, ownerTag, ...managed, q.limit) as Row[]
+    ).map((r) => ({
+      ...brief(r),
+      as: r.handler_id === actor.id ? ('handler' as const) : r.reporter_id === actor.id ? ('reporter' as const) : r.owner_tag ? ('owner' as const) : ('hands' as const),
+      tags: (JSON.parse((r.tags_json as string) ?? '[]') as string[]).sort(),
+      since: r.since as string,
+    }));
 
-    const managed = ids.filter((id) => (roles.get(id) ?? 0) >= ROLES.manager);
     const reviews = (
       this.db
         .prepare(

@@ -117,7 +117,8 @@ export interface SignoffState {
 }
 export interface Waiting {
   signoffs: { key: string; project: string; summary: string; status: Status; signoff_id: number; action: string; note: string; requested_by: string; requested_at: string }[];
-  feedback: { key: string; project: string; summary: string; status: Status; as: 'reporter' | 'handler'; since: string }[];
+  /** Tickets in feedback: as says why (reporter or handler; owner = tagged owner-<you>; hands = needs-hands or needs-human, for managers). */
+  feedback: { key: string; project: string; summary: string; status: Status; as: 'reporter' | 'handler' | 'owner' | 'hands'; tags?: string[]; since: string }[];
   reviews: { key: string; project: string; summary: string; status: Status; note: string; requested_by: string; requested_at: string }[];
   mentions: { id: number; channel: string; parent_id: number | null; author: string; body: string; created_at: string }[];
   /** Failed agent runs that need a person (0.15.0). */

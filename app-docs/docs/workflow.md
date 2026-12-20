@@ -13,6 +13,8 @@
 | `resolved` | Fixed or otherwise dealt with; waiting to be closed |
 | `closed` | Done |
 
+A ticket in `feedback` shows in a person's [Waiting on you](app.md#waiting-on-you) when they reported it or handle it, when it is tagged `owner-<their username>` (a decision, an account or a purchase only they can make), and, for managers of its project, when it is tagged `needs-hands` or `needs-human` (someone has to try something for real). So an agent that needs a person moves the ticket to `feedback` and tags it: `owner-sam` for a decision only Sam can make, `needs-hands` for a hands-on test.
+
 Allowed moves:
 
 | From | To |

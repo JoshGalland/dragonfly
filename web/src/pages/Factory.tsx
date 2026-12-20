@@ -385,7 +385,9 @@ function Context(props: { s: FactoryState }) {
         {stat(c().total, 'in the queue')}
         {stat(c().ready, 'Ready', 'text-emerald-700 dark:text-emerald-300')}
         {stat(c().not_ready, 'not Ready')}
-        {stat(c().waiting_on_people, 'waiting on people', 'text-violet-700 dark:text-violet-300')}
+        <A href="/waiting" class="rounded hover:underline" title="Tickets in feedback wait on a person: see what waits on you">
+          {stat(c().waiting_on_people, 'waiting on people', 'text-violet-700 dark:text-violet-300')}
+        </A>
         {stat(c().blocked, 'blocked', 'text-rose-700 dark:text-rose-300')}
         <Show when={c().by_severity.length}>
           <span class="text-[12.5px] text-ink-3">· {c().by_severity.map((b) => `${b.count} ${b.severity}`).join(', ')}</span>

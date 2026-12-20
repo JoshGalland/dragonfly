@@ -1,10 +1,10 @@
 import { For, Show, onMount, type JSX } from 'solid-js';
 import { A } from '@solidjs/router';
-import { AtSign, Bot, ChevronRight, CircleHelp, Inbox, ScanEye, ShieldCheck } from 'lucide-solid';
+import { AtSign, Bot, ChevronRight, CircleHelp, Hand, Inbox, KeyRound, ScanEye, ShieldCheck } from 'lucide-solid';
 import { messageLink } from '../lib/chat';
 import { ago, dateTime, plural } from '../lib/format';
 import { runReasonText, runStateText } from '../lib/runs';
-import { now } from '../lib/store';
+import { now, store } from '../lib/store';
 import { waiting } from '../lib/waiting';
 import { EmptyState, ErrorBox, Group, PageHeader, Skeleton } from '../components/ui';
 
@@ -35,6 +35,11 @@ const key = (k: string) => <span class="font-mono text-ink-3">{k}</span>;
 export function WaitingPage() {
   onMount(() => void waiting.refresh());
   const w = () => waiting.data();
+  const me = () => store.me()?.username ?? 'you';
+  const fb = () => w()?.feedback ?? [];
+  const questions = () => fb().filter((f) => f.as === 'handler' || f.as === 'reporter');
+  const decisions = () => fb().filter((f) => f.as === 'owner');
+  const hands = () => fb().filter((f) => f.as === 'hands');
   return (
     <div class="animate-page">
       <PageHeader title="Waiting on you" subtitle={w() ? (w()!.total ? plural(w()!.total, 'item') : 'Nothing right now') : ' '} />
@@ -51,7 +56,7 @@ export function WaitingPage() {
                   <EmptyState
                     icon={<Inbox class="size-7" aria-hidden="true" />}
                     title="Nothing is waiting on you"
-                    body="Sign-offs you can approve, questions on tickets you reported or handle, reviews in projects you manage, agent runs that need a person, and @mentions show up here."
+                    body="Sign-offs you can approve, questions on tickets you reported or handle, tickets in feedback tagged owner-<your username>, hands-on tests (needs-hands, needs-human) and reviews in projects you manage, agent runs that need a person, and @mentions show up here."
                   />
                 </Group>
               }
@@ -72,15 +77,45 @@ export function WaitingPage() {
                   </For>
                 </Group>
               </Show>
-              <Show when={d().feedback.length}>
-                <Group title="Questions" footer="Tickets in feedback: waiting for an answer from you.">
-                  <For each={d().feedback}>
+              <Show when={questions().length}>
+                <Group title="Questions" footer="Tickets in feedback that you reported or handle: waiting for an answer from you.">
+                  <For each={questions()}>
                     {(f) => (
                       <Item
                         href={`/issues/${f.key}`}
                         icon={<CircleHelp class="size-4.5" />}
                         title={<>{key(f.key)} {f.summary}</>}
                         meta={f.as === 'handler' ? 'You handle it' : 'You reported it'}
+                        at={f.since}
+                      />
+                    )}
+                  </For>
+                </Group>
+              </Show>
+              <Show when={decisions().length}>
+                <Group title="Decisions and accounts" footer={`Tickets in feedback tagged owner-${me()}: a decision, an account or a purchase only you can make.`}>
+                  <For each={decisions()}>
+                    {(f) => (
+                      <Item
+                        href={`/issues/${f.key}`}
+                        icon={<KeyRound class="size-4.5" />}
+                        title={<>{key(f.key)} {f.summary}</>}
+                        meta={`Tagged owner-${me()}`}
+                        at={f.since}
+                      />
+                    )}
+                  </For>
+                </Group>
+              </Show>
+              <Show when={hands().length}>
+                <Group title="Hands-on tests" footer="Tickets in feedback tagged needs-hands or needs-human in projects you manage: a person has to try something for real.">
+                  <For each={hands()}>
+                    {(f) => (
+                      <Item
+                        href={`/issues/${f.key}`}
+                        icon={<Hand class="size-4.5" />}
+                        title={<>{key(f.key)} {f.summary}</>}
+                        meta={`Tagged ${(f.tags ?? []).filter((t) => t === 'needs-hands' || t === 'needs-human').join(', ') || 'needs-hands'}`}
                         at={f.since}
                       />
                     )}

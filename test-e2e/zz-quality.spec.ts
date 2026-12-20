@@ -156,3 +156,33 @@ test('Waiting on you: sign-offs, questions and mentions, from the sidebar and fr
   expect(phone.problems).toEqual([]);
   await phone.ctx.close();
 });
+
+test('Waiting on you groups feedback tickets: questions, decisions tagged owner-<you>, and hands-on tests', async ({ browser }) => {
+  const { ctx, page, problems } = await signedIn(browser);
+  await project(page);
+  const agent = process.env.E2E_AGENT_TOKEN!;
+  const feedback = async (summary: string, tags: string[]) => {
+    const key = (await api(page, 'POST', '/issues', { project: 'QG', summary, tags }, agent)).body.issue.key as string;
+    await api(page, 'POST', `/issues/${key}/transition`, { status: 'feedback' }, agent);
+    return key;
+  };
+  const decision = await feedback('Choose a payment provider', ['owner-tester']);
+  const hands = await feedback('Scan the label with a real phone', ['needs-hands']);
+  const both = await feedback('Sign up for the SMS account and send a test', ['owner-tester', 'needs-human']);
+
+  await page.goto('/waiting');
+  const group = (name: string) => page.locator('section').filter({ has: page.getByRole('heading', { name, exact: true }) });
+  await expect(group('Decisions and accounts').getByRole('link', { name: new RegExp(`${decision} `) })).toContainText('Tagged owner-tester');
+  await expect(group('Hands-on tests').getByRole('link', { name: new RegExp(`${hands} `) })).toContainText('Tagged needs-hands');
+  // Several rules match: it shows once, under the owner tag.
+  await expect(page.getByRole('link', { name: new RegExp(`${both} `) })).toHaveCount(1);
+  await expect(group('Decisions and accounts').getByRole('link', { name: new RegExp(`${both} `) })).toBeVisible();
+  await expect(group('Questions').getByRole('link', { name: new RegExp(`${decision} `) })).toHaveCount(0);
+  // The sidebar count matches the page.
+  const w = (await api(page, 'GET', '/waiting')).body;
+  const nav = page.getByRole('navigation', { name: 'Main' }).filter({ visible: true });
+  await expect(nav.getByTestId('waiting-count')).toHaveText(w.total > 99 ? '99+' : String(w.total));
+  await page.screenshot({ path: `${SHOTS}/quality-waiting-groups.png`, fullPage: true });
+  expect(problems).toEqual([]);
+  await ctx.close();
+});

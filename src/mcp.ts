@@ -176,7 +176,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   );
   tool(
     'waiting_on_me',
-    'What waits on you, in one list: sign-offs you can approve, tickets in feedback you reported or handle, reviews waiting in projects you manage, and your unread @mentions in chat; counts per section and a total.',
+    'What waits on you, in one list: sign-offs you can approve, tickets in feedback you reported or handle or tagged owner-<your username> (as: reporter, handler, owner) and, in projects you manage, tagged needs-hands or needs-human (as: hands), reviews waiting in projects you manage, and your unread @mentions in chat; counts per section and a total. To put a ticket in a person\'s list, move it to feedback and tag it owner-<their username>, or needs-hands for a hands-on test.',
     S.WaitingQuery.partial().shape,
     true,
     (a) => call('GET', `/api/v1/waiting${qs(a)}`),

@@ -111,7 +111,7 @@ export const ROUTES: Route[] = [
   { method: 'POST', url: '/issues/:ref/links', tag: 'issues', summary: 'Link to another ticket', body: S.Link, status: 201, run: (s, c) => s.link(c.actor, c.params.ref!, c.body) },
   { method: 'PUT', url: '/issues/:ref/watch', tag: 'issues', summary: 'Start or stop watching a ticket', body: z.object({ watching: z.boolean() }), run: (s, c) => s.watch(c.actor, c.params.ref!, c.body.watching) },
   // feeds
-  { method: 'GET', url: '/waiting', tag: 'agents', summary: 'What waits on you: sign-offs you can approve, feedback tickets you reported or handle, reviews in projects you manage, unread @mentions', query: S.WaitingQuery, run: (s, c) => s.waitingOnMe(c.actor, c.query) },
+  { method: 'GET', url: '/waiting', tag: 'agents', summary: 'What waits on you: sign-offs you can approve, feedback tickets you reported or handle or tagged owner-<you> (needs-hands / needs-human where you manage), reviews in projects you manage, unread @mentions', query: S.WaitingQuery, run: (s, c) => s.waitingOnMe(c.actor, c.query) },
   { method: 'GET', url: '/events', tag: 'agents', summary: 'Event feed; poll with ?after=<next_after>, or read newest first with ?order=desc&before=<next_before>', query: S.EventsQuery, run: (s, c) => s.events(c.actor, c.query) },
   { method: 'GET', url: '/queries', tag: 'issues', summary: 'Your saved queries', run: (s, c) => ({ queries: s.listQueries(c.actor) }) },
   { method: 'PUT', url: '/queries/:name', tag: 'issues', summary: 'Save a named search query', body: S.SaveQuery, run: (s, c) => s.saveQuery(c.actor, c.params.name!, c.body.query) },

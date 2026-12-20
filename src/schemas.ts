@@ -265,7 +265,7 @@ export const DecideSignoff = z
 
 export const WaitingQuery = z.object({
   project: z.string().optional().describe('Only this project'),
-  limit: z.number().int().min(1).max(200).default(50).describe('Most items per section'),
+  limit: z.number().int().min(1).max(500).default(200).describe('Most items per section'),
 });
 
 export const Release = z.object({ note: text(50000).optional().describe('Handoff note for whoever picks it up next') });
