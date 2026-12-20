@@ -844,6 +844,8 @@ export class RunService {
         eligible: this.eligibleRows(p, s, 40),
         live: live.map((r) => ({ id: r.id, issue: r.issue_id ? `${p.key}-${(this.db.prepare('SELECT number FROM issues WHERE id = ?').get(r.issue_id) as Row).number}` : null, state: r.state, started_by: r.by ?? null })),
         slots: this.slots(p, s),
+        skills: this.svc.skills.summaryFor(agentActor, p.key),
+        briefs: this.svc.skills.briefsFor(agentActor, p.key),
       });
     } else {
       const issue = this.svc.getIssue(agentActor, key!);
@@ -855,6 +857,7 @@ export class RunService {
         issue, project, neverTouch: s.never_touch,
         earlierRuns: earlier.map((r) => ({ id: r.id, state: r.state, reason: r.reason ?? null, outcome: r.outcome ?? null, summary: r.summary ?? null, finished_at: r.finished_at ?? null })),
         repo: repo ? { full_name: repo.full_name, branch: issue.branch ?? null, default_branch: repo.default_branch } : null,
+        briefs: this.svc.skills.briefsFor(agentActor, p.key),
       });
     }
     this.db

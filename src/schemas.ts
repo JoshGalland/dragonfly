@@ -108,7 +108,25 @@ export const UpdateProject = z.object({
   github_default_branch: gitBranch.nullable().optional().describe('The branch releases come from; omit or null to use the repository\'s default branch'),
 });
 
-export const SetMember = z.object({ username, role: z.enum(ROLE_NAMES) });
+/** A member function: what someone does on a project (lead, web, ios...), separate from the permission role. */
+export const FUNCTION_NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
+export const FUNCTIONS_MAX = 8;
+const functionName = z.string().trim().toLowerCase().regex(FUNCTION_NAME, 'lowercase letters, digits and hyphens, e.g. "lead" or "web" (at most 32)');
+/** A list of functions, deduplicated and sorted. */
+const functionList = (max: number) =>
+  z
+    .array(functionName)
+    .max(max, `at most ${max} functions`)
+    .transform((l) => [...new Set(l)].sort());
+export const SetMember = z
+  .object({
+    username,
+    role: z.enum(ROLE_NAMES).optional().describe('Permission role; needed when adding someone new, optional when changing functions'),
+    functions: functionList(FUNCTIONS_MAX)
+      .optional()
+      .describe('What they do on this project, e.g. ["lead", "web"] (at most 8): skills whose audience names a function go to its members. Replaces the list; [] clears it'),
+  })
+  .refine((m) => m.role !== undefined || m.functions !== undefined, { message: 'give role, functions or both', path: ['role'] });
 export const AddCategory = z.object({ name });
 export const AddVersion = z.object({ name, description: text(5000).default(''), released: z.boolean().default(false) });
 export const UpdateVersion = z.object({ description: text(5000).optional(), released: z.boolean().optional() });
@@ -461,11 +479,44 @@ const skillDescription = z
   .refine((s) => !/[\r\n]/.test(s), 'one line: no line breaks')
   .describe('One line saying what the skill does and when to use it; agents decide whether to load the skill from this');
 
+/** Skill files: extra text files next to SKILL.md, e.g. references/keycloak.md or scripts/check.sh. */
+export const SKILL_FILE_MAX = 200_000; // bytes (UTF-8) per file
+export const SKILL_FILES_MAX = 20; // files per skill
+export const SKILL_FILES_TOTAL_MAX = 1_000_000; // bytes (UTF-8) of all of a skill's files together
+const SKILL_FILE_PATH = /^[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/;
+export const skillFilePath = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(SKILL_FILE_PATH, 'a relative path of letters, digits, ".", "_" and "-" separated by "/", e.g. "references/keycloak.md" (no leading "/", no "..")')
+  .refine((p) => !p.split('/').some((seg) => seg === '.' || seg === '..' || /^\.+$/.test(seg)), 'no "." or ".." segments')
+  .refine((p) => p.toLowerCase() !== 'skill.md', 'SKILL.md is the skill itself: put the instructions in body')
+  .describe('Path inside the skill folder, e.g. "references/keycloak.md"');
+const skillFile = z.object({
+  path: skillFilePath,
+  content: z
+    .string()
+    .max(SKILL_FILE_MAX)
+    .refine((c) => !c.includes('\u0000'), 'text files only (no NUL characters)')
+    .nullable()
+    .describe('The file\'s text (UTF-8, at most 200 KB); null removes the file'),
+});
+const skillFiles = z
+  .array(skillFile)
+  .max(SKILL_FILES_MAX * 2)
+  .describe('Changes to the skill\'s files: each {path, content} adds or replaces that file, {path, content: null} removes it; files not listed are kept. At most 20 files and 1 MB in all');
+const audience = functionList(16).describe('Functions the skill is for, e.g. ["lead", "web"]; [] (the default) means everyone. A skill goes to members with any of these functions');
+const alwaysLoad = z.boolean().describe('A brief: agents read it in full at the start of every session (dfly sync puts it in AGENTS.md) instead of loading it on demand');
+
 export const CreateSkill = z.object({
   name: skillName.describe('Skill name, e.g. "release-checklist"; unique within its scope'),
   description: skillDescription,
   body: text(SKILL_BODY_MAX).describe('The instructions (Markdown): what goes in SKILL.md after the frontmatter'),
   project: z.string().optional().describe('Project key for a project skill (manager); omit for a global skill (administrators)'),
+  audience: audience.optional(),
+  always_load: alwaysLoad.optional(),
+  files: skillFiles.optional(),
 });
 
 export const UpdateSkill = z
@@ -473,14 +524,35 @@ export const UpdateSkill = z
     description: skillDescription.optional(),
     body: text(SKILL_BODY_MAX).optional(),
     archived: z.boolean().optional().describe('true archives the skill (agents stop getting it); false brings it back'),
+    audience: audience.optional(),
+    always_load: alwaysLoad.optional(),
+    files: skillFiles.optional(),
     expected_revision: z.number().int().min(1).optional().describe('Refuse the change if the skill has moved past this revision'),
   })
-  .refine((u) => u.description !== undefined || u.body !== undefined || u.archived !== undefined, { message: 'give description, body or archived', path: ['body'] });
+  .refine((u) => u.description !== undefined || u.body !== undefined || u.archived !== undefined || u.audience !== undefined || u.always_load !== undefined || u.files !== undefined, {
+    message: 'give description, body, archived, audience, always_load or files',
+    path: ['body'],
+  });
 
 export const SkillsQuery = z.object({
   project: z.string().optional().describe('Skills that apply to this project: its own plus global ones it does not override'),
   scope: z.enum(['effective', 'project', 'global']).optional().describe('effective (default with project), project (only its own) or global (only global skills)'),
+  audience: z
+    .enum(['mine', 'all'])
+    .optional()
+    .describe('mine (default with project): only skills for everyone or for one of your functions there; all: every skill you can read, whoever it is for (default without project)'),
   name: z.string().trim().max(64).optional().describe('Only the skill with this name'),
   archived: z.boolean().optional().describe('Include archived skills'),
   include_body: z.boolean().optional().describe('Include each skill\'s body (otherwise only get_skill / GET /skills/:id returns it)'),
+});
+
+export const SkillGetQuery = z.object({
+  file: skillFilePath.optional().describe('Return this one file\'s content instead of the skill'),
+  revision: z.number().int().min(1).optional().describe('With file: the file as it was at this revision (default: the current one)'),
+  project: z.string().optional().describe('The project you are working in (recorded with the load, for usage counts)'),
+  track: z.boolean().optional().describe('false: do not count this read as a load (the web app passes it when someone just looks)'),
+});
+
+export const SkillPullQuery = z.object({
+  project: z.string().describe('Project key: the skills that apply to you there, with bodies and files'),
 });

@@ -92,7 +92,7 @@ describe('local admin commands', () => {
     const { svc, asAdmin } = await setup();
     await asAdmin('POST', '/users', { username: 'helper', kind: 'human' });
     expect(svc.setRole('helper', 'yt', 'manager')).toEqual({ username: 'helper', project: 'YT', role: 'manager' });
-    expect((await asAdmin('GET', '/projects/YT')).body.members).toContainEqual({ username: 'helper', kind: 'human', role: 'manager' });
+    expect((await asAdmin('GET', '/projects/YT')).body.members).toContainEqual({ username: 'helper', kind: 'human', role: 'manager', functions: [] });
     expect(() => svc.setRole('helper', 'YT', 'overlord' as any)).toThrow(/Unknown role/);
     expect(() => svc.setRole('nobody', 'YT', 'viewer')).toThrow(/not found/);
     expect(svc.grantAdmin('helper').is_admin).toBe(true);

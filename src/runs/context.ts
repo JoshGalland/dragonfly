@@ -16,6 +16,28 @@ export interface WorkPackInput {
   neverTouch: string[];
   earlierRuns: { id: number; state: string; reason: string | null; outcome: string | null; summary: string | null; finished_at: string | null }[];
   repo: { full_name: string; branch: string | null; default_branch: string } | null;
+  /** Always-load skills (briefs) that apply to the run's agent, in full. */
+  briefs?: Brief[];
+}
+
+export interface Brief {
+  name: string;
+  description: string;
+  body: string;
+}
+
+/** Skills to load on demand (briefs are given in full instead). */
+function skillList(skills: { name: string; description: string; always_load?: boolean }[] | undefined): string {
+  const list = (skills ?? []).filter((s) => !s.always_load).map((s) => `- \`${s.name}\`: ${s.description}`).join('\n');
+  return list ? `${list}\n\nLoad one with the \`get_skill\` tool when its description matches what you are doing.` : '';
+}
+
+const BRIEFS_MAX = 20000;
+/** Briefs in full (each capped), for the top of a pack: the agent reads them before anything else. */
+function briefsBlock(briefs: Brief[] | undefined): string {
+  if (!briefs?.length) return '';
+  const text = briefs.map((b) => `### ${b.name}\n\n_${b.description}_\n\n${cap(b.body.trim(), BRIEFS_MAX)}`).join('\n\n');
+  return block('Briefs (read these first)', `Skills your project marks always-load, for your functions. Follow them throughout the run.\n\n${text}`);
 }
 
 export function workPack(i: WorkPackInput): string {
@@ -48,7 +70,8 @@ export function workPack(i: WorkPackInput): string {
     .join('\n');
   const history = [notes, changes && `**Requested changes**\n\n${changes}`, runs && `**Earlier runs on this ticket**\n\n${runs}`].filter(Boolean).join('\n\n');
 
-  const skills = (project.skills ?? []).map((s: Row) => `- \`${s.name}\`: ${s.description}`).join('\n');
+  // Briefs are given in full above; the rest are listed to load on demand.
+  const skills = skillList(project.skills);
   const done = issue.done?.mode && issue.done.mode !== 'off' ? `Definition of Done (${issue.done.mode}): ${issue.done.rules.map((r: Row) => r.rule).join(', ') || 'no rules'}.` : '';
   const signoff = issue.signoff?.required ? `This ticket needs a person's sign-off before it is resolved (${issue.signoff.reason ?? 'project rule'}); request it, never resolve it yourself.` : '';
   const repo = i.repo
@@ -71,6 +94,7 @@ export function workPack(i: WorkPackInput): string {
 
   const parts = [
     `# Run ${i.run.id}: ${issue.key}\n`,
+    briefsBlock(i.briefs),
     block('Task', task),
     block('Acceptance criteria', issue.acceptance_criteria || '_None given: do only what the task clearly asks, and say so in your handoff._'),
     block('History', history),
@@ -78,7 +102,7 @@ export function workPack(i: WorkPackInput): string {
     block('Working agreement: definition of done', wa.definition_of_done),
     block('Working agreement: no-go areas', wa.no_go_areas),
     block('Never-touch paths', i.neverTouch.length ? i.neverTouch.map((g) => `- \`${g}\``).join('\n') + '\n\nA change touching any of these is refused and the run waits on a person.' : ''),
-    block('Skills', skills ? `${skills}\n\nLoad one with the \`get_skill\` tool when its description matches what you are doing.` : ''),
+    block('Skills', skills),
     block('Gate', [done, signoff].filter(Boolean).join('\n')),
     block('How to finish', contract),
   ];
@@ -91,6 +115,9 @@ export interface DispatchPackInput {
   eligible: { key: string; summary: string; type: string; severity: string; priority: string; category: string | null; tags: string[]; attempts: number }[];
   live: { id: number; issue: string | null; state: string; started_by: string | null }[];
   slots: { free: number; today: number; daily_max: number };
+  /** Skills that apply to the assigner (its functions on the project), and the always-load ones in full. */
+  skills?: { name: string; description: string; always_load?: boolean }[];
+  briefs?: Brief[];
 }
 
 export function dispatchPack(i: DispatchPackInput): string {
@@ -102,9 +129,11 @@ export function dispatchPack(i: DispatchPackInput): string {
     [
       `# Dispatch run ${i.run.id}: ${i.project.key} (${i.project.name})\n`,
       `You are \`${i.run.agent}\`, the assigner for ${i.project.key}. Choose which eligible tickets get an agent run now.\n`,
+      briefsBlock(i.briefs),
       block('Free run slots', `${i.slots.free} free now; ${i.slots.today} of ${i.slots.daily_max} runs started today.`),
       block('Eligible tickets (the server checked them)', list),
       block('Live runs', live),
+      block('Skills', skillList(i.skills)),
       block(
         'How to work',
         [

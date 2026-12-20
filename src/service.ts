@@ -359,7 +359,10 @@ export class Service {
     return {
       ...this.userDto(this.db.prepare('SELECT * FROM users WHERE id = ?').get(actor.id) as Row),
       scopes: actor.scopes,
-      projects: projects.filter((p) => roles.has(p.id)).map((p) => ({ key: p.key, role: roleName(roles.get(p.id)!) })),
+      projects: (() => {
+        const fns = this.skills.functionsByProject(actor.id);
+        return projects.filter((p) => roles.has(p.id)).map((p) => ({ key: p.key, role: roleName(roles.get(p.id)!), functions: fns.get(p.id) ?? [] }));
+      })(),
     };
   }
 
@@ -642,13 +645,15 @@ export class Service {
       parent: p.parent_id ? (this.db.prepare('SELECT key FROM projects WHERE id = ?').get(p.parent_id) as Row).key : null,
       subprojects: (this.db.prepare('SELECT key FROM projects WHERE parent_id = ? ORDER BY key').all(p.id) as Row[]).map((s) => s.key),
       your_role: roleName(roles.get(p.id)!),
+      /** Your functions here (lead, web...): skills whose audience names one of them apply to you. */
+      your_functions: this.skills.functionsOn(actor.id, p.id),
       categories: (this.db.prepare('SELECT name FROM categories WHERE project_id = ? ORDER BY name').all(p.id) as Row[]).map((c) => c.name),
       versions: (this.db.prepare('SELECT name, description, released, released_at FROM versions WHERE project_id = ? ORDER BY id').all(p.id) as Row[]).map(
         (v) => ({ name: v.name, description: v.description, released: !!v.released, released_at: v.released_at }),
       ),
       members: (
-        this.db.prepare('SELECT u.username, u.kind, m.role FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.project_id = ? ORDER BY u.username').all(p.id) as Row[]
-      ).map((m) => ({ username: m.username, kind: m.kind, role: roleName(m.role) })),
+        this.db.prepare('SELECT u.username, u.kind, m.role, m.functions FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.project_id = ? ORDER BY u.username').all(p.id) as Row[]
+      ).map((m) => ({ username: m.username, kind: m.kind, role: roleName(m.role), functions: SkillService.functionsOf(m) })),
       vocabulary: { statuses: Object.keys(WORKFLOW), severities: SEVERITIES, priorities: PRIORITIES },
       flow: this.flow(p),
       working_agreement: {
@@ -673,12 +678,18 @@ export class Service {
     this.need(actor, 'write');
     const p = this.projectByKey(actor, key, 'manager');
     const u = this.userByName(input.username);
-    const level = ROLES[input.role];
-    if (level > this.roleOn(actor, p.id)) throw forbidden("You can't grant a role above your own");
-    this.db
-      .prepare('INSERT INTO memberships (project_id, user_id, role) VALUES (?, ?, ?) ON CONFLICT (project_id, user_id) DO UPDATE SET role = excluded.role')
-      .run(p.id, u.id, level);
-    this.event(actor, p.id, null, 'member_set', 'role', null, input.role, { username: u.username });
+    tx(this.db, () => {
+      if (input.role !== undefined) {
+        const level = ROLES[input.role];
+        if (level > this.roleOn(actor, p.id)) throw forbidden("You can't grant a role above your own");
+        this.db
+          .prepare('INSERT INTO memberships (project_id, user_id, role) VALUES (?, ?, ?) ON CONFLICT (project_id, user_id) DO UPDATE SET role = excluded.role')
+          .run(p.id, u.id, level);
+        this.event(actor, p.id, null, 'member_set', 'role', null, input.role, { username: u.username });
+      } else if (!this.db.prepare('SELECT 1 FROM memberships WHERE project_id = ? AND user_id = ?').get(p.id, u.id))
+        throw invalid('role', `${u.username} is not a member of ${p.key}`, 'Give a role as well to add them.');
+      if (input.functions !== undefined) this.skills.setMemberFunctions(actor, p.id, u, input.functions);
+    });
     return this.getProject(actor, key).members;
   }
 

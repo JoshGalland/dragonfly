@@ -69,7 +69,7 @@ const INSTRUCTIONS =`Dragonfly is the ticket tracker. Tool names and fields call
 Sign-off: where the ticket's signoff.required is true (tags or categories such as release, migration, security), a person must approve before you resolve or close it: request_signoff with a note saying what to check, then work on something else until signoff.state is approved (refused with SIGNOFF_REQUIRED meanwhile). You can never approve a sign-off. waiting_on_me lists what waits on you.
 WIP limits: a board column can have a limit. Going past it warns; in projects that enforce limits, agents are refused (code WIP_LIMIT), so finish or review work in progress instead.
 5. Chat: chat_inbox is how to find messages addressed to you (@mentions and unread DMs); handle them, reply with chat_post (parent_id to answer in the thread) or chat_dm, then chat_mark_read. Posting joins the channel. To discuss one ticket, use its single thread: issue_thread (gets or starts it), then chat_post with parent_id = thread.root.id. issue_timeline shows everything on a ticket (notes, changes, test runs, docs, thread messages) in order.
-6. Skills: list_skills shows the skills that apply to a project (get_project lists them too); get_skill loads one when its description matches your task.
+6. Skills: list_skills with project shows the skills that apply to you there: those for everyone and those whose audience names one of your functions (your_functions; get_project lists them too). get_skill loads one when its description matches your task; a skill's files (references, scripts) come with get_skill and file. Skills with always_load true are briefs: read each one with get_skill at the start of a session.
 7. Code: where a project has a repo, claiming a ticket makes its branch (repo in the result). Work in it with dfly work KEY-n (git credentials come from dfly git-credential), commit, then dfly submit (or open_change) to open a change. Record tests against the change's head, request_review; a push after approval needs another review. When get_change's gate passes, merge_change; merging resolves the ticket. list_changes with waiting_on "me" shows changes that need you.
 8. Files: messages, tickets and notes list their attachments (id, filename, kind). get_attachment shows an image (screenshots included) or a text file's contents. To share a file: upload_attachment, then pass its id in attachment_ids on chat_post, add_note or report_issue, or attach_files to a ticket or your own message.
 9. Runs: start_run puts an agent run on a ticket (people with developer or above, or an agent granted start_runs, such as a project's assigner, giving a reason); eligible_issues lists what can start, list_runs and get_run show runs, stop_run stops one. Runs never merge.
@@ -105,7 +105,7 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
 
   tool('whoami', 'Your user, token scopes and role in each project', {}, true, () => call('GET', '/api/v1/me'));
   tool('list_projects', 'Projects you can see, with open ticket counts and your role', {}, true, () => call('GET', '/api/v1/projects'));
-  tool('get_project', "A project with its categories, versions, members, allowed field values, flow (WIP limit and count per board column, wip_mode, require_ready), working_agreement, skills, done (the Definition of Done the server checks: mode off, warn or enforce, and its rules) and signoff (tags and categories whose tickets need a person's sign-off, and who can give it)", { project: z.string() }, true, (a) =>
+  tool('get_project', "A project with your_role, your_functions, its categories, versions, members (with role and functions), allowed field values, flow (WIP limit and count per board column, wip_mode, require_ready), working_agreement, skills (the ones that apply to you; always_load marks briefs to read at session start), done (the Definition of Done the server checks: mode off, warn or enforce, and its rules) and signoff (tags and categories whose tickets need a person's sign-off, and who can give it)", { project: z.string() }, true, (a) =>
     call('GET', `/api/v1/projects/${enc(a.project)}`),
   );
   tool(
@@ -322,46 +322,65 @@ export function buildMcpServer(call: Caller, opts: McpOptions = {}) {
   const badReq = (message: string, hint: string, field: string) => ({ status: 400, json: { error: { code: 'INVALID_INPUT', message, hint, field } } });
   tool(
     'list_skills',
-    'Skills: instructions to load when a task matches a skill\'s description. With project, the skills that apply there (its own, plus global ones it does not override); without, every skill you can read. Load one with get_skill.',
-    { project: z.string().optional().describe('Project key, e.g. YT'), archived: z.boolean().optional().describe('Include archived skills') },
+    'Skills: instructions to load when a task matches a skill\'s description. With project, the skills that apply to you there: the project\'s own plus global ones it does not override, keeping those for everyone and those whose audience names one of your functions (your_functions). audience "all" lists every skill you can read, whoever it is for. Each skill shows audience, always_load (a brief: read it at session start) and files. Load one with get_skill.',
+    {
+      project: z.string().optional().describe('Project key, e.g. YT'),
+      audience: z.enum(['mine', 'all']).optional().describe('mine (default): only skills that apply to you; all: every skill you can read'),
+      archived: z.boolean().optional().describe('Include archived skills'),
+    },
     true,
-    (a) => call('GET', `/api/v1/skills${qs(a)}`),
+    ({ audience, ...a }) => call('GET', `/api/v1/skills${qs({ ...a, audience: audience ?? 'mine' })}`),
   );
   tool(
     'get_skill',
-    'A skill\'s full instructions (body). Give its name (with project, the one that applies there: a project skill beats a global one) or its id.',
-    { name: z.string().optional().describe('Skill name, e.g. "release-checklist"'), project: z.string().optional().describe('Project key'), id: z.number().int().min(1).optional() },
+    'A skill\'s full instructions (body) and its list of files (path, size). Give its name (with project, the one that applies there: a project skill beats a global one) or its id. With file, returns that one file\'s content instead (e.g. "references/keycloak.md"; revision for an older one). Pass project when you work in one, so the load is counted there.',
+    {
+      name: z.string().optional().describe('Skill name, e.g. "release-checklist"'),
+      project: z.string().optional().describe('Project key'),
+      id: z.number().int().min(1).optional(),
+      file: z.string().optional().describe('A path from the skill\'s files, to read that file'),
+      revision: z.number().int().min(1).optional().describe('With file: the file as it was at this revision'),
+    },
     true,
-    async ({ name, project, id }) => {
-      if (id !== undefined) return call('GET', `/api/v1/skills/${id}`);
-      if (!name) return badReq('Give a skill name or id', 'List skills with the list_skills tool.', 'name');
-      const list = await call('GET', `/api/v1/skills${qs({ project, name, include_body: true })}`);
-      if (list.status >= 400) return list;
-      const found: any[] = list.json.skills;
-      if (!found.length) return { status: 404, json: { error: { code: 'NOT_FOUND', message: `Skill '${name}' not found${project ? ` for ${project}` : ''}`, hint: 'List skills with the list_skills tool.', field: 'name' } } };
-      const pick = found.find((s) => s.scope === 'global') ?? found[0];
-      return { status: 200, json: found.length > 1 ? { ...pick, also_in: found.filter((s) => s !== pick).map((s) => ({ id: s.id, project: s.project })) } : pick };
+    async ({ name, project, id, file, revision }) => {
+      let skillId = id;
+      let alsoIn: { id: number; project: string | null }[] = [];
+      if (skillId === undefined) {
+        if (!name) return badReq('Give a skill name or id', 'List skills with the list_skills tool.', 'name');
+        const list = await call('GET', `/api/v1/skills${qs({ project, name, audience: 'all' })}`);
+        if (list.status >= 400) return list;
+        const found: any[] = list.json.skills;
+        if (!found.length) return { status: 404, json: { error: { code: 'NOT_FOUND', message: `Skill '${name}' not found${project ? ` for ${project}` : ''}`, hint: 'List skills with the list_skills tool.', field: 'name' } } };
+        const pick = found.find((s) => s.scope === 'global') ?? found[0];
+        skillId = pick.id;
+        alsoIn = found.filter((s) => s !== pick).map((s) => ({ id: s.id, project: s.project }));
+      }
+      const res = await call('GET', `/api/v1/skills/${skillId}${qs({ project, file, revision })}`);
+      return res.status < 400 && alsoIn.length && !file ? { status: res.status, json: { ...res.json, also_in: alsoIn } } : res;
     },
   );
   tool(
     'save_skill',
-    'Create or edit a skill (administrators: global skills; project managers: their project\'s skills). Matched by name within its scope: an existing skill is updated (pass expected_revision to avoid overwriting someone), otherwise one is created. archived: true archives it; nothing is ever deleted and every revision is kept.',
+    'Create or edit a skill (administrators: global skills; project managers: their project\'s skills). Matched by name within its scope: an existing skill is updated (pass expected_revision to avoid overwriting someone), otherwise one is created. audience lists the functions it is for ([] = everyone); always_load makes it a brief read at session start; files adds, replaces ({path, content}) or removes ({path, content: null}) extra text files, keeping the rest. archived: true archives it; nothing is ever deleted and every revision is kept with its files.',
     {
       name: S.CreateSkill.shape.name,
       project: S.CreateSkill.shape.project,
       description: S.CreateSkill.shape.description.optional(),
       body: S.CreateSkill.shape.body.optional(),
+      audience: S.CreateSkill.shape.audience,
+      always_load: S.CreateSkill.shape.always_load,
+      files: S.CreateSkill.shape.files,
       archived: z.boolean().optional(),
       expected_revision: z.number().int().min(1).optional(),
     },
     false,
-    async ({ name, project, description, body, archived, expected_revision }) => {
-      const found = await call('GET', `/api/v1/skills${qs(project ? { project, scope: 'project', name, archived: true } : { scope: 'global', name, archived: true })}`);
+    async ({ name, project, description, body, audience, always_load, files, archived, expected_revision }) => {
+      const found = await call('GET', `/api/v1/skills${qs(project ? { project, scope: 'project', name, archived: true, audience: 'all' } : { scope: 'global', name, archived: true })}`);
       if (found.status >= 400) return found;
       const cur = found.json.skills[0];
-      if (cur) return call('PATCH', `/api/v1/skills/${cur.id}`, { description, body, archived, expected_revision });
+      if (cur) return call('PATCH', `/api/v1/skills/${cur.id}`, { description, body, audience, always_load, files, archived, expected_revision });
       if (description === undefined || body === undefined) return badReq('A new skill needs a description and a body', 'Give description (one line) and body (Markdown).', description === undefined ? 'description' : 'body');
-      const made = await call('POST', '/api/v1/skills', { name, project, description, body });
+      const made = await call('POST', '/api/v1/skills', { name, project, description, body, audience, always_load, files });
       if (made.status >= 400 || !archived) return made;
       return call('PATCH', `/api/v1/skills/${made.json.id}`, { archived: true });
     },
@@ -528,15 +547,16 @@ function promptNames(skills: { name: string; scope: string; project: string | nu
 }
 
 /**
- * Every skill the caller can read is also an MCP prompt, so agents that show prompts as slash commands can run one by
- * name. Listed fresh on each request (the HTTP server is stateless, and skills change).
+ * Every skill that applies to the caller (audience=mine: for everyone, or for one of their functions) is also an MCP
+ * prompt, so agents that show prompts as slash commands can run one by name. Listed fresh on each request (the HTTP
+ * server is stateless, and skills change).
  */
 function registerSkillPrompts(server: McpServer, call: Caller, project?: string) {
   server.server.registerCapabilities({ prompts: { listChanged: false } });
   const load = async () => {
-    const res = await call('GET', `/api/v1/skills${qs({ project, include_body: true })}`);
+    const res = await call('GET', `/api/v1/skills${qs({ project, include_body: true, audience: 'mine' })}`);
     if (res.status >= 400) throw new Error(res.json?.error?.message ?? `skills: HTTP ${res.status}`);
-    const skills: { name: string; description: string; body: string; scope: string; project: string | null; id: number }[] = res.json.skills;
+    const skills: { name: string; description: string; body: string; scope: string; project: string | null; id: number; files?: { path: string }[] }[] = res.json.skills;
     return { skills, names: promptNames(skills, !!project) };
   };
   server.server.setRequestHandler(ListPromptsRequestSchema, async () => {
@@ -556,7 +576,8 @@ function registerSkillPrompts(server: McpServer, call: Caller, project?: string)
     if (i === undefined) throw new Error(`No skill prompt named "${req.params.name}"; list them with prompts/list or the list_skills tool.`);
     const s = skills[i]!;
     const request = req.params.arguments?.request?.trim();
-    const text = `Use the "${s.name}" skill${s.project ? ` (project ${s.project})` : ''}: ${s.description}\n\n${s.body}${request ? `\n\n---\n\nRequest: ${request}` : ''}`;
+    const files = s.files?.length ? `\n\nThis skill has files; read one with get_skill (id ${s.id}, file): ${s.files.map((f) => f.path).join(', ')}.` : '';
+    const text = `Use the "${s.name}" skill${s.project ? ` (project ${s.project})` : ''}: ${s.description}\n\n${s.body}${files}${request ? `\n\n---\n\nRequest: ${request}` : ''}`;
     return { description: s.description, messages: [{ role: 'user' as const, content: { type: 'text' as const, text } }] };
   });
 }

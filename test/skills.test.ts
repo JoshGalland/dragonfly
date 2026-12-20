@@ -136,7 +136,7 @@ describe('project working agreement', () => {
       updated_by: 'mia',
     });
     expect(p.working_agreement.updated_at).toBeTruthy();
-    expect(p.skills).toEqual([{ name: 'deploy', description: 'Use when doing deploy', scope: 'global', id: expect.any(Number) }]);
+    expect(p.skills).toEqual([{ name: 'deploy', description: 'Use when doing deploy', scope: 'global', id: expect.any(Number), audience: [], always_load: false }]);
 
     const ev = (await dev('GET', '/events?project=YT')).body.events.filter((e: any) => e.type === 'agreement_updated');
     expect(ev.map((e: any) => [e.field, e.old ?? '', e.new])).toEqual([

@@ -811,6 +811,40 @@ const MIGRATIONS: string[] = [
       WHERE it.issue_id = issues.id AND t.name IN ('type:bug', 'type:feature', 'type:suggestion', 'type:documentation', 'type:release'));
   CREATE INDEX issues_type ON issues (project_id, type);
   `,
+  // Skills pulled by function (DF-42). A member's functions (JSON array of short labels such as "lead" or "web", next to
+  // the permission role). A skill's audience (JSON array of functions; empty means everyone) and always_load (a brief,
+  // read at session start), both kept per revision too. Skill files are content-addressed: skill_blobs holds each text
+  // once, skill_revision_files lists the files every revision had, so no revision ever loses its files. skill_usage
+  // records each get_skill load and dfly sync pull. Existing skills: audience everyone, not always-load, no files.
+  `
+  ALTER TABLE memberships ADD COLUMN functions TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE skills ADD COLUMN audience TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE skills ADD COLUMN always_load INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE skill_revisions ADD COLUMN audience TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE skill_revisions ADD COLUMN always_load INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE skill_blobs (
+    sha256 TEXT PRIMARY KEY,
+    content TEXT NOT NULL,
+    size INTEGER NOT NULL
+  );
+  CREATE TABLE skill_revision_files (
+    skill_id INTEGER NOT NULL REFERENCES skills(id),
+    revision INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    sha256 TEXT NOT NULL REFERENCES skill_blobs(sha256),
+    PRIMARY KEY (skill_id, revision, path)
+  );
+  CREATE TABLE skill_usage (
+    id INTEGER PRIMARY KEY,
+    skill_id INTEGER NOT NULL REFERENCES skills(id),
+    revision INTEGER NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    project_id INTEGER REFERENCES projects(id),
+    kind TEXT NOT NULL,
+    at TEXT NOT NULL
+  );
+  CREATE INDEX skill_usage_skill ON skill_usage (skill_id, at);
+  `,
 ];
 
 export function openDb(path: string): DB {

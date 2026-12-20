@@ -47,8 +47,8 @@ interface Route {
 }
 
 const LIST_KEYS = new Set(['status', 'exclude_tags', 'type']);
-const BOOL_KEYS = new Set(['live', 'open', 'claimed', 'include_subprojects', 'blocked', 'ready', 'all', 'archived', 'include_body', 'raw', 'include_archived', 'refresh', 'preview']);
-const NUM_KEYS = new Set(['limit', 'offset', 'after', 'before', 'days']);
+const BOOL_KEYS = new Set(['live', 'open', 'claimed', 'include_subprojects', 'blocked', 'ready', 'all', 'archived', 'include_body', 'raw', 'include_archived', 'refresh', 'preview', 'track']);
+const NUM_KEYS = new Set(['limit', 'offset', 'after', 'before', 'days', 'revision']);
 
 /** Turn query-string values into the types the shared schemas expect. */
 function coerceQuery(raw: Record<string, unknown>) {
@@ -77,7 +77,7 @@ export const ROUTES: Route[] = [
   { method: 'POST', url: '/projects', tag: 'projects', summary: 'Create a project (admin)', body: S.CreateProject, status: 201, run: (s, c) => s.createProject(c.actor, c.body) },
   { method: 'GET', url: '/projects/:key', tag: 'projects', summary: 'Project details: categories, versions, members, vocabulary, flow (WIP limits per column, Ready gate), working agreement, skills, Definition of Done and sign-off settings', run: (s, c) => s.getProject(c.actor, c.params.key!) },
   { method: 'PATCH', url: '/projects/:key', tag: 'projects', summary: 'Update a project, its flow settings (WIP limits, wip_mode, require_ready), working agreement, Definition of Done (done) or sign-off tags and categories (signoff) (manager)', body: S.UpdateProject, run: (s, c) => s.updateProject(c.actor, c.params.key!, c.body) },
-  { method: 'PUT', url: '/projects/:key/members', tag: 'projects', summary: 'Add a member or change their role (manager)', body: S.SetMember, run: (s, c) => ({ members: s.setMember(c.actor, c.params.key!, c.body) }) },
+  { method: 'PUT', url: '/projects/:key/members', tag: 'projects', summary: 'Add a member, or change their role or functions (manager)', body: S.SetMember, run: (s, c) => ({ members: s.setMember(c.actor, c.params.key!, c.body) }) },
   { method: 'POST', url: '/projects/:key/categories', tag: 'projects', summary: 'Add a category (manager)', body: S.AddCategory, status: 201, run: (s, c) => ({ categories: s.addCategory(c.actor, c.params.key!, c.body) }) },
   { method: 'POST', url: '/projects/:key/versions', tag: 'projects', summary: 'Add a version (manager)', body: S.AddVersion, status: 201, run: (s, c) => ({ versions: s.addVersion(c.actor, c.params.key!, c.body) }) },
   { method: 'PATCH', url: '/projects/:key/versions/:name', tag: 'projects', summary: 'Update or release a version (manager)', body: S.UpdateVersion, run: (s, c) => ({ versions: s.updateVersion(c.actor, c.params.key!, c.params.name!, c.body) }) },
@@ -119,9 +119,10 @@ export const ROUTES: Route[] = [
   { method: 'GET', url: '/attachments/:id', tag: 'attachments', summary: 'An attachment you can see: metadata and fresh signed URLs', run: (s, c) => s.attachments.get(c.actor, c.params.id!) },
   { method: 'POST', url: '/attachments/:id/hide', tag: 'attachments', summary: 'Remove (hide) an attached file, or show it again with hidden=false (uploader, project manager or admin)', body: S.HideAttachment, run: (s, c) => s.attachments.hide(c.actor, c.params.id!, c.body.hidden) },
   // skills
-  { method: 'GET', url: '/skills', tag: 'skills', summary: 'Skills you can read: global ones and those of your projects (?project=KEY: the skills that apply there)', query: S.SkillsQuery, run: (s, c) => s.skills.list(c.actor, c.query) },
+  { method: 'GET', url: '/skills', tag: 'skills', summary: 'Skills you can read: global ones and those of your projects (?project=KEY: the skills that apply to you there; audience=all for every one), with usage counts', query: S.SkillsQuery, run: (s, c) => s.skills.list(c.actor, c.query) },
+  { method: 'GET', url: '/skills/pull', tag: 'skills', summary: 'For dfly sync: the skills that apply to you in a project, with bodies and file contents (recorded as sync pulls)', query: S.SkillPullQuery, run: (s, c) => s.skills.pull(c.actor, c.query.project) },
   { method: 'POST', url: '/skills', tag: 'skills', summary: 'Create a skill: global (administrators) or for a project (its managers)', body: S.CreateSkill, status: 201, run: (s, c) => s.skills.create(c.actor, c.body) },
-  { method: 'GET', url: '/skills/:id', tag: 'skills', summary: 'A skill with its body', run: (s, c) => s.skills.get(c.actor, Number(c.params.id)) },
+  { method: 'GET', url: '/skills/:id', tag: 'skills', summary: 'A skill with its body and file list (recorded as a load); ?file=PATH returns one file instead', query: S.SkillGetQuery, run: (s, c) => s.skills.load(c.actor, Number(c.params.id), c.query) },
   { method: 'PATCH', url: '/skills/:id', tag: 'skills', summary: 'Edit a skill, or archive it (archived: true); every revision is kept', body: S.UpdateSkill, run: (s, c) => s.skills.update(c.actor, Number(c.params.id), c.body) },
   { method: 'GET', url: '/skills/:id/revisions', tag: 'skills', summary: "A skill's revisions, newest first", run: (s, c) => s.skills.revisions(c.actor, Number(c.params.id)) },
   // chat (live updates: GET /api/v1/chat/stream, Server-Sent Events)

@@ -48,10 +48,10 @@ async function world(opts: { settings?: Record<string, unknown>; limits?: Record
 describe('migration 22', () => {
   it('adds runners, runs, run tokens and runner settings to an existing database', async () => {
     const { db, asAdmin } = await setup();
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(23);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(24);
     db.exec(UNDO_0150 + 'PRAGMA user_version = 21;');
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(23);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(24);
     expect(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name IN ('runners','runs','runs_one_live','runs_one_dispatch')").get()).toEqual({ n: 4 });
     expect(db.prepare("SELECT value FROM settings WHERE key = 'runner_paused'").get()).toEqual({ value: '0' });
     const r = await asAdmin('GET', '/projects/YT/runner');
@@ -163,6 +163,27 @@ describe('starting runs', () => {
 });
 
 describe('the runner protocol', () => {
+  it('the brief carries the skills for the run agent\'s functions, with always-load ones (briefs) in full', async () => {
+    const w = await world();
+    await w.asAdmin('PUT', '/projects/YT/members', { username: 'run-1', functions: ['web'] });
+    const sk = (name: string, extra: Record<string, unknown> = {}) => w.asAdmin('POST', '/skills', { name, description: `Use for ${name}`, body: `Body of ${name}.`, ...extra });
+    await sk('web-identity', { project: 'YT', audience: ['web'], always_load: true });
+    await sk('ios-identity', { project: 'YT', audience: ['ios'], always_load: true });
+    await sk('web-css', { audience: ['web'] });
+    await sk('ios-swift', { audience: ['ios'] });
+    await sk('everyone-tests');
+    const key = await w.issue('Button is misaligned');
+    await w.dev('POST', `/issues/${key}/runs`, { reason: 'try it' });
+    const job = await w.lease();
+    expect(job.run.agent).toBe('run-1');
+    expect(job.context).toContain('## Briefs (read these first)');
+    expect(job.context).toContain('Body of web-identity.');
+    expect(job.context).toContain('- `web-css`');
+    expect(job.context).toContain('- `everyone-tests`');
+    expect(job.context).not.toContain('ios-');
+    expect(job.context).not.toContain('- `web-identity`');
+  });
+
   it('leases a run: claims as a pool user, mints a run token scoped to the project and issue, and builds the brief', async () => {
     const w = await world();
     const key = await w.issue('Toggle forgets its state', { description: 'Flip it, reload: it is off again.' });
@@ -183,7 +204,7 @@ describe('the runner protocol', () => {
 
     const asRun = w.client(job.token);
     expect((await asRun('GET', '/me')).body.username).toBe('run-1');
-    expect((await asRun('GET', '/me')).body.projects).toEqual([{ key: 'YT', role: 'developer' }]);
+    expect((await asRun('GET', '/me')).body.projects).toEqual([{ key: 'YT', role: 'developer', functions: [] }]);
     expect((await asRun('GET', '/projects/OT')).status).toBe(404);
     expect((await asRun('POST', `/issues/${other}/claim`, {})).body.error.message).toContain("only the run's own ticket");
     expect((await asRun('POST', '/issues/next', {})).status).toBe(403);
@@ -406,7 +427,7 @@ describe('the assigner', () => {
     expect(job.context).toContain(`- ${a} [`);
     expect(job.context).not.toContain(notReady);
     const as = w.client(job.token);
-    expect((await as('GET', '/me')).body.projects).toEqual([{ key: 'YT', role: 'updater' }]);
+    expect((await as('GET', '/me')).body.projects).toEqual([{ key: 'YT', role: 'updater', functions: [] }]);
     expect((await as('POST', `/issues/${a}/claim`, {})).status).toBe(403);
     expect((await as('POST', `/issues/${notReady}/notes`, { body: 'Needs acceptance criteria before a run can take it.' })).status).toBe(201);
     expect((await as('PATCH', `/issues/${notReady}`, { tags: ['needs-criteria'] })).status).toBe(200);
