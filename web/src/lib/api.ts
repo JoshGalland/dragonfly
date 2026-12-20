@@ -196,8 +196,21 @@ export interface Waiting {
   runs?: WaitingRun[];
   /** Skill change proposals you may decide (DF-45). */
   skill_proposals?: WaitingProposal[];
+  /** What to do first, ranked across asks, sign-offs, feedback, reviews and runs; empty when little is waiting (DF-47). */
+  top?: WaitingTop[];
   counts: { asks?: number; signoffs: number; feedback: number; reviews: number; mentions: number; runs?: number; skill_proposals?: number };
   total: number;
+}
+/** One entry of the "most important" list: which row it is (section, key, id) and why it ranks. */
+export interface WaitingTop {
+  section: 'asks' | 'signoffs' | 'feedback' | 'reviews' | 'runs';
+  key: string;
+  /** The ask, sign-off or run id; null for feedback and reviews. */
+  id: number | null;
+  priority: string;
+  severity: string;
+  score: number;
+  reasons: string[];
 }
 export interface WaitingProposal {
   id: number;

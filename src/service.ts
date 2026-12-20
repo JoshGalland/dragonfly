@@ -3,7 +3,7 @@ import type { z } from 'zod';
 import { afterCommit, tx, type DB } from './db.js';
 import {
   ADMIN_LEVEL, CANONICAL_LINKS, DONE_RULES, DONE_STATUSES, LINK_INVERSE, OPEN_STATUSES, PRIORITIES, ROLES, SEVERITIES, WIP_STATUSES, WORKFLOW,
-  defaultTicketType, rankSql, roleName, type DoneMode, type DoneRule, type LinkType, type RoleName, type Scope, type Status, type TicketType, type VERIFICATION_STATES, type WipMode,
+  defaultTicketType, rankSql, roleName, type DoneMode, type DoneRule, type LinkType, type Priority, type RoleName, type Scope, type Severity, type Status, type TicketType, type VERIFICATION_STATES, type WipMode,
 } from './enums.js';
 import { DfError, conflict, forbidden, invalid, notFound } from './errors.js';
 import type * as S from './schemas.js';
@@ -127,6 +127,14 @@ export function fingerprintFromError(err: { type: string; stack?: string | undef
     .slice(0, 5);
   return 'err:' + sha256([err.type.trim(), ...frames].join('\n')).slice(0, 32);
 }
+
+/** Waiting on you's "most important" list (DF-47): how many entries, and how much must wait before it is shown. */
+const WAITING_TOP_MAX = 5;
+const WAITING_TOP_MIN = 4;
+const WAITING_PRIORITY_SCORE: Partial<Record<Priority, number>> = { immediate: 100, urgent: 70, high: 40, normal: 15, low: 5 };
+const WAITING_SEVERITY_SCORE: Partial<Record<Severity, number>> = { block: 40, crash: 30, major: 15 };
+const WAITING_PRIORITY_TEXT: Partial<Record<Priority, string>> = { immediate: 'Immediate priority', urgent: 'Urgent priority', high: 'High priority' };
+const WAITING_SEVERITY_TEXT: Partial<Record<Severity, string>> = { block: 'Blocks work', crash: 'Crash', major: 'Major' };
 
 export class Service {
   /** Chat: channels, DMs, threads (src/chat.ts). */
@@ -2227,7 +2235,61 @@ export class Service {
     const out = { asks, signoffs, feedback, reviews, mentions, runs, counts, total: counts.asks + counts.signoffs + counts.feedback + counts.reviews + counts.mentions + counts.runs };
     // Skill change proposals the actor may decide (DF-45): people who may write the scope; global ones without a project filter.
     const skill_proposals = this.proposals.waiting(actor, ids, !q.project, q.limit);
-    return { ...out, skill_proposals, counts: { ...out.counts, skill_proposals: skill_proposals.length }, total: out.total + skill_proposals.length };
+    const top = this.waitingTop(ids, { asks, signoffs, feedback, reviews, runs });
+    return { ...out, top, skill_proposals, counts: { ...out.counts, skill_proposals: skill_proposals.length }, total: out.total + skill_proposals.length };
+  }
+
+  /**
+   * The few things to do first, ranked across the sections that wait on a ticket (DF-47): by the ticket's priority and
+   * severity, how many tickets an ask unblocks, and how long it has waited. Each entry says why it ranks (`reasons`);
+   * one with no reason is left out, and so is the whole list when there is too little waiting to need an order.
+   */
+  private waitingTop(
+    projectIds: number[],
+    w: {
+      asks: { key: string; ask_id: number; asked_at: string; unblocks: { count: number } }[];
+      signoffs: { key: string; signoff_id: number; requested_at: string }[];
+      feedback: { key: string; since: string }[];
+      reviews: { key: string; requested_at: string }[];
+      runs: { key: string; run: number; finished_at: string }[];
+    },
+  ) {
+    type Section = 'asks' | 'signoffs' | 'feedback' | 'reviews' | 'runs';
+    const items: { section: Section; key: string; id: number | null; since: string; unblocks: number }[] = [
+      ...w.asks.map((a) => ({ section: 'asks' as const, key: a.key, id: a.ask_id, since: a.asked_at, unblocks: a.unblocks.count })),
+      ...w.signoffs.map((x) => ({ section: 'signoffs' as const, key: x.key, id: x.signoff_id, since: x.requested_at, unblocks: 0 })),
+      ...w.feedback.map((x) => ({ section: 'feedback' as const, key: x.key, id: null, since: x.since, unblocks: 0 })),
+      ...w.reviews.map((x) => ({ section: 'reviews' as const, key: x.key, id: null, since: x.requested_at, unblocks: 0 })),
+      ...w.runs.map((x) => ({ section: 'runs' as const, key: x.key, id: x.run, since: x.finished_at, unblocks: 0 })),
+    ];
+    if (items.length < WAITING_TOP_MIN) return [];
+    const fields = new Map(
+      (
+        this.db
+          .prepare(
+            `SELECT p.key || '-' || i.number AS k, i.priority, i.severity FROM issues i JOIN projects p ON p.id = i.project_id
+             WHERE i.project_id IN (SELECT value FROM json_each(?)) AND p.key || '-' || i.number IN (SELECT value FROM json_each(?))`,
+          )
+          .all(JSON.stringify(projectIds), JSON.stringify([...new Set(items.map((x) => x.key))])) as Row[]
+      ).map((r) => [r.k as string, { priority: r.priority as Priority, severity: r.severity as Severity }]),
+    );
+    const nowMs = Date.parse(this.ts());
+    return items
+      .map((x) => {
+        const f = fields.get(x.key) ?? { priority: 'normal' as Priority, severity: 'minor' as Severity };
+        const days = Math.max(0, Math.floor((nowMs - Date.parse(x.since)) / 86_400_000));
+        const reasons: string[] = [];
+        if (WAITING_PRIORITY_TEXT[f.priority]) reasons.push(WAITING_PRIORITY_TEXT[f.priority]!);
+        if (WAITING_SEVERITY_TEXT[f.severity]) reasons.push(WAITING_SEVERITY_TEXT[f.severity]!);
+        if (x.unblocks > 0) reasons.push(`Unblocks ${x.unblocks} ${x.unblocks === 1 ? 'ticket' : 'tickets'}`);
+        if (days >= 7) reasons.push(`Waiting ${days} days`);
+        const score = (WAITING_PRIORITY_SCORE[f.priority] ?? 0) + (WAITING_SEVERITY_SCORE[f.severity] ?? 0) + 12 * Math.min(x.unblocks, 5) + Math.min(days, 20);
+        return { section: x.section, key: x.key, id: x.id, priority: f.priority, severity: f.severity, score, reasons, since: x.since };
+      })
+      .filter((x) => x.reasons.length > 0)
+      .sort((a, b) => b.score - a.score || (a.since < b.since ? -1 : a.since > b.since ? 1 : a.key.localeCompare(b.key)))
+      .slice(0, WAITING_TOP_MAX)
+      .map(({ since: _s, ...x }) => x);
   }
 
   // ---------------------------------------------------------------- review

@@ -76,7 +76,7 @@ ${PROPOSALS_USAGE}
               --override: a person who manages the project resolves although Definition of Done rules fail (recorded)
   dfly signoff YT-12 [--note "what to check"] [--close]     ask a person to approve resolving (or closing) the ticket
   dfly approve-signoff YT-12 [--note ..] | dfly decline-signoff YT-12 --note "why"   (people who manage the project)
-  dfly waiting [--project YT]   what waits on you: asks, sign-offs, feedback questions and tickets tagged for you, reviews, unread mentions
+  dfly waiting [--project YT]   what waits on you: the most important first (top), then asks, sign-offs, feedback questions and tickets tagged for you, reviews, unread mentions
   dfly ask YT-12 "question" [--to sam] [--kind decision|hands|account|info] [--option "Ship it"]... [--recommended "Ship it"]
               ask one person one question: the ticket moves to feedback until they answer (one open ask per ticket)
   dfly asks [--asked] [--to sam] [--state open|answered|withdrawn|declined|closed|all] [--project YT]

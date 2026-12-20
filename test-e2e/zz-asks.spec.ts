@@ -79,6 +79,12 @@ test('Waiting on you: asks by kind, answered with an option (the count drops) an
   const row = decisions.locator(`[data-ask="${ship.id}"]`);
   await expect(row).toContainText('claude-code asked');
   await expect(row).toContainText('Unblocks 2 tickets');
+  // Most important (DF-47): the ask that unblocks two tickets is at the top of the page, with why.
+  const top = page.locator('[data-group="top"]');
+  await expect(top).toContainText('Most important');
+  const topRow = top.locator(`[data-top-ask="${ship.id}"]`);
+  await expect(topRow.locator('[data-reasons]')).toHaveText('Unblocks 2 tickets');
+  await expect(topRow.getByRole('button', { name: /Ship it.*recommended/ })).toBeVisible();
   await expect(row.getByRole('button', { name: /Ship it.*recommended/ })).toBeVisible();
   await expect(page.locator('[data-group="asks-account"]')).toContainText('Accounts and purchases');
   await expect(page.locator('[data-group="asks-info"]')).toContainText('Information');
@@ -94,6 +100,7 @@ test('Waiting on you: asks by kind, answered with an option (the count drops) an
   const before = Number(await count(page).textContent());
   await row.getByRole('button', { name: /Ship it/ }).click();
   await expect(row).toHaveCount(0);
+  await expect(topRow).toHaveCount(0);
   // The count drops at once and matches the server (each ask's thread message is also a chat mention until read).
   await expect.poll(async () => Number(await count(page).textContent())).toBeLessThan(before);
   const after = (await api(page, 'GET', '/waiting')).total as number;

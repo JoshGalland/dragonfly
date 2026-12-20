@@ -135,6 +135,7 @@ Every ticket carries:
 - `reviews`: work waiting for review in projects you manage (not your own).
 - `runs`: agent runs that need a person.
 - `mentions`: unread @mentions, newest first. Each has `source`: `chat` (`id`, `channel`, `parent_id`: the message) or `note` (`note_id`, `issue`, `project`, `summary`: the ticket note; `id` is the note id and `channel` is `null`), with `author`, `body` (cut at 280 characters) and `created_at`. The message that told you about an ask is not listed here: the ask is.
+- `top`: what to do first, at most five entries ranked across `asks`, `signoffs`, `feedback`, `reviews` and `runs`: `{ section, key, id, priority, severity, score, reasons }`. `section` and `id` say which row it is (`id` is the ask, sign-off or run id; `null` for feedback and reviews). `score` adds the ticket's priority (immediate 100, urgent 70, high 40, normal 15, low 5), its severity (block 40, crash 30, major 15), 12 for each ticket an ask unblocks (up to 5) and 1 for each day waited (up to 20). `reasons` says why in words, such as `High priority`, `Crash`, `Unblocks 3 tickets` or `Waiting 9 days`; a row with no reason is left out. Equal scores: the longest waiting first. Empty when fewer than four things wait.
 - `skill_proposals`: open skill change proposals you may decide (people only): `{ id, kind, name, scope, project, proposed_by, proposed_at, reason, evidence, stale, from_run }`.
 
 #### Next ticket

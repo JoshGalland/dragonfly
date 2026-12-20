@@ -1,7 +1,7 @@
 import { For, Show, createMemo, createSignal, onMount, type JSX } from 'solid-js';
 import { A } from '@solidjs/router';
-import { AtSign, Bot, ChevronDown, ChevronRight, CircleHelp, Hand, Inbox, KeyRound, ScanEye, ShieldCheck } from 'lucide-solid';
-import type { AskKind, WaitingAsk, WaitingMention } from '../lib/api';
+import { AtSign, Bot, ChevronDown, ChevronRight, CircleHelp, Flag, Hand, Inbox, KeyRound, ScanEye, ShieldCheck } from 'lucide-solid';
+import type { AskKind, WaitingAsk, WaitingMention, WaitingTop } from '../lib/api';
 import { messageLink } from '../lib/chat';
 import { ago, dateTime, plural } from '../lib/format';
 import { runReasonText, runStateText } from '../lib/runs';
@@ -53,12 +53,25 @@ function Section<T>(props: { title: string; items: readonly T[]; footer?: JSX.El
   );
 }
 
-/** One open ask to me: the ticket, the question, who asked, what it unblocks, and the answer controls. */
-function AskRow(props: { a: WaitingAsk }) {
+/** Why a row is in "Most important": short labels such as "High priority" or "Unblocks 5 tickets". */
+function Reasons(props: { list: readonly string[] }) {
+  return (
+    <span class="mt-1 flex flex-wrap gap-1.5" data-reasons>
+      <For each={props.list}>{(r) => <span class="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent-text">{r}</span>}</For>
+    </span>
+  );
+}
+
+/**
+ * One open ask to me: the ticket, the question, who asked, what it unblocks, and the answer controls. In "Most
+ * important" (`top`) it also says why it ranks, and its controls get their own ids, as the ask is in its group too.
+ */
+function AskRow(props: { a: WaitingAsk; top?: readonly string[] }) {
   const a = () => props.a;
   const person = () => store.me()?.kind !== 'agent';
   return (
-    <article class="px-4 py-3" data-ask={a().ask_id} aria-label={`${a().key}: ${a().summary}`}>
+    <article class="px-4 py-3" {...(props.top ? { 'data-top-ask': a().ask_id } : { 'data-ask': a().ask_id })} aria-label={`${a().key}: ${a().summary}`}>
+      <Show when={props.top}>{(r) => <Reasons list={r()} />}</Show>
       <A href={`/issues/${a().key}`} class="block text-[15px] font-medium hover:underline">
         {key(a().key)} {a().summary}
       </A>
@@ -76,7 +89,7 @@ function AskRow(props: { a: WaitingAsk }) {
       </div>
       <AskControls
         id={a().ask_id}
-        idPrefix="w-ask"
+        idPrefix={props.top ? 'w-top' : 'w-ask'}
         options={a().options}
         recommended={a().recommended}
         canAnswer={person()}
@@ -103,7 +116,7 @@ const lanes = (a: WaitingAsk) => a.tags.filter((t) => t.startsWith('lane-')).sor
 const mentionHref = (m: WaitingMention) => (m.source === 'note' && m.issue ? `/issues/${m.issue}#note-${m.note_id}` : messageLink({ id: m.id, channel: m.channel ?? '', parent_id: m.parent_id }));
 
 /** One row: an icon, what it is, a line of context, and a link to the thing itself. */
-function Item(props: { href: string; icon: JSX.Element; title: JSX.Element; meta: JSX.Element; note?: string; at: string }) {
+function Item(props: { href: string; icon: JSX.Element; title: JSX.Element; meta: JSX.Element; note?: string; at: string; reasons?: readonly string[] }) {
   return (
     <A href={props.href} class="flex items-start gap-3 px-4 py-3 transition-colors hover:bg-fill/60">
       <span class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-fill text-ink-2" aria-hidden="true">
@@ -117,6 +130,7 @@ function Item(props: { href: string; icon: JSX.Element; title: JSX.Element; meta
         <Show when={props.note}>
           <span class="mt-1 line-clamp-2 block text-sm text-ink-2">{props.note}</span>
         </Show>
+        <Show when={props.reasons}>{(r) => <Reasons list={r()} />}</Show>
       </span>
       <ChevronRight class="mt-1.5 size-4.5 shrink-0 text-ink-3" aria-hidden="true" />
     </A>
@@ -145,6 +159,34 @@ export function WaitingPage() {
     for (const a of list) (by.get(lanes(a)) ?? by.set(lanes(a), []).get(lanes(a))!).push(a);
     return [...by.entries()].sort(([a, x], [b, y]) => (a === '' ? 1 : b === '' ? -1 : y.length - x.length || a.localeCompare(b)));
   });
+  /** "Most important": each ranked entry matched to its row, skipping any that has gone since (answered, snoozed). */
+  const top = createMemo(() => {
+    const d = w();
+    if (!d) return [];
+    const out: { t: WaitingTop; row: JSX.Element }[] = [];
+    for (const t of d.top ?? []) {
+      const title = (x: { key: string; summary: string }) => <>{key(x.key)} {x.summary}</>;
+      let row: JSX.Element | undefined;
+      if (t.section === 'asks') {
+        const a = (d.asks ?? []).find((x) => x.ask_id === t.id);
+        if (a) row = <AskRow a={a} top={t.reasons} />;
+      } else if (t.section === 'signoffs') {
+        const s = d.signoffs.find((x) => x.signoff_id === t.id);
+        if (s) row = <Item href={`/issues/${s.key}`} icon={<ShieldCheck class="size-4.5" />} title={title(s)} meta={`Sign-off: ${s.requested_by} asks to ${s.action} it`} at={s.requested_at} reasons={t.reasons} />;
+      } else if (t.section === 'feedback') {
+        const f = d.feedback.find((x) => x.key === t.key);
+        if (f) row = <Item href={`/issues/${f.key}`} icon={<CircleHelp class="size-4.5" />} title={title(f)} meta="Waiting for you in feedback" at={f.since} reasons={t.reasons} />;
+      } else if (t.section === 'reviews') {
+        const r = d.reviews.find((x) => x.key === t.key);
+        if (r) row = <Item href={`/issues/${r.key}`} icon={<ScanEye class="size-4.5" />} title={title(r)} meta={`Review: ${r.requested_by} asked`} at={r.requested_at} reasons={t.reasons} />;
+      } else {
+        const r = (d.runs ?? []).find((x) => x.run === t.id);
+        if (r) row = <Item href={`/runs/${r.run}`} icon={<Bot class="size-4.5" />} title={title(r)} meta={`Run ${r.run} ${runStateText(r.state).toLowerCase()}`} at={r.finished_at} reasons={t.reasons} />;
+      }
+      if (row) out.push({ t, row });
+    }
+    return out;
+  });
   return (
     <div class="animate-page">
       <PageHeader title="Waiting on you" subtitle={w() ? (w()!.total ? plural(w()!.total, 'item') : 'Nothing right now') : ' '} />
@@ -166,6 +208,20 @@ export function WaitingPage() {
                 </Group>
               }
             >
+              <Show when={top().length}>
+                <section class="flex flex-col gap-2" aria-labelledby="g-top-h" data-group="top">
+                  <h2 id="g-top-h" class="flex min-h-7 items-end gap-1.5 px-4 text-[13px] font-medium tracking-wide text-ink-3 uppercase">
+                    <Flag class="mb-0.5 size-3.5" aria-hidden="true" />
+                    Most important <span class="tabular-nums">· {top().length}</span>
+                  </h2>
+                  <div class="overflow-hidden rounded-2xl bg-surface shadow-card ring-2 ring-accent/40">
+                    <div class="divide-y divide-line">
+                      <For each={top()}>{(x) => x.row}</For>
+                    </div>
+                  </div>
+                  <p class="px-4 text-xs text-ink-3">Start here: ranked by the ticket's priority and severity, how many tickets it unblocks and how long it has waited. Each one is also in its group below.</p>
+                </section>
+              </Show>
               <For each={ASK_GROUPS}>
                 {(g) => (
                   <Show when={asksOf(g.kind).length}>
