@@ -923,6 +923,8 @@ const MIGRATIONS: string[] = [
     withdrawn_at TEXT,
     reason TEXT NOT NULL DEFAULT '',
     snoozed_until TEXT,
+    -- The chat message that told the person (in the ticket's thread); Waiting on you lists the ask, not that mention.
+    notice_id INTEGER REFERENCES chat_messages(id),
     migrated INTEGER NOT NULL DEFAULT 0
   );
   CREATE UNIQUE INDEX asks_one_open ON asks (issue_id) WHERE state = 'open';

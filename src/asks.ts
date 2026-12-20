@@ -244,18 +244,20 @@ export class AskService {
   // ---------------------------------------------------------------- writing
 
   /** Tell people in the ticket's chat thread (started if needed), as the actor. Best effort, like sign-off notices. */
-  private notice(actor: Actor, key: string, body: string) {
+  private notice(actor: Actor, key: string, body: string): number | null {
     try {
       const t = this.svc.chat.issueThread(actor, key, true, 1);
-      if (!t.thread) return;
+      if (!t.thread) return null;
       // Posting marks the channel read for the poster; a notice sent from an ask shouldn't clear their other unread
       // messages there, so their read marker goes back to where it was (their own message never counts as unread).
       const chId = (this.db.prepare('SELECT id FROM chat_channels WHERE slug = ?').get(t.thread.channel.slug) as Row).id;
       const before = this.db.prepare('SELECT last_read_id FROM chat_members WHERE channel_id = ? AND user_id = ?').get(chId, actor.id) as Row | undefined;
-      this.svc.chat.postMessage(actor, t.thread.channel.slug, { body, parent_id: t.thread.root.id } as any);
+      const msg = this.svc.chat.postMessage(actor, t.thread.channel.slug, { body, parent_id: t.thread.root.id } as any);
       if (before) this.db.prepare('UPDATE chat_members SET last_read_id = ? WHERE channel_id = ? AND user_id = ?').run(before.last_read_id, chId, actor.id);
+      return msg.id as number;
     } catch {
       // no channel, archived, or the actor can't post there: the ask still stands, and shows in Waiting on you
+      return null;
     }
   }
 
@@ -312,7 +314,8 @@ export class AskService {
       const opts = input.options?.length
         ? ` Options: ${input.options.map((o) => (o === input.recommended ? `${o} (recommended)` : o)).join(' · ')}.`
         : '';
-      this.notice(actor, key, `@${to.username} ${actor.username} needs ${KIND_WORDS[input.kind]} from you on ${key}: ${oneLine(input.question)}${opts} Answer it in Waiting on you or on the ticket page.`);
+      const noticeId = this.notice(actor, key, `@${to.username} ${actor.username} needs ${KIND_WORDS[input.kind]} from you on ${key}: ${oneLine(input.question)}${opts} Answer it in Waiting on you or on the ticket page.`);
+      if (noticeId) this.db.prepare('UPDATE asks SET notice_id = ? WHERE id = ?').run(noticeId, id);
       return { ask: this.dto(actor, this.row(id)!), status: 'feedback' as Status };
     });
   }

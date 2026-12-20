@@ -2196,15 +2196,14 @@ export class Service {
     ).map((r) => ({ ...brief(r), note: r.request_note as string, requested_by: r.requested_by as string, requested_at: r.requested_at as string }));
 
     // Unread @mentions: in chat (source chat) and in ticket notes (source note: issue and note_id say where), newest first.
-    // Mentions in the thread of a ticket whose ask to the actor is listed above (the ask's own notice) aren't repeated.
-    const askThreads = new Set(
-      (this.db
-        .prepare("SELECT t.message_id FROM issue_threads t JOIN asks a ON a.issue_id = t.issue_id WHERE a.state = 'open' AND a.to_id = ?")
-        .all(actor.id) as Row[]).map((r) => r.message_id as number),
+    // An ask's notice in the ticket's thread (the message that @mentioned the person) is the ask itself: listed above
+    // while open, and done with once it is answered, so it is never repeated as a mention.
+    const notices = new Set(
+      (this.db.prepare('SELECT notice_id FROM asks WHERE to_id = ? AND notice_id IS NOT NULL').all(actor.id) as Row[]).map((r) => r.notice_id as number),
     );
     const chatMentions = this.chat
       .inbox(actor, { limit: 100 })
-      .mentions.filter((m) => m.unread && !(m.parent_id !== null && askThreads.has(m.parent_id)))
+      .mentions.filter((m) => m.unread && !notices.has(m.id))
       .map((m) => ({
         source: 'chat' as const, id: m.id, channel: m.channel as string | null, parent_id: m.parent_id as number | null, author: m.author.username,
         body: m.body.length > 280 ? m.body.slice(0, 280) + '…' : m.body, created_at: m.created_at as string,

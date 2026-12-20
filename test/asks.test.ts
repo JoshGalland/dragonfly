@@ -142,8 +142,8 @@ describe('asking a person', () => {
     expect(await unread()).toBe(3);
     const w = (await sam('GET', '/waiting')).body;
     expect(w.asks.map((a: any) => a.key)).toEqual(['YT-2']);
-    // YT-1's notice shows again now its ask is answered (still unread); YT-2's is folded into its ask; josh's stays.
-    expect(w.mentions.map((m: any) => m.author)).toEqual(['josh', 'bot']);
+    // Ask notices are never listed as mentions, open or answered; josh's message stays.
+    expect(w.mentions.map((m: any) => m.author)).toEqual(['josh']);
   });
 
   it('a person who manages the project may answer for the one asked', async () => {

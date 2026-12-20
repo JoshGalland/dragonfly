@@ -128,7 +128,7 @@ Every ticket carries:
 - `feedback`: tickets in `feedback` that you reported or handle (`as`: `reporter`, `handler`); and, when the ticket has no open ask, tagged `owner-<your username>` (`as: owner`) or tagged `needs-hands` / `needs-human` in projects you manage (`as: hands`). Each once, with its `tags` and `since`. A ticket with an open ask to you is in `asks` instead.
 - `reviews`: work waiting for review in projects you manage (not your own).
 - `runs`: agent runs that need a person.
-- `mentions`: unread @mentions, newest first. Each has `source`: `chat` (`id`, `channel`, `parent_id`: the message) or `note` (`note_id`, `issue`, `project`, `summary`: the ticket note; `id` is the note id and `channel` is `null`), with `author`, `body` (cut at 280 characters) and `created_at`.
+- `mentions`: unread @mentions, newest first. Each has `source`: `chat` (`id`, `channel`, `parent_id`: the message) or `note` (`note_id`, `issue`, `project`, `summary`: the ticket note; `id` is the note id and `channel` is `null`), with `author`, `body` (cut at 280 characters) and `created_at`. The message that told you about an ask is not listed here: the ask is.
 
 #### Next ticket
 
