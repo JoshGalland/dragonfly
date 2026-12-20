@@ -11,10 +11,10 @@ import { UNDO_0140, setup } from './helpers.js';
 describe('migration 21', () => {
   it('adds the version-control tables to an existing database', async () => {
     const { db } = await setup();
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(26);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(27);
     db.exec(UNDO_0140 + 'PRAGMA user_version = 20;');
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(26);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(27);
     expect(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name IN ('repos','changes','merge_jobs','provider_deliveries')").get()).toEqual({ n: 4 });
   });
 });

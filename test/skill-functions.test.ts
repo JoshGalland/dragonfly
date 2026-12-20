@@ -410,7 +410,7 @@ describe('the skills-by-function migration', () => {
     db.exec(UNDO_SKILL_FUNCTIONS + 'PRAGMA user_version = 23;');
     expect(db.prepare("SELECT count(*) AS n FROM pragma_table_info('skills') WHERE name = 'audience'").get()).toEqual({ n: 0 });
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(26);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(27);
     const s = (await asAdmin('GET', `/skills/${id}`)).body;
     expect(s).toMatchObject({ revision: 2, audience: [], always_load: false, files: [] });
     expect((await asAdmin('GET', `/skills/${id}/revisions`)).body.revisions.map((r: any) => [r.revision, r.audience, r.always_load, r.files])).toEqual([

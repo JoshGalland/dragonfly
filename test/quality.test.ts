@@ -48,7 +48,7 @@ describe('Definition of Done settings', () => {
     const { asAdmin, db } = await setup();
     db.exec(UNDO_0120 + 'PRAGMA user_version = 18;');
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(26);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(27);
     const p = (await asAdmin('GET', '/projects/YT')).body;
     expect(p.done.mode).toBe('warn');
     expect(Object.entries(p.done.rules).filter(([, v]: any) => v.enabled).map(([k]) => k)).toEqual(['tests_verified']);
