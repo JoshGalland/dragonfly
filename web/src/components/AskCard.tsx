@@ -4,6 +4,7 @@
 import { For, Show, createSignal, type JSX } from 'solid-js';
 import { CalendarClock, CornerUpLeft, Star, Undo2 } from 'lucide-solid';
 import { asks, type AskKind, type AskResult } from '../lib/api';
+import { draft } from '../lib/drafts';
 import { toast } from '../lib/store';
 import { Markdown } from './Markdown';
 import { Button, ErrorBox, cx } from './ui';
@@ -62,11 +63,12 @@ export function AskControls(props: {
   idPrefix?: string;
   onDone: (what: AskOutcome) => void;
 }) {
-  const [text, setText] = createSignal('');
+  // Kept as drafts: a list that refreshes, another page or a reload must not lose what is half typed.
+  const [text, setText] = draft(`ask:${props.id}:answer`);
   const [busy, setBusy] = createSignal<string | null>(null);
   const [error, setError] = createSignal<unknown>(null);
   const [panel, setPanel] = createSignal<null | 'later' | 'notmine'>(null);
-  const [reason, setReason] = createSignal('');
+  const [reason, setReason] = draft(`ask:${props.id}:reason`);
   const [date, setDate] = createSignal('');
   const pid = () => `${props.idPrefix ?? 'ask'}-${props.id}`;
 
@@ -77,6 +79,8 @@ export function AskControls(props: {
       const r = (await fn()) as Partial<AskResult>;
       for (const w of r.warnings ?? []) toast(`${w.message}.`, 'info');
       toast(msg);
+      setText('');
+      setReason('');
       props.onDone(what);
     } catch (e) {
       setError(e);

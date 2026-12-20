@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, onMount, type JSX } from 'solid-js';
+import { For, Match, Show, Switch, createMemo, createSignal, onMount, type JSX } from 'solid-js';
 import { A } from '@solidjs/router';
 import { AtSign, Bot, ChevronDown, ChevronRight, CircleHelp, Flag, Hand, Inbox, KeyRound, ScanEye, ShieldCheck } from 'lucide-solid';
 import type { AskKind, WaitingAsk, WaitingMention, WaitingTop } from '../lib/api';
@@ -139,6 +139,30 @@ function Item(props: { href: string; icon: JSX.Element; title: JSX.Element; meta
 
 const key = (k: string) => <span class="font-mono text-ink-3">{k}</span>;
 
+/** One "Most important" entry, drawn as its own kind of row with the reasons it ranks. */
+function TopRow(props: { t: WaitingTop }) {
+  const t = () => props.t;
+  const d = () => waiting.data();
+  const title = (x: { key: string; summary: string }) => <>{key(x.key)} {x.summary}</>;
+  return (
+    <Switch>
+      <Match when={t().section === 'asks' && (d()?.asks ?? []).find((x) => x.ask_id === t().id)}>{(a) => <AskRow a={a()} top={t().reasons} />}</Match>
+      <Match when={t().section === 'signoffs' && d()?.signoffs.find((x) => x.signoff_id === t().id)}>
+        {(s) => <Item href={`/issues/${s().key}`} icon={<ShieldCheck class="size-4.5" />} title={title(s())} meta={`Sign-off: ${s().requested_by} asks to ${s().action} it`} at={s().requested_at} reasons={t().reasons} />}
+      </Match>
+      <Match when={t().section === 'feedback' && d()?.feedback.find((x) => x.key === t().key)}>
+        {(f) => <Item href={`/issues/${f().key}`} icon={<CircleHelp class="size-4.5" />} title={title(f())} meta="Waiting for you in feedback" at={f().since} reasons={t().reasons} />}
+      </Match>
+      <Match when={t().section === 'reviews' && d()?.reviews.find((x) => x.key === t().key)}>
+        {(r) => <Item href={`/issues/${r().key}`} icon={<ScanEye class="size-4.5" />} title={title(r())} meta={`Review: ${r().requested_by} asked`} at={r().requested_at} reasons={t().reasons} />}
+      </Match>
+      <Match when={t().section === 'runs' && (d()?.runs ?? []).find((x) => x.run === t().id)}>
+        {(r) => <Item href={`/runs/${r().run}`} icon={<Bot class="size-4.5" />} title={title(r())} meta={`Run ${r().run} ${runStateText(r().state).toLowerCase()}`} at={r().finished_at} reasons={t().reasons} />}
+      </Match>
+    </Switch>
+  );
+}
+
 /** Everything waiting on the signed-in person, each row linking to the issue or message. */
 export function WaitingPage() {
   onMount(() => void waiting.refresh());
@@ -157,35 +181,23 @@ export function WaitingPage() {
     if (list.length <= SHOWN) return null;
     const by = new Map<string, WaitingAsk[]>();
     for (const a of list) (by.get(lanes(a)) ?? by.set(lanes(a), []).get(lanes(a))!).push(a);
-    return [...by.entries()].sort(([a, x], [b, y]) => (a === '' ? 1 : b === '' ? -1 : y.length - x.length || a.localeCompare(b)));
+    return by;
   });
-  /** "Most important": each ranked entry matched to its row, skipping any that has gone since (answered, snoozed). */
+  /** The sets' names, biggest first ("no device lane" last). Names, not lists, so a refresh keeps each set's group on screen. */
+  const handLanes = createMemo(() => [...(handSets()?.entries() ?? [])].sort(([a, x], [b, y]) => (a === '' ? 1 : b === '' ? -1 : y.length - x.length || a.localeCompare(b))).map(([lane]) => lane), undefined, {
+    equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]),
+  });
+  /** "Most important": the ranked entries whose row is still waiting (an answered or snoozed ask goes at once). */
   const top = createMemo(() => {
     const d = w();
     if (!d) return [];
-    const out: { t: WaitingTop; row: JSX.Element }[] = [];
-    for (const t of d.top ?? []) {
-      const title = (x: { key: string; summary: string }) => <>{key(x.key)} {x.summary}</>;
-      let row: JSX.Element | undefined;
-      if (t.section === 'asks') {
-        const a = (d.asks ?? []).find((x) => x.ask_id === t.id);
-        if (a) row = <AskRow a={a} top={t.reasons} />;
-      } else if (t.section === 'signoffs') {
-        const s = d.signoffs.find((x) => x.signoff_id === t.id);
-        if (s) row = <Item href={`/issues/${s.key}`} icon={<ShieldCheck class="size-4.5" />} title={title(s)} meta={`Sign-off: ${s.requested_by} asks to ${s.action} it`} at={s.requested_at} reasons={t.reasons} />;
-      } else if (t.section === 'feedback') {
-        const f = d.feedback.find((x) => x.key === t.key);
-        if (f) row = <Item href={`/issues/${f.key}`} icon={<CircleHelp class="size-4.5" />} title={title(f)} meta="Waiting for you in feedback" at={f.since} reasons={t.reasons} />;
-      } else if (t.section === 'reviews') {
-        const r = d.reviews.find((x) => x.key === t.key);
-        if (r) row = <Item href={`/issues/${r.key}`} icon={<ScanEye class="size-4.5" />} title={title(r)} meta={`Review: ${r.requested_by} asked`} at={r.requested_at} reasons={t.reasons} />;
-      } else {
-        const r = (d.runs ?? []).find((x) => x.run === t.id);
-        if (r) row = <Item href={`/runs/${r.run}`} icon={<Bot class="size-4.5" />} title={title(r)} meta={`Run ${r.run} ${runStateText(r.state).toLowerCase()}`} at={r.finished_at} reasons={t.reasons} />;
-      }
-      if (row) out.push({ t, row });
-    }
-    return out;
+    return (d.top ?? []).filter((t) =>
+      t.section === 'asks' ? (d.asks ?? []).some((x) => x.ask_id === t.id)
+      : t.section === 'signoffs' ? d.signoffs.some((x) => x.signoff_id === t.id)
+      : t.section === 'feedback' ? d.feedback.some((x) => x.key === t.key)
+      : t.section === 'reviews' ? d.reviews.some((x) => x.key === t.key)
+      : (d.runs ?? []).some((x) => x.run === t.id),
+    );
   });
   return (
     <div class="animate-page">
@@ -216,7 +228,7 @@ export function WaitingPage() {
                   </h2>
                   <div class="overflow-hidden rounded-2xl bg-surface shadow-card ring-2 ring-accent/40">
                     <div class="divide-y divide-line">
-                      <For each={top()}>{(x) => x.row}</For>
+                      <For each={top()}>{(t) => <TopRow t={t} />}</For>
                     </div>
                   </div>
                   <p class="px-4 text-xs text-ink-3">Start here: ranked by the ticket's priority and severity, how many tickets it unblocks and how long it has waited. Each one is also in its group below.</p>
@@ -235,13 +247,13 @@ export function WaitingPage() {
                     >
                       {(sets) => (
                         <div class="flex flex-col gap-4" data-group="asks-hands">
-                          <For each={sets()}>
-                            {([lane, list]) => (
+                          <For each={handLanes()}>
+                            {(lane) => (
                               <Section
                                 title={`${g.title}: ${lane ? lane.replace(/lane-/g, '') : 'no device lane'}`}
                                 id={`asks-hands-${lane || 'none'}`}
-                                items={list}
-                                collapsed={long() && list.length > SHOWN}
+                                items={sets().get(lane) ?? []}
+                                collapsed={long() && (sets().get(lane)?.length ?? 0) > SHOWN}
                               >
                                 {(a) => <AskRow a={a} />}
                               </Section>

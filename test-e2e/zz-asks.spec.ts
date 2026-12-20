@@ -132,6 +132,56 @@ test('Waiting on you: asks by kind, answered with an option (the count drops) an
   await phone.ctx.close();
 });
 
+test('Waiting on you keeps a half-typed answer through a refresh of the list, another row changing, and a reload (DF-48)', async ({ browser }) => {
+  const { ctx, page, problems } = await signedIn(browser);
+  await project(page);
+  const mine = await asked(page, 'Which regions launch first?', { kind: 'info', question: 'Which regions should the first release go to?' });
+  const other = await asked(page, 'Name of the beta channel', { kind: 'info', question: 'What should the beta channel be called?' });
+  await page.goto('/waiting');
+  const row = page.locator(`[data-ask="${mine.id}"]`);
+  const box = row.getByLabel('Your answer');
+  await box.fill('Australia first, then');
+  await row.getByRole('button', { name: 'Not mine' }).click();
+  await row.getByLabel("Why it isn't yours").fill('Ask the');
+  await box.focus();
+  const mark = await box.evaluateHandle((el) => el);
+
+  // The list is fetched again (as it is every minute, and when the tab comes back): nothing in the row moves.
+  const refresh = async () => {
+    const got = page.waitForResponse((r) => r.url().endsWith('/api/v1/waiting') && r.status() === 200);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await got;
+    await page.waitForTimeout(300);
+  };
+  await refresh();
+  await expect(box).toHaveValue('Australia first, then');
+  await expect(box).toBeFocused();
+  expect(await box.evaluate((el, m) => el === m, mark)).toBe(true); // the same element: the row was not rebuilt
+  await expect(row.getByLabel("Why it isn't yours")).toHaveValue('Ask the');
+
+  // Another ask is answered elsewhere, so the list changes: this row and its text stay.
+  await api(page, 'POST', `/asks/${other.id}/answer`, { answer: 'Preview' });
+  await refresh();
+  await expect(page.locator(`[data-ask="${other.id}"]`)).toHaveCount(0);
+  await expect(box).toHaveValue('Australia first, then');
+  expect(await box.evaluate((el, m) => el === m, mark)).toBe(true);
+
+  // Leaving the page, and reloading the tab, keep the draft until it is sent.
+  await page.goto('/factory');
+  await page.goto('/waiting');
+  await expect(row.getByLabel('Your answer')).toHaveValue('Australia first, then');
+  await page.reload();
+  await expect(row.getByLabel('Your answer')).toHaveValue('Australia first, then');
+  // The ticket page shows the same draft.
+  await page.goto(`/issues/${mine.key}`);
+  await expect(page.getByLabel('Your answer')).toHaveValue('Australia first, then');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(async () => (await api(page, 'GET', `/issues/${mine.key}`)).asks.at(-1)?.answer).toBe('Australia first, then');
+  expect(await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('dfly.draft.')))).toEqual([]);
+  expect(problems).toEqual([]);
+  await ctx.close();
+});
+
 test('The ask on the ticket page: answered there, then shown with its answer', async ({ browser }) => {
   const { ctx, page, problems } = await signedIn(browser);
   await project(page);

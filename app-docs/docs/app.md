@@ -116,7 +116,7 @@ Then come the questions people and agents have [asked you](workflow.md#asks), by
 - **Hands-on tests**: something to try for real. When there are more than a handful, they are grouped by the ticket's `lane-` tags (such as `lane-ios` or `lane-android`), so one sitting with the devices clears a batch.
 - **Information**: something only you know.
 
-Each ask shows the ticket, the question (tap to expand a long one), who asked and when, and **Unblocks N tickets** when other open tickets wait on it. Tap an option (the recommended one is marked) or write an answer, and the row goes as soon as it's saved. **Not now** hides it until tomorrow, next week or a date you choose; **Not mine** sends it back with a reason. Asks that unblock the most come first, then the oldest. Groups can be collapsed, and show their counts.
+Each ask shows the ticket, the question (tap to expand a long one), who asked and when, and **Unblocks N tickets** when other open tickets wait on it. Tap an option (the recommended one is marked) or write an answer, and the row goes as soon as it's saved. **Not now** hides it until tomorrow, next week or a date you choose; **Not mine** sends it back with a reason. Asks that unblock the most come first, then the oldest. Groups can be collapsed, and show their counts. The list updates itself every minute without disturbing what you are doing: a row that hasn't changed stays as it is, and a half-typed answer is kept, on this page and on the ticket, until you send it, even if you leave the page or reload the tab.
 
 Then the rest:
 

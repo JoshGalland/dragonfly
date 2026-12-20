@@ -6,6 +6,38 @@ import { signedIn } from './auth';
 
 const REFRESH_MS = 60_000;
 
+/** The sections of a Waiting answer and what names a row in each. */
+const ROW_ID: { [K in keyof Waiting]?: (x: any) => string | number } = {
+  asks: (x) => x.ask_id,
+  signoffs: (x) => x.signoff_id,
+  feedback: (x) => x.key,
+  reviews: (x) => x.key,
+  mentions: (x) => `${x.source ?? 'chat'}:${x.id}`,
+  runs: (x) => x.run,
+  skill_proposals: (x) => x.id,
+  top: (x) => `${x.section}:${x.key}:${x.id}`,
+};
+
+/**
+ * A fresh answer with every unchanged row replaced by the object already on screen. The page draws rows by object, so
+ * a row that did not change is left alone: what is typed in it, its focus and its open panels survive a refresh.
+ */
+export function keepRows(prev: Waiting | undefined, next: Waiting): Waiting {
+  if (!prev) return next;
+  const out = { ...next } as Record<string, unknown>;
+  for (const [section, id] of Object.entries(ROW_ID)) {
+    const before = (prev as unknown as Record<string, unknown[] | undefined>)[section];
+    const after = (next as unknown as Record<string, unknown[] | undefined>)[section];
+    if (!before || !after) continue;
+    const old = new Map(before.map((x) => [id!(x), x]));
+    out[section] = after.map((x) => {
+      const o = old.get(id!(x));
+      return o && JSON.stringify(o) === JSON.stringify(x) ? o : x;
+    });
+  }
+  return out as unknown as Waiting;
+}
+
 export const waiting = createRoot(() => {
   const [data, setData] = createSignal<Waiting | undefined>(undefined);
   const [error, setError] = createSignal<unknown>(null);
@@ -16,7 +48,7 @@ export const waiting = createRoot(() => {
     inFlight ??= api
       .get<Waiting>('/waiting')
       .then((w) => {
-        setData(w);
+        setData(keepRows(data(), w));
         setError(null);
       })
       .catch((e) => setError(e))
