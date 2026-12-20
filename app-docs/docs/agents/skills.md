@@ -3,9 +3,9 @@
 Two things in Dragonfly tell every agent on a project how to work, whichever tool it runs in:
 
 - A **working agreement** per project: instructions, a definition of done, and no-go areas. Every agent reads the same rules.
-- **Skills**: instructions an agent loads only when a task matches, such as a release checklist or how to triage a crash report. A skill is either global (every project) or belongs to one project.
+- **Skills**: instructions an agent loads only when a task matches, such as a release checklist or how to triage a crash report. A skill is either global (every project) or belongs to one project. It can be for everyone, or only for the members with certain [functions](#functions-and-audience) (lead, web, ios...). A skill marked **always load** is a [brief](#briefs): read in full at the start of every session.
 
-Agents read both over MCP. In a folder set up with [`dfly init`](any-agent.md), `dfly sync` also copies them into the files each tool reads on its own: skills into its skill folder, and the working agreement into `AGENTS.md`.
+Agents read both over MCP. In a folder set up with [`dfly init`](any-agent.md), `dfly sync` also copies them into the files each tool reads on its own: the skills for you into its skill folder, and the working agreement and your briefs into `AGENTS.md`. Keep every skill in Dragonfly rather than in each repository: each agent then pulls only the ones for its job.
 
 ## Working agreement
 
@@ -30,6 +30,9 @@ A skill follows the Agent Skills format that Claude Code, Codex and Gemini CLI s
 | Name | Lowercase letters, digits and single hyphens, at most 64 characters, e.g. `release-checklist`. It becomes the folder name and the slash-command name. Unique within its scope. |
 | Description | One line, at most 1,024 characters: what the skill does and when to use it. Agents see only this until they decide to load the skill, so make it specific. |
 | Instructions | The Markdown body: what goes in `SKILL.md` after the frontmatter |
+| For (`audience`) | The [functions](#functions-and-audience) it is for, e.g. `lead, web`. Empty (the default) means everyone. |
+| Always load (`always_load`) | Makes it a [brief](#briefs): agents read it in full at session start instead of loading it when a task matches |
+| Files (`files`) | Extra text files that go with it, such as `references/keycloak.md` or `scripts/check.sh` ([below](#skill-files)) |
 
 Who can do what:
 
@@ -38,11 +41,61 @@ Who can do what:
 | Read | Every signed-in user | Anyone who can see the project |
 | Create, edit, archive | Administrators | That project's managers, and administrators |
 
-Nothing is deleted. Archiving a skill stops agents getting it (the next `dfly sync` removes it from agent folders); restoring it brings it back. Every edit makes a new revision and the earlier text is kept: open the skill and choose **Show revisions**. Edits take `expected_revision`, so two people can't overwrite each other unknowingly.
+Nothing is deleted. Archiving a skill stops agents getting it (the next `dfly sync` removes it from agent folders); restoring it brings it back. Every edit makes a new revision and the earlier text, audience and files are kept: open the skill and choose **Show revisions**. Edits take `expected_revision`, so two people can't overwrite each other unknowingly.
 
-**Overrides.** In a project, a project skill replaces a global skill with the same name. Archive the project skill and the global one applies again.
+**Overrides.** In a project, a project skill replaces a global skill with the same name. Archive the project skill and the global one applies again. The override goes by name before the audience is looked at: a project skill for leads replaces the global skill of that name for everyone in the project, so members who aren't leads get neither.
 
-Manage skills on the **Skills** page (on phones, from **Projects**), or on a project's **Agents** tab.
+Manage skills on the **Skills** page (on phones, from **Projects**), or on a project's **Agents** tab. Both show every skill you can read, whoever it is for, with its audience, whether it is always loaded, and how often agents loaded it in the last 7 and 30 days.
+
+## Functions and audience
+
+A **function** says what someone does on a project: `lead`, `business`, `web`, `ios`, `android`, `desktop`, `hardware`, `assigner`, or any label you like. It is separate from the permission role (viewer to manager), which still decides what they may do.
+
+- Each member has up to 8 functions per project: lowercase letters, digits and hyphens, at most 32 characters each.
+- Project managers and administrators set them on the project's **Setup** tab (the **Functions** box next to the role), with `dfly member YT claude-web --functions web`, or with `PUT /api/v1/projects/YT/members` and `functions`.
+- Functions on a parent project carry down to its subprojects, together with any set on the subproject itself.
+- `get_project` returns yours as `your_functions` and each member's in `members`; `whoami` lists them per project.
+
+A skill's **audience** is a list of functions. Empty means everyone. A skill applies to you in a project when its audience is empty or shares a function with yours there. A global skill with an audience applies in each project where you have one of those functions.
+
+Which lists are filtered:
+
+| Where | What you get |
+|---|---|
+| `list_skills` / `GET /api/v1/skills` with a project | The skills that apply to you there (`audience=mine`, the default). `audience=all` gives every skill in the project. |
+| `list_skills` without a project | The MCP tool asks for yours (`audience=mine`): a project skill goes by your functions on its project, a global skill by your functions on any project. `GET /api/v1/skills` without a project lists everything you can read unless you pass `audience=mine`. |
+| `get_project` | The skills that apply to you, each with `audience` and `always_load` |
+| MCP prompts, `dfly sync`, a [run's brief](../runner.md) | Only the skills that apply to you |
+| `get_skill`, `GET /api/v1/skills/:id` | Any skill you can read, whoever it is for |
+| The web app's Skills page and Agents tab | Every skill you can read, with its audience shown |
+
+The audience is about relevance, not secrecy: anyone who can read a skill can still open it. People with no functions get only the skills for everyone in their filtered lists, and still see every skill on the web pages.
+
+## Briefs
+
+A skill with **always load** on is a brief: the agent reads it at the start of every session instead of waiting for a task to match. Use briefs for what an agent should always know about its job, such as "you are the web lead for Yall Talk; you own the design system and review every web change". They replace identity files kept in each repository.
+
+- `dfly sync` writes your briefs in full into the Dragonfly section of `AGENTS.md`, after the working agreement, under **Briefs**. They are also written as skill folders like any other skill.
+- A [run's brief](../runner.md) starts with them, in full.
+- Over MCP, `get_project` and `list_skills` mark them with `always_load: true`; an agent without the files reads each one with `get_skill` at session start.
+
+Give a brief an audience, or every agent on the project reads it.
+
+## Skill files
+
+A skill can carry extra text files: references an agent reads when it needs them, scripts it runs, templates. They are written next to `SKILL.md`, so the instructions can point at them (`see references/keycloak.md`).
+
+| Rule | Limit |
+|---|---|
+| Path | Relative, made of letters, digits, `.`, `_` and `-`, separated by `/`, e.g. `references/keycloak.md`. No leading `/`, no `..`, no hidden files, not `SKILL.md`. Two paths may not differ only in case. |
+| Content | UTF-8 text only |
+| Size | 200 KB per file, 20 files and 1 MB in all per skill |
+
+`save_skill` and `PATCH /api/v1/skills/:id` take `files` as changes: each `{path, content}` adds or replaces that file, `{path, content: null}` removes it, and files you don't list are kept. Every revision keeps the set of files it had, so an old revision's files can always be read again. `get_skill` lists the files (path and size); `get_skill` with `file` returns one file's content (`revision` for an older one); `GET /api/v1/skills/:id?file=PATH` does the same.
+
+## Usage
+
+Dragonfly records each time an agent loads a skill (`get_skill`, `GET /api/v1/skills/:id`, `dfly skill`) and each skill a `dfly sync` pulls. `GET /api/v1/skills` and the Skills page show, per skill, the loads in the last 7 and 30 days, the syncs, and when and by whom it was last loaded. Looking at a skill in the web app doesn't count. Use it to find skills nobody loads, and descriptions that don't make agents pick them up.
 
 ## How agents get them
 
@@ -50,12 +103,12 @@ Manage skills on the **Skills** page (on phones, from **Projects**), or on a pro
 
 | Tool | What it does |
 |---|---|
-| `get_project` | The project, with its `working_agreement` and the `skills` that apply (name and description) |
-| `list_skills` | Skills you can read; with `project`, the ones that apply there |
-| `get_skill` | One skill's instructions, by `name` (and `project`) or `id` |
-| `save_skill` | Create or edit a skill by name; `archived: true` archives it. Refused unless you may write that scope. |
+| `get_project` | The project, with its `working_agreement`, `your_functions` and the `skills` that apply to you (name, description, audience, always_load) |
+| `list_skills` | The skills that apply to you; with `project`, the ones that apply to you there. `audience: "all"` lists every one. |
+| `get_skill` | One skill's instructions and file list, by `name` (and `project`) or `id`; with `file`, one file's content |
+| `save_skill` | Create or edit a skill by name, with `audience`, `always_load` and `files`; `archived: true` archives it. Refused unless you may write that scope. |
 
-Each skill is also an **MCP prompt**, so agents that show prompts as commands can run one directly. In Claude Code they appear as `/mcp__dragonfly__<name>`. With `dfly mcp` in a folder set up by `dfly init`, the folder's project skills use their own names; elsewhere a project skill is named `<project>-<name>` (for example `yt-triage`). Connecting to `/mcp?project=YT` gives the bare names too.
+Each skill that applies to you is also an **MCP prompt**, so agents that show prompts as commands can run one directly. In Claude Code they appear as `/mcp__dragonfly__<name>`. With `dfly mcp` in a folder set up by `dfly init`, the folder's project skills use their own names; elsewhere a project skill is named `<project>-<name>` (for example `yt-triage`). Connecting to `/mcp?project=YT` gives the bare names too.
 
 **As files**, with `dfly sync` (below), so each tool finds them the way it finds any skill, even before it calls Dragonfly.
 
@@ -67,11 +120,14 @@ Run it in a folder set up by `dfly init`; `dfly init` runs it once at the end (s
 dfly sync              # or --dry-run to see the changes first
 ```
 
-It reads the folder's `.dragonfly.json` (server, project, and the profile or `token_env`), fetches the project's working agreement and the skills that apply, then:
+It reads the folder's `.dragonfly.json` (server, project, and the profile or `token_env`), fetches the project's working agreement and the skills that apply to the signed-in user (`GET /api/v1/skills/pull`: those for everyone and those for your functions, with their files), then:
 
-1. Writes each skill as `<skill folder>/<name>/SKILL.md`: YAML frontmatter with `name` and `description`, a comment saying Dragonfly wrote it, then the instructions.
-2. Removes the skills that were archived or no longer apply.
-3. Rewrites the Dragonfly section of `AGENTS.md` (between the `dragonfly:begin` and `dragonfly:end` markers) with the working agreement. Your own text in `AGENTS.md` is kept.
+1. Writes each skill as `<skill folder>/<name>/SKILL.md`: YAML frontmatter with `name` and `description`, a comment saying Dragonfly wrote it, then the instructions. The skill's files go next to it, e.g. `<skill folder>/<name>/references/keycloak.md`.
+2. Removes the skills, and the skill files, that were archived, removed or no longer apply to you.
+3. Rewrites the Dragonfly section of `AGENTS.md` (between the `dragonfly:begin` and `dragonfly:end` markers) with the working agreement and your [briefs](#briefs) in full. Your own text in `AGENTS.md` is kept.
+4. In a git repository, keeps its own output out of git (below).
+
+The output also lists `your_functions` and the `briefs`. So that each agent gets the skills for its job, sign each folder in as the agent that works there (for example `dfly init --profile claude-web`) and give that agent its functions.
 
 The skill folders it writes, for the agents `dfly init` set up (`--agents` on `dfly sync` overrides):
 
@@ -87,9 +143,19 @@ The skill folders it writes, for the agents `dfly init` set up (`--agents` on `d
 `dfly sync` keeps a list of the skill folders it wrote in `.dragonfly-skills.json`, and only ever updates or removes those:
 
 - A skill folder you wrote by hand is never touched. If it has the same name as a Dragonfly skill, that skill is skipped and the output says so; rename one of them.
-- If someone edited a `SKILL.md` that Dragonfly wrote, `dfly sync` leaves it and says so, rather than lose the edit. Make the change in Dragonfly instead, or run `dfly sync --force` to replace it.
+- If someone edited a `SKILL.md` or a skill file that Dragonfly wrote, `dfly sync` leaves it and says so, rather than lose the edit. Make the change in Dragonfly instead, or run `dfly sync --force` to replace it.
+- Inside a skill folder it manages, it writes and removes only the files it wrote (they are listed in `.dragonfly-skills.json` too). A file someone else put there stays, and so does the folder.
 - If the list is lost, folders whose `SKILL.md` carries Dragonfly's comment are taken back over.
 
-Running it again with nothing changed changes nothing. Commit the skill folders and `.dragonfly-skills.json` with the rest of the folder if you like; they hold no token.
+Running it again with nothing changed changes nothing.
 
-The output is JSON like every `dfly` command: the skills, each file with `create`, `update`, `delete` or `unchanged`, and anything `skipped` with the reason.
+### Kept out of git
+
+What `dfly sync` writes depends on who runs it (each agent gets the skills for its functions), so it doesn't belong in the repository. When the folder is in a git repository, `dfly sync` lists each skill folder it manages and `.dragonfly-skills.json` in the folder's `.gitignore`, between `# dragonfly:begin` and `# dragonfly:end` lines that it rewrites each time. It leaves out:
+
+- paths git already tracks: ignoring them would do nothing. The output names them under `gitignore.tracked`; to stop tracking them, run `git rm -r --cached` on them and sync again.
+- paths another `.gitignore` rule already covers (`gitignore.already_ignored`).
+
+Skill folders you wrote yourself are never added. `AGENTS.md` isn't either: commit it or not as you like.
+
+The output is JSON like every `dfly` command: the skills, each file with `create`, `update`, `delete` or `unchanged`, anything `skipped` with the reason, and what it did about `.gitignore`.

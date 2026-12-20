@@ -8,7 +8,7 @@ Dragonfly itself never runs repository code. It queues runs, hands them to runne
 
 1. Someone starts a run on a ticket: a person with the developer role or above (**Start run** on the ticket page, `start_run`, `dfly run start`), or the project's [assigner](#the-assigner). The server checks that the ticket is [eligible](#which-tickets-runs-take) and queues the run.
 2. A runner asks for work. In one step the server checks the [limits](#limits), picks a free agent user from the project's pool, claims the ticket as that user (the ticket's branch is made as for any claim), and gives the runner a **run token** and the run's brief.
-3. The runner starts a sandbox: it clones the repository, checks out the ticket's branch (`dfly clone`, `dfly work --here`) and starts the agent with the brief: the ticket, its acceptance criteria and history, earlier runs, the project's working agreement and skills, the paths runs must never touch, and how to finish.
+3. The runner starts a sandbox: it clones the repository, checks out the ticket's branch (`dfly clone`, `dfly work --here`) and starts the agent with the brief: the ticket, its acceptance criteria and history, earlier runs, the project's working agreement, the skills for the run agent's [functions](agents/skills.md#functions-and-audience) (with its [briefs](agents/skills.md#briefs), the always-load skills, in full at the top), the paths runs must never touch, and how to finish.
 4. While the agent works, the runner sends a heartbeat every 30 seconds. The heartbeat renews the claim, reports the phase (context, act, verify, finishing) and the cost so far, and carries a stop request back.
 5. When the agent stops, a finisher checks the work: anything uncommitted is committed; if a [never-touch path](#never-touch-paths) changed, nothing is pushed; otherwise the branch is pushed and, if the agent didn't hand the ticket on itself, the change is opened with a review request (a draft change if the run failed or was stopped).
 6. The runner reports the end. The server works out the outcome from the ticket itself, hands the ticket back with a note if the run still holds it, revokes the run token and posts one line in the ticket's chat thread.
@@ -68,6 +68,8 @@ The time limits are enforced twice: the runner stops the sandbox at the deadline
 ## The assigner
 
 A project can have an **assigner**: an agent user (for example `yt-assigner`) that decides which tickets to start runs on. Every 30 minutes, and when a run slot frees, Dragonfly queues a short assigner run (unless runs are paused, no slot is free, nothing is eligible, or one is already running). The assigner reads the eligible tickets and what is running, starts runs with a one-line reason each, and comments or tags where a ticket needs a person first.
+
+Its brief gets the skills for its own [functions](agents/skills.md#functions-and-audience), so give it a function such as `assigner` and write its dispatch rules as an always-load skill for that function.
 
 The assigner can only read, comment, tag and start or stop runs. Give it the **updater** role: it can't claim, code, merge, override a gate or change settings, and its run token can't either. It starts runs only because the project grants it `start_runs`; the server checks eligibility on each start as for anyone else.
 

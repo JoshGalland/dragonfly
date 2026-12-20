@@ -32,13 +32,13 @@ dfly init --project YT --profile yt-web
 | File | For | What it holds |
 |---|---|---|
 | `.dragonfly.json` | `dfly` in a shell | Server URL, profile name, project and the agents set up; no token |
-| `AGENTS.md` | Every agent | A Dragonfly section: how to start a session, pick up work, record findings and finish, plus the project's working agreement |
+| `AGENTS.md` | Every agent | A Dragonfly section: how to start a session, pick up work, record findings and finish, plus the project's working agreement and your [briefs](skills.md#briefs) |
 | `.mcp.json`, `CLAUDE.md` | Claude Code | The MCP server; `@AGENTS.md`, so Claude Code reads the shared instructions |
 | `.claude/settings.local.json` | Claude Code | Approves the server on this machine. Keep it out of git. |
 | `.codex/config.toml` | Codex | The MCP server. Codex reads project config only once you trust the project. |
 | `.gemini/settings.json` | Gemini CLI | The MCP server, and `AGENTS.md` added to its context files |
 | `.cursor/mcp.json` | Cursor | The MCP server |
-| `.claude/skills/`, `.agents/skills/`, `.dragonfly-skills.json` | Claude Code; Codex and Gemini CLI | The project's skills, written by `dfly sync`, and the list of folders it manages |
+| `.claude/skills/`, `.agents/skills/`, `.dragonfly-skills.json` | Claude Code; Codex and Gemini CLI | The skills that apply to you, with their files, written by `dfly sync`, and the list of folders it manages. In a git repository they are listed in `.gitignore`. |
 
 Every agent starts the same stdio server, `dfly mcp --profile yt-web`. `--agents claude,codex` limits which agents are set up, and `--dry-run` shows the changes without writing them.
 
@@ -56,7 +56,9 @@ Skills and the working agreement live in Dragonfly, where project managers edit 
 dfly sync              # --dry-run first if you like
 ```
 
-It writes each skill the project uses as `SKILL.md` in `.claude/skills/<name>/` (Claude Code) and `.agents/skills/<name>/` (Codex and Gemini CLI), removes archived ones, and rewrites the Dragonfly section of `AGENTS.md` with the working agreement. It only ever changes the skill folders it wrote, which it lists in `.dragonfly-skills.json`; your own skills are left alone. Run it after skills or the agreement change, for example from a git hook or at the start of a session.
+It writes each skill that applies to you as `SKILL.md` in `.claude/skills/<name>/` (Claude Code) and `.agents/skills/<name>/` (Codex and Gemini CLI), with the skill's files next to it, removes the ones that were archived or no longer apply, and rewrites the Dragonfly section of `AGENTS.md` with the working agreement and your briefs (always-load skills) in full. It only ever changes the skill folders and files it wrote, which it lists in `.dragonfly-skills.json`; your own skills are left alone. In a git repository it also lists those folders and `.dragonfly-skills.json` in `.gitignore`, unless git already tracks them. Run it after skills or the agreement change, for example from a git hook or at the start of a session.
+
+Which skills apply depends on who the folder signs in as. A skill is for everyone or for some [functions](skills.md#functions-and-audience) (lead, web, ios...), and each project member has their own functions. So sign each agent's folder in as that agent (`dfly login --profile claude-web`, then `dfly init --profile claude-web`) and have a project manager give it its functions on the project's **Setup** tab or with `dfly member YT claude-web --functions web`. Its next `dfly sync` pulls the skills for its job, and nothing else.
 
 ## Machines without Node: `--remote`
 
@@ -73,7 +75,7 @@ dfly init --project YT --remote --token-env YT_WEB_TOKEN    # default variable: 
 | Gemini CLI | `.gemini/settings.json`: `httpUrl`, and the header with `${YT_WEB_TOKEN}` |
 | Cursor | `.cursor/mcp.json`: `url`, and the header with `${env:YT_WEB_TOKEN}` |
 
-`dfly sync` needs `dfly`, so in a `--remote` folder run it wherever `dfly` is installed and commit the skill folders, or let agents read skills over MCP. The folder still holds no token, so you can set it up once and commit it; on each machine, set the variable in the shell you start agents from (a password manager's CLI or direnv works well). The agent works as whoever owns that token. `.dragonfly.json` records the variable as `token_env`, and `dfly` in a shell uses it too. Run `dfly init` without `--remote` to switch back.
+`dfly sync` needs `dfly`, so in a `--remote` folder run it wherever `dfly` is installed and commit the skill folders (`git add -f` them once: `dfly sync` leaves tracked folders out of `.gitignore`), or let agents read skills over MCP. The folder still holds no token, so you can set it up once and commit it; on each machine, set the variable in the shell you start agents from (a password manager's CLI or direnv works well). The agent works as whoever owns that token. `.dragonfly.json` records the variable as `token_env`, and `dfly` in a shell uses it too. Run `dfly init` without `--remote` to switch back.
 
 ## Which identity is used
 

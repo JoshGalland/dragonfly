@@ -32,9 +32,9 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 
 | Tool | What it does | Changes data |
 |---|---|---|
-| `whoami` | Your user, token scopes and role in each project | no |
+| `whoami` | Your user, token scopes, and role and functions in each project | no |
 | `list_projects` | Projects you can see, open counts, your role | no |
-| `get_project` | Categories, versions, members, allowed values; `flow`: each column's count and [WIP limit](../workflow.md#wip-limits), `wip_mode` and `require_ready`; the project's `working_agreement` and the `skills` that apply; `done`: the [Definition of Done](../workflow.md#definition-of-done) mode and rules; `signoff`: tags and categories that need [sign-off](../workflow.md#sign-off), and who can give it | no |
+| `get_project` | Categories, versions, members, allowed values; `flow`: each column's count and [WIP limit](../workflow.md#wip-limits), `wip_mode` and `require_ready`; the project's `working_agreement`; `your_functions` and each member's `functions`; the `skills` that apply to you (`always_load: true` marks [briefs](skills.md#briefs)); `done`: the [Definition of Done](../workflow.md#definition-of-done) mode and rules; `signoff`: tags and categories that need [sign-off](../workflow.md#sign-off), and who can give it | no |
 | `update_project` | Change a project's details, flow settings (`wip_limits`, `wip_mode`, `require_ready`), `working_agreement`, `done` or `signoff` (manager) | yes |
 | `search_issues` | Search with filters; most urgent first, 50 a page. `text` is [full-text](../reference/api.md#full-text-search), best match first, and each hit has a `match` snippet; `type` is an array of [ticket types](../reference/fields.md#ticket-types); `ready` lists [Ready](../workflow.md#ready) tickets or the rest | no |
 | `get_issue` | Full ticket with `acceptance_criteria`, `ready` (and why not), notes, links, tests and verification, docs, `reviews`, `done` (each Definition of Done rule, passing or not), `signoff` (whether a person must approve, and its state), `signoffs`, claim, history, `allowed_transitions` | no |
@@ -88,9 +88,9 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `chat_search` | Full-text search of messages you can see; best match first, with a `match` snippet | no |
 | `issue_chat` | Messages that mention a ticket key | no |
 | `issue_thread` | Get or start a ticket's one chat thread, with recent replies; reply with `chat_post` and `parent_id` | yes |
-| `list_skills` | Skills you can read; with `project`, the ones that apply there | no |
-| `get_skill` | A skill's instructions, by `name` (and `project`) or `id` | no |
-| `save_skill` | Create or edit a skill by name, or archive it (administrators: global; project managers: their project) | yes |
+| `list_skills` | The skills that apply to you (for everyone or your [functions](skills.md#functions-and-audience)); with `project`, the ones that apply to you there; `audience: "all"` for every one | no |
+| `get_skill` | A skill's instructions and file list, by `name` (and `project`) or `id`; `file` returns one file's content (`revision` for an older one). Counted as a load | no |
+| `save_skill` | Create or edit a skill by name, with `audience`, `always_load` and `files` changes, or archive it (administrators: global; project managers: their project) | yes |
 | `upload_attachment` | Upload a file (base64, up to 5 MB; with `dfly mcp`, a local `path`) as a pending attachment | yes |
 | `attach_files` | Attach uploads to a ticket or to your own chat message | yes |
 | `get_attachment` | See an attachment: images as an image, text files as text, other files as details and a download link | no |
@@ -98,6 +98,6 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 
 ## Prompts
 
-Every skill you can read is also an MCP prompt, with an optional `request` argument. Agents that show prompts as commands list them; in Claude Code they are `/mcp__dragonfly__<name>`. A global skill's prompt has the skill's name and a project skill's is `<project>-<name>`, unless the server knows the folder's project: `dfly mcp` in a folder set up by `dfly init`, or the URL `/mcp?project=YT`. Then that project's skills use their own names. See [Skills and working agreements](skills.md).
+Every skill that applies to you is also an MCP prompt, with an optional `request` argument. Agents that show prompts as commands list them; in Claude Code they are `/mcp__dragonfly__<name>`. A global skill's prompt has the skill's name and a project skill's is `<project>-<name>`, unless the server knows the folder's project: `dfly mcp` in a folder set up by `dfly init`, or the URL `/mcp?project=YT`. Then that project's skills use their own names. See [Skills and working agreements](skills.md).
 
 The chat tools are described in [Chat](../chat.md), and files in [Files and photos](../attachments.md#for-agents): `chat_post`, `add_note` and `report_issue` take `attachment_ids`, and messages, tickets and notes list their `attachments`. No tool deletes anything. Tool results are the same JSON the [REST API](../reference/api.md) returns; a failed call returns `isError: true` with the error's `message` and `hint`.

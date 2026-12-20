@@ -25,9 +25,10 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly init --project YT --remote [--token-env VAR]` | The same, but agents connect straight to `/mcp` with the token from `VAR` ([guide](../agents/any-agent.md#machines-without-node-remote)) |
 | `dfly profiles` | Saved profiles, without their tokens |
 | `dfly init --project YT [--profile NAME] [--agents all\|claude,codex,gemini,cursor] [--dir .] [--dry-run] [--no-sync]` | Set up a folder for every coding agent, then run `dfly sync` ([guide](../agents/any-agent.md)) |
-| `dfly sync [--dir .] [--dry-run] [--force] [--agents ...]` | In a folder set up by `dfly init`: write the project's skills into each agent's skill folder, remove archived ones, and put the working agreement in `AGENTS.md`. Touches only the skill folders it wrote ([guide](../agents/skills.md#dfly-sync)) |
-| `dfly skills [--project YT] [--archived]` | Skills you can read; with `--project`, the ones that apply there |
-| `dfly skill <id>` / `dfly skill --project YT --name NAME` | One skill with its instructions |
+| `dfly sync [--dir .] [--dry-run] [--force] [--agents ...]` | In a folder set up by `dfly init`: write the skills that apply to you (for everyone or your functions), with their files, into each agent's skill folder, remove the ones that no longer apply, and put the working agreement and your briefs in `AGENTS.md`. Touches only the skill folders and files it wrote; in a git repository, lists them in `.gitignore` unless git tracks them ([guide](../agents/skills.md#dfly-sync)) |
+| `dfly skills [--project YT] [--audience mine\|all] [--archived]` | Skills you can read; with `--project`, the ones that apply to you there (`--audience all`: every one) |
+| `dfly skill <id>` / `dfly skill --project YT --name NAME` | One skill with its instructions and file list; `--file PATH` (and `--revision N`) prints one file instead |
+| `dfly member KEY USERNAME [--role developer] [--functions lead,web]` | Add a member, or change their role or [functions](../agents/skills.md#functions-and-audience) (managers); `--functions ""` clears them |
 | `dfly whoami` | Your user, scopes and roles |
 | `dfly projects` / `dfly project YT` | List projects / one project |
 | `dfly flow YT [--wip assigned=5,review=3,new=none] [--wip-mode warn\|enforce] [--require-ready on\|off]` | A project's [WIP limits](../workflow.md#wip-limits) and counts per column and its Ready gate; with options, change them (manager). `none` removes a limit |

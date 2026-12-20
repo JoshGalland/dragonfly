@@ -132,9 +132,9 @@ The body takes the filters `project`, `include_subprojects`, `min_severity`, `mi
 |---|---|
 | `GET /projects` | Projects you can see |
 | `POST /projects` | Create a project (admin): `key`, `name`, `description`, `parent` |
-| `GET /projects/{key}` | Categories, versions, members, allowed values, `flow` ([below](#flow-settings)), the `working_agreement`, the `skills` that apply, and the quality gates `done` and `signoff` ([below](#quality-gates)) |
+| `GET /projects/{key}` | Categories, versions, members (each with `role` and `functions`), `your_role`, `your_functions`, allowed values, `flow` ([below](#flow-settings)), the `working_agreement`, the `skills` that apply to you (with `audience` and `always_load`), and the quality gates `done` and `signoff` ([below](#quality-gates)) |
 | `PATCH /projects/{key}` | Rename, describe or archive; set `wip_limits`, `wip_mode` and `require_ready`; set the working agreement with `working_agreement: { instructions, definition_of_done, no_go_areas }` (any of them); set `done` and `signoff`; set `github_repo` (`owner/name`) and `github_default_branch` for the [Factory view](../factory.md#github), `null` to remove. Manager |
-| `PUT /projects/{key}/members` | Add a member or change their role (manager) |
+| `PUT /projects/{key}/members` | Add a member or change their role or functions (manager): `username`, `role` (needed to add someone new), `functions` (up to 8, e.g. `["lead", "web"]`; replaces the list, `[]` clears it). Returns `members` |
 | `POST /projects/{key}/categories` | Add a category (manager) |
 | `POST /projects/{key}/versions` | Add a version (manager) |
 | `PATCH /projects/{key}/versions/{name}` | Update or release a version (manager) |
@@ -247,11 +247,21 @@ See [Skills and working agreements](../agents/skills.md) for who can read and wr
 
 | Method and path | What it does |
 |---|---|
-| `GET /skills` | Skills you can read: global ones and those of your projects. `?project=YT` gives the skills that apply there (a project skill replaces a global one of the same name); `scope=project` or `scope=global` narrows it; `name`, `archived=true` (include archived) and `include_body=true` (include the instructions). Also returns `can_write_global` |
-| `POST /skills` | Create a skill: `name`, `description` (one line), `body` (Markdown), and `project` for a project skill (its managers) or none for a global one (administrators) |
-| `GET /skills/{id}` | A skill with its `body`, `revision`, `archived` and `can_edit` |
-| `PATCH /skills/{id}` | Change `description` or `body`, or archive with `archived: true` (`false` restores); `expected_revision` refuses the change if someone else got there first (409 `REVISION_CONFLICT`). Each change is a new revision |
-| `GET /skills/{id}/revisions` | Every revision, newest first, with its text |
+| `GET /skills` | Skills you can read: global ones and those of your projects. `?project=YT` gives the skills that apply to you there (a project skill replaces a global one of the same name, then only those for everyone or for one of your functions are kept); `audience=all` keeps every one, `audience=mine` filters without a project too; `scope=project` or `scope=global` narrows it; `name`, `archived=true` (include archived) and `include_body=true` (include the instructions). Each skill has `audience`, `always_load`, `files` (path and size) and `usage`. Also returns `can_write_global`, and with a project `your_functions` |
+| `GET /skills/pull?project=YT` | For `dfly sync`: the skills that apply to you in the project, each with its `body` and `files` with their `content`, plus `your_functions`. Each one is counted as a sync |
+| `POST /skills` | Create a skill: `name`, `description` (one line), `body` (Markdown), and `project` for a project skill (its managers) or none for a global one (administrators); optional `audience`, `always_load` and `files` |
+| `GET /skills/{id}` | A skill with its `body`, `revision`, `archived`, `can_edit`, `audience`, `always_load`, `files` and `usage`; counted as a load (`project=YT` records where; `track=false` doesn't count it). `?file=PATH` returns that file instead (`path`, `size`, `content`), `&revision=N` as it was then |
+| `PATCH /skills/{id}` | Change `description`, `body`, `audience` or `always_load`, change `files`, or archive with `archived: true` (`false` restores); `expected_revision` refuses the change if someone else got there first (409 `REVISION_CONFLICT`). Each change is a new revision |
+| `GET /skills/{id}/revisions` | Every revision, newest first, with its text, `audience`, `always_load` and `files` |
+
+A skill's fields:
+
+| Field | Type | Notes |
+|---|---|---|
+| `audience` | string[] | Functions it is for; `[]` (the default) means everyone. Up to 16, same rules as member functions: lowercase letters, digits and hyphens, at most 32 characters |
+| `always_load` | boolean | A brief: read in full at session start |
+| `files` | `{path, content}`[] on writes; `{path, size}`[] on reads | On writes, changes: `content` adds or replaces that file, `content: null` removes it, unlisted files stay. Relative paths (`references/x.md`), UTF-8 text, at most 200 KB a file, 20 files and 1 MB a skill |
+| `usage` | object | `loads_7d`, `loads_30d` (get_skill loads), `syncs_7d`, `syncs_30d` (dfly sync pulls), `last_loaded_at`, `last_loaded_by`, `last_synced_at` |
 
 ### Attachments
 
@@ -271,7 +281,7 @@ Attach with `attachment_ids` (up to 10) on `POST /chat/channels/{channel}/messag
 
 | Method and path | What it does |
 |---|---|
-| `GET /me` | Your user, scopes and project roles |
+| `GET /me` | Your user, scopes, and your `role` and `functions` in each project |
 | `GET /users` | Users (to pick a handler) |
 | `POST /users` | Create a user (admin) |
 | `GET /tokens` | Your tokens (never the secrets) |
