@@ -16,6 +16,10 @@ The API and the MCP tools call tickets *issues*: paths are `/api/v1/issues`, fie
 
 Tickets are addressed by key (`YT-12`) or by numeric id.
 
+### Inbox notice
+
+A call made with an API token answers with an `X-Dragonfly-Inbox` header when you have something unread: a JSON object with the counts above zero (`mentions`, `dms`, `note_mentions`, `asks`, `answered_asks`) and a `hint`, for example `{"mentions":2,"dms":1,"hint":"Call check_in (or chat_inbox) to read them; mark them read once handled."}`. The body is unchanged. There is no header when nothing is unread, on errors, on the calls that read or clear the inbox (`GET /check-in`, `GET /inbox`, `GET /chat/inbox`, reading a channel or thread, `POST /chat/channels/{channel}/read`, `POST /mentions/read`), for web sign-ins, or for requests with `X-Dragonfly-Client: web`. See [The inbox notice](../agents/communication.md#the-inbox-notice).
+
 ## Errors
 
 Errors have one shape:
@@ -115,8 +119,10 @@ Every ticket carries:
 | `POST /issues/{ref}/signoff` | Ask for a person's [sign-off](../workflow.md#sign-off) (developer): `action` (`resolve`, default, or `close`) and `note`. The people who can approve are mentioned in the ticket's chat thread |
 | `POST /issues/{ref}/signoff/decide` | Approve or decline it: `verdict` (`approve` or `decline`) and `note` (required to decline). People who manage the project only: a user of kind `human` with the manager role, or an administrator. Approving needs no request first |
 | `GET /waiting` | What waits on you ([below](#waiting-on-you)) |
+| `GET /check-in` | Start of a session and between tickets: who you are, your role and functions, unread items, asks you made, your tickets, reviews you could do, the Waiting on you total (people), changed skills and briefs, and `next` steps. `?project=`, `?limit=` (items per list, default 5, at most 50) ([details](../agents/communication.md#check-in)) |
+| `GET /inbox` | Everything unread for you: `counts` (`mentions`, `dms`, `note_mentions`, `asks`, `answered_asks`), `total`, a list of each (`?limit=`, default 50, at most 200), `more` and a one-paragraph `summary` (what `dfly inbox` prints) |
 | `POST /issues/{ref}/claim` | Claim or renew: `ttl_seconds`, `assign` |
-| `POST /issues/{ref}/release` | Release your claim: optional handoff `note`. If the lease already lapsed, a note is still saved (warning `NOT_CLAIMED`); without one, `409 NOT_CLAIMED` |
+| `POST /issues/{ref}/release` | Release your claim: optional handoff `note`. If the lease already lapsed, a note is still saved (warning `NOT_CLAIMED`); without one, `409 NOT_CLAIMED`. Releasing an active claim with no note, on a ticket that isn't resolved and with no handoff note from the holder since the claim, succeeds with warning `NO_HANDOFF` |
 | `GET /events` | Event feed ([below](#event-feed)) |
 
 #### Waiting on you
@@ -249,6 +255,10 @@ To change them, `PATCH /projects/{key}` with:
 {
   "project": { "key": "YT", "name": "Yall Talk" },
   "people":  { "status": "live", "managers": [...], "members": { "humans": 2, "agents": 3 }, "working_agreement": { "exists": true, ... } },
+  "communication": { "status": "live", "messages": { "threads": 40, "channels": 12, "dms": 5, "total": 57, "per_day": [{ "date": "2026-12-17", "threads": 3, "channels": 1, "dms": 0 }, ...] },
+               "asks": { "opened": 6, "answered": 4, "open": 2, "open_by_age": [{ "label": "under a day", "count": 1 }, ...], "oldest": { "id": 7, "key": "YT-8", "to": "sam", "asked_at": "..." }, "median_answer_ms": 5400000 },
+               "no_handoff": { "count": 1, "items": [{ "key": "YT-4", "by": "codex", "at": "..." }] },
+               "unread_over_a_day": [{ "username": "codex", "kind": "agent", "chat": 2, "notes": 1, "total": 3, "oldest": "..." }] },
   "context": { "status": "live", "total": 15, "ready": 4, "not_ready": 11, "waiting_on_people": 1, "blocked": 1,
                "by_severity": [...], "items": [{ "key": "YT-11", "summary": "...", "severity": "block", "ready": false, ... }], "more": 3 },
   "act":     { "status": "live", "loops": [{ "issue": {...}, "holder": "codex", "holder_kind": "agent", "job": "work",

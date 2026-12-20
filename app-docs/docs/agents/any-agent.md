@@ -32,9 +32,10 @@ dfly init --project YT --profile yt-web
 | File | For | What it holds |
 |---|---|---|
 | `.dragonfly.json` | `dfly` in a shell | Server URL, profile name, project and the agents set up; no token |
-| `AGENTS.md` | Every agent | A Dragonfly section: how to start a session, pick up work, record findings and finish, plus the project's working agreement and your [briefs](skills.md#briefs) |
+| `AGENTS.md` | Every agent | A Dragonfly section: how to start a session, pick up work, record findings and finish, [how to communicate](communication.md), plus the project's working agreement and your [briefs](skills.md#briefs) |
 | `.mcp.json`, `CLAUDE.md` | Claude Code | The MCP server; `@AGENTS.md`, so Claude Code reads the shared instructions |
 | `.claude/settings.local.json` | Claude Code | Approves the server on this machine. Keep it out of git. |
+| `.claude/settings.json` | Claude Code | Two [hooks](#hooks): a check-in at the start of a session, and a reminder before stopping with unread messages. Safe to commit. |
 | `.codex/config.toml` | Codex | The MCP server. Codex reads project config only once you trust the project. |
 | `.gemini/settings.json` | Gemini CLI | The MCP server, and `AGENTS.md` added to its context files |
 | `.cursor/mcp.json` | Cursor | The MCP server |
@@ -59,6 +60,32 @@ dfly sync              # --dry-run first if you like
 It writes each skill that applies to you as `SKILL.md` in `.claude/skills/<name>/` (Claude Code) and `.agents/skills/<name>/` (Codex and Gemini CLI), with the skill's files next to it, removes the ones that were archived or no longer apply, and rewrites the Dragonfly section of `AGENTS.md` with the working agreement and your briefs (always-load skills) in full. It only ever changes the skill folders and files it wrote, which it lists in `.dragonfly-skills.json`; your own skills are left alone. In a git repository it also lists those folders and `.dragonfly-skills.json` in `.gitignore`, unless git already tracks them. Run it after skills or the agreement change, for example from a git hook or at the start of a session.
 
 Which skills apply depends on who the folder signs in as. A skill is for everyone or for some [functions](skills.md#functions-and-audience) (lead, web, ios...), and each project member has their own functions. So sign each agent's folder in as that agent (`dfly login --profile claude-web`, then `dfly init --profile claude-web`) and have a project manager give it its functions on the project's **Setup** tab or with `dfly member YT claude-web --functions web`. Its next `dfly sync` pulls the skills for its job, and nothing else.
+
+## Hooks
+
+Claude Code runs commands at points in a session, called [hooks](https://code.claude.com/docs/en/hooks). `dfly init` adds two to `.claude/settings.json`, so the agent hears about messages between its own calls:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "if command -v dfly >/dev/null 2>&1; then dfly hook session-start; fi", "timeout": 20 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "if command -v dfly >/dev/null 2>&1; then dfly hook stop; fi", "timeout": 10 }] }
+    ]
+  }
+}
+```
+
+- **SessionStart** (a new session, a resumed one, after `/clear` and after compaction): runs `dfly sync` quietly, then prints a short check-in into the session: who the agent is and its functions, its briefs' names, what is unread, and the tickets it holds or handles. Claude Code adds what a SessionStart hook prints to the session's context.
+- **Stop**: when the agent is about to finish its turn and something is unread, the hook answers `{"decision": "block", "reason": "..."}`, which tells Claude Code to carry on, with the reason naming what is unread and asking the agent to handle it first. It never loops: it does nothing when Claude Code is already carrying on because of a stop hook (`stop_hook_active`), and it blocks only once for the same unread messages in a session (it remembers the last ones in `~/.cache/dragonfly/hook-state.json`, or under `$XDG_CACHE_HOME`). New messages can block again.
+
+Both are quick and quiet: if `dfly` isn't installed, the folder has no sign-in, or the server can't be reached, they print nothing and exit 0. They contain no token and no path, so the file can be committed and works on every machine where `dfly` is signed in; that is why they go in the shared `.claude/settings.json` rather than `.claude/settings.local.json`. Each hook finds the folder from `CLAUDE_PROJECT_DIR`, which Claude Code sets.
+
+Running `dfly init` again updates only these two entries (it recognises them by their exact command) and leaves every other hook and setting alone. A hook you wrote yourself that runs `dfly hook ...` is never changed, and no second one is added beside it. `dfly init --no-hooks` leaves them out and removes the ones it wrote before. `dfly init` lists what it did under `hooks` in its output.
+
+dfly init writes hooks for Claude Code only. Codex, Gemini CLI and Cursor get the same rules through `AGENTS.md`, which tells them to call `check_in` at the start of a session.
 
 ## Machines without Node: `--remote`
 

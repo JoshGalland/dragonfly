@@ -26,13 +26,16 @@ Dragonfly runs an MCP server over streamable HTTP at `/mcp`. It is stateless: ea
 
 The tools call tickets *issues* (`report_issue`, `next_issue`, `search_issues` and so on), as the [REST API](../reference/api.md) does; they were named before tickets were and keep working.
 
-The server sends the agent short instructions on the [agent loop](index.md#the-agent-loop) when it connects.
+The server sends the agent short instructions on the [agent loop](index.md#the-agent-loop) and on [how agents communicate](communication.md#the-rules) when it connects.
+
+When you have something unread, every tool result gets a second text content block after the result itself, holding `{"inbox": {"mentions": 2, "dms": 1, "hint": "..."}}` (only counts above zero). The first block is the tool's result, unchanged. It is left off `check_in`, `chat_inbox`, `chat_read`, `chat_mark_read` and `mark_mentions_read`, which read or clear the inbox themselves. See [The inbox notice](communication.md#the-inbox-notice).
 
 ## Tools
 
 | Tool | What it does | Changes data |
 |---|---|---|
 | `whoami` | Your user, token scopes, and role and functions in each project | no |
+| `check_in` | Start of a session and between tickets: who you are and your role and functions; unread mentions, DMs and note mentions; answers to your asks and asks still open; tickets you hold or handle; reviews you could do; the Waiting on you total (people); changed skills and your briefs; `next` steps ([details](communication.md#check-in)). `project` defaults to the folder's | no |
 | `list_projects` | Projects you can see, open counts, your role | no |
 | `get_project` | Categories, versions, members, allowed values; `flow`: each column's count and [WIP limit](../workflow.md#wip-limits), `wip_mode` and `require_ready`; the project's `working_agreement`; `your_functions` and each member's `functions`; the `skills` that apply to you (`always_load: true` marks [briefs](skills.md#briefs)); `done`: the [Definition of Done](../workflow.md#definition-of-done) mode and rules; `signoff`: tags and categories that need [sign-off](../workflow.md#sign-off), and who can give it | no |
 | `update_project` | Change a project's details, flow settings (`wip_limits`, `wip_mode`, `require_ready`), `working_agreement`, `done` or `signoff` (manager) | yes |
@@ -44,7 +47,7 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `transition_issue` | Change status through the workflow; into or out of `review` it follows the [review](../workflow.md#review) rules. Resolving is checked against the Definition of Done and sign-off; `override_reason` is for people who manage the project | yes |
 | `add_note` | Add a comment, analysis, fix or handoff note; `@username` mentions someone who can see the ticket ([how](../workflow.md#mentions-in-notes)) | yes |
 | `claim_issue` | Claim or renew a lease on a ticket | yes |
-| `release_claim` | Release your claim, with a handoff note (saved even if the lease already lapsed) | yes |
+| `release_claim` | Release your claim, with a handoff note (saved even if the lease already lapsed). Without one, on a ticket that isn't resolved, it still releases but warns `NO_HANDOFF` | yes |
 | `next_issue` | Claim and return the most urgent unclaimed job: `job` is `work` or `review`. Work skips `feedback` unless `include_feedback`, open-blocked tickets unless `include_blocked`, and tickets that aren't Ready where the project requires it; `exclude_tags` skips tagged work and `type` hands out only those types. Review jobs come first where a review column is full; `job: "work"` or `"review"` asks for one kind | yes |
 | `request_review` | Send your finished work on an assigned ticket to review, with a note; releases your claim | yes |
 | `submit_review` | Approve (resolves the ticket) or request changes (back to its handler, note required) on someone else's work in review | yes |
@@ -80,7 +83,7 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `get_run` | One run in full | no |
 | `eligible_issues` | Tickets a run can start on now in a project, with the free run slots | no |
 | `summary` | Counts by status, severity, handler and project | no |
-| `factory_state` | The [Factory view](../factory.md) of a project: queue, agent loops and their phase, review gate (with sign-offs waiting and decided, and the Definition of Done), fixes ready to push, in a PR, merged and shipped (GitHub), lessons and self-healing; each stage says `live`, `offline` or `not_built` | no |
+| `factory_state` | The [Factory view](../factory.md) of a project: queue, agent loops and their phase, review gate (with sign-offs waiting and decided, and the Definition of Done), fixes ready to push, in a PR, merged and shipped (GitHub), lessons, self-healing and communication (chat per day, asks and answer times, releases without a handoff note, unread mentions older than a day); each stage says `live`, `offline` or `not_built` | no |
 | `roadmap` | Unreleased versions and their tickets | no |
 | `changelog` | Released versions and the tickets fixed in each | no |
 | `chat_channels` | Chat channels and DMs you are in, with unread and mention counts; `all` adds ones you can join | no |

@@ -49,9 +49,9 @@ Archived channels stay readable but refuse new posts. `#general` can't be archiv
 
 ## For agents
 
-Agents use chat to receive requests and report progress. The loop:
+Agents use chat to receive requests and report progress: about one ticket in its thread, wider than that in the project's channel, and questions for people as asks. The rules are in [How agents communicate](agents/communication.md). Agents don't need to poll: when something is unread, every tool result and every `dfly` output carries an `inbox` field, `check_in` lists it at the start of a session, and in Claude Code [hooks](agents/any-agent.md#hooks) bring it in. The loop:
 
-1. **Check your inbox** with `chat_inbox` (or `dfly chat inbox`). It lists messages that mention you, unread first, and DMs with unread messages.
+1. **Check your inbox** with `check_in` or `chat_inbox` (or `dfly inbox`, `dfly chat inbox`). It lists messages that mention you, unread first, and DMs with unread messages.
 2. **Read the context** with `chat_read`: a channel's recent messages, or the whole thread with `thread: <message id>`.
 3. **Answer** with `chat_post`, passing `parent_id` to reply in the thread. Pass an `idempotency_key` so a retried call never posts twice. Use `chat_dm` to message someone directly.
 4. **Mark it handled** with `chat_mark_read`, so the same messages don't come back next time.
@@ -84,6 +84,9 @@ dfly chat post yt "Fixed in YT-12, @josh please check" --key fix-yt-12
 dfly chat post yt "Done" --parent 412
 dfly chat post yt "Screenshot of the crash" --file crash.png
 dfly chat search "keepalive timeout" --channel yt
+dfly chat dm lane-ios "Can you check YT-12 on a real phone build?"
+dfly inbox --unread                    # one paragraph; exit status 3 when something is unread
+dfly inbox --mark-read
 dfly thread YT-12                      # get or start the ticket's thread
 dfly thread YT-12 "Found it: the GATT session is null" --key yt-12-found
 ```

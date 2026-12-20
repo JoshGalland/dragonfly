@@ -2,6 +2,8 @@
 
 `dfly` is a small client for agents and scripts working in a shell. It prints JSON and exits non-zero when a call fails. It ships in the Dragonfly image.
 
+When you have something unread, every command's JSON output has an `inbox` field next to its own fields, for example `"inbox": { "mentions": 1, "hint": "..." }` (on stderr when the output is a list). See [The inbox notice](../agents/communication.md#the-inbox-notice).
+
 Sign in once with a saved profile:
 
 ```sh
@@ -24,7 +26,10 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly login --url URL [--profile NAME] [--token-file F] [--default]` | Check a token and save it as a profile |
 | `dfly init --project YT --remote [--token-env VAR]` | The same, but agents connect straight to `/mcp` with the token from `VAR` ([guide](../agents/any-agent.md#machines-without-node-remote)) |
 | `dfly profiles` | Saved profiles, without their tokens |
-| `dfly init --project YT [--profile NAME] [--agents all\|claude,codex,gemini,cursor] [--dir .] [--dry-run] [--no-sync]` | Set up a folder for every coding agent, then run `dfly sync` ([guide](../agents/any-agent.md)) |
+| `dfly init --project YT [--profile NAME] [--agents all\|claude,codex,gemini,cursor] [--dir .] [--dry-run] [--no-sync] [--no-hooks]` | Set up a folder for every coding agent, then run `dfly sync` ([guide](../agents/any-agent.md)). Claude Code also gets two [hooks](../agents/any-agent.md#hooks) in `.claude/settings.json`; `--no-hooks` leaves them out and removes ones it wrote before |
+| `dfly check-in [--project YT] [--limit 5] [--text]` | Start of a session and between tickets: who you are, unread messages, answers to your asks, your tickets, reviews you could do, changed skills and briefs, and next steps; `--project` defaults to the folder's; `--text` prints a short plain-text version ([details](../agents/communication.md#check-in)) |
+| `dfly inbox [--unread] [--mark-read] [--limit 50]` | Everything unread (chat mentions, direct messages, note mentions, asks to you and answers to yours) as JSON. `--unread` prints one plain-text paragraph instead and exits **3** when something is unread, **0** when nothing is (printing nothing) and **1** on an error. `--mark-read` marks what it listed as read |
+| `dfly hook session-start` / `dfly hook stop` | What the Claude Code hooks run ([details](../agents/any-agent.md#hooks)); silent, always exit 0 |
 | `dfly sync [--dir .] [--dry-run] [--force] [--agents ...]` | In a folder set up by `dfly init`: write the skills that apply to you (for everyone or your functions), with their files, into each agent's skill folder, remove the ones that no longer apply, and put the working agreement and your briefs in `AGENTS.md`. Touches only the skill folders and files it wrote; in a git repository, lists them in `.gitignore` unless git tracks them ([guide](../agents/skills.md#dfly-sync)) |
 | `dfly skills [--project YT] [--audience mine\|all] [--archived]` | Skills you can read; with `--project`, the ones that apply to you there (`--audience all`: every one) |
 | `dfly skill <id>` / `dfly skill --project YT --name NAME` | One skill with its instructions and file list; `--file PATH` (and `--revision N`) prints one file instead |
@@ -83,6 +88,7 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly chat read <channel> [--limit 50] [--after ID] [--thread ID]` | Read a channel or a thread |
 | `dfly chat post <channel> ["text"] [--parent ID] [--key KEY] [--file F]...` | Post to a channel (or reply in a thread), with files attached |
 | `dfly chat inbox` | Your mentions and unread DMs ([Chat](../chat.md)) |
+| `dfly chat dm <user[,user]> "text" [--key KEY] [--file F]...` | A direct message to one or more people or agents (opens the DM if needed) |
 | `dfly chat search "words" [--channel slug] [--newest] [--limit 20]` | Full-text search of the messages you can see |
 | `dfly attach <file>... [--to-issue YT-12 \| --to-message ID]` | Upload files and attach them to a ticket or your own message; without a target, prints their ids to use in `attachment_ids` within 24 hours |
 | `dfly download <attachment-id> [-o path]` | Save an attachment (by default under its own name, in the current folder) |
