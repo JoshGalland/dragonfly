@@ -83,6 +83,8 @@ export interface Issue {
   done: DoneState;
   /** Whether a person must approve before an agent resolves or closes it, and where that stands. */
   signoff: SignoffState;
+  /** The person an open ask on it waits on (0.17.0). */
+  waiting_on?: string | null;
   allowed_transitions: Status[];
   created_at: string;
   updated_at: string;
@@ -115,15 +117,84 @@ export interface SignoffState {
   /** The latest sign-off since the issue was last reopened. */
   latest: Signoff | null;
 }
+export const ASK_KINDS = ['decision', 'account', 'hands', 'info'] as const;
+export type AskKind = (typeof ASK_KINDS)[number];
+/** One question from someone (usually an agent) to one person, on a ticket (0.17.0). */
+export interface Ask {
+  id: number;
+  issue: string;
+  project: string;
+  summary: string;
+  to: string;
+  kind: AskKind;
+  question: string;
+  options: string[];
+  recommended: string | null;
+  asked_by: string;
+  asked_at: string;
+  state: 'open' | 'answered' | 'withdrawn' | 'declined';
+  prev_status: Status;
+  answer: string;
+  choice: string | null;
+  answered_by: string | null;
+  answered_at: string | null;
+  note_id: number | null;
+  withdrawn_by: string | null;
+  withdrawn_at: string | null;
+  reason: string;
+  snoozed_until: string | null;
+  migrated: boolean;
+  can_answer: boolean;
+  can_withdraw: boolean;
+  can_snooze: boolean;
+}
+/** An open ask to me, as Waiting on you lists it. */
+export interface WaitingAsk {
+  ask_id: number;
+  key: string;
+  project: string;
+  summary: string;
+  status: Status;
+  kind: AskKind;
+  question: string;
+  options: string[];
+  recommended: string | null;
+  asked_by: string;
+  asked_at: string;
+  unblocks: { count: number; keys: string[] };
+  tags: string[];
+}
+/** An unread @mention: in chat (channel, parent_id) or in a ticket note (issue, note_id). */
+export interface WaitingMention {
+  source?: 'chat' | 'note';
+  id: number;
+  channel: string | null;
+  parent_id: number | null;
+  author: string;
+  body: string;
+  created_at: string;
+  issue?: string;
+  note_id?: number;
+  summary?: string;
+}
+/** What answering, withdrawing or declining an ask returns. */
+export interface AskResult {
+  ask: Ask;
+  issue: { key: string; status: Status; revision: number };
+  restored: boolean;
+  warnings?: { code: string; message: string; hint: string }[];
+}
 export interface Waiting {
+  /** Open asks to me, not snoozed: most unblocking first, then oldest. */
+  asks?: WaitingAsk[];
   signoffs: { key: string; project: string; summary: string; status: Status; signoff_id: number; action: string; note: string; requested_by: string; requested_at: string }[];
   /** Tickets in feedback: as says why (reporter or handler; owner = tagged owner-<you>; hands = needs-hands or needs-human, for managers). */
   feedback: { key: string; project: string; summary: string; status: Status; as: 'reporter' | 'handler' | 'owner' | 'hands'; tags?: string[]; since: string }[];
   reviews: { key: string; project: string; summary: string; status: Status; note: string; requested_by: string; requested_at: string }[];
-  mentions: { id: number; channel: string; parent_id: number | null; author: string; body: string; created_at: string }[];
+  mentions: WaitingMention[];
   /** Failed agent runs that need a person (0.15.0). */
   runs?: WaitingRun[];
-  counts: { signoffs: number; feedback: number; reviews: number; mentions: number; runs?: number };
+  counts: { asks?: number; signoffs: number; feedback: number; reviews: number; mentions: number; runs?: number };
   total: number;
 }
 export interface WaitingRun {
@@ -227,6 +298,9 @@ export interface IssueDetail extends Issue {
   signoffs: Signoff[];
   /** Whether you can approve or decline its sign-off (and override its Definition of Done): a person who manages the project. */
   can_sign_off: boolean;
+  /** The open question to a person, if any, and earlier ones with their answers. */
+  ask?: Ask | null;
+  asks?: Ask[];
   /** Branches, changes and commits for the issue; null when its project has no repo and nothing was recorded. */
   code?: IssueCode | null;
 }
@@ -475,6 +549,14 @@ export const api = {
 };
 
 export const enc = encodeURIComponent;
+
+export const asks = {
+  answer: (id: number, body: { answer?: string; choice?: string }) => api.post<AskResult>(`/asks/${id}/answer`, body),
+  snooze: (id: number, until: string | null) => api.post<{ ask: Ask }>(`/asks/${id}/snooze`, { until }),
+  decline: (id: number, reason: string) => api.post<AskResult>(`/asks/${id}/decline`, { reason }),
+  withdraw: (id: number, reason = '') => api.post<AskResult>(`/asks/${id}/withdraw`, { reason }),
+  readMentions: (issue: string) => api.post<{ marked: number; unread: number }>('/mentions/read', { issue }),
+};
 
 // ------------------------------------------------------------------ version control (/git)
 

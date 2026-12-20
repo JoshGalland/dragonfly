@@ -2,7 +2,7 @@ import { For, Match, Show, Switch, createEffect, createMemo, createResource, cre
 import { A, useLocation, useParams } from '@solidjs/router';
 import {
   Bell, BellOff, Bot, Check, ChevronLeft, CircleDashed, GitBranch, History, Link2, ListChecks, Lock, MessagesSquare, Paperclip, Pencil, Plus, Repeat,
-  ScanEye, ShieldCheck, TriangleAlert, X,
+  ScanEye, ShieldCheck, TriangleAlert, X, CircleHelp,
 } from 'lucide-solid';
 import { createUploads, filesFrom, type Attachment } from '../lib/attachments';
 import { AttachButtons, AttachmentList, UploadTray, createDropTarget } from '../components/Attachments';
@@ -30,6 +30,9 @@ import { IssueRuns } from '../components/runs/IssueRuns';
 import { runEventText } from '../lib/runs';
 import { DiscussInChat, MentionedInChat } from '../components/IssueChat';
 import { safe } from '../lib/resource';
+import { ASK_KIND_LABEL, AskControls, AskQuestion } from '../components/AskCard';
+import { MentionMarkdown, MentionTextArea } from '../components/MentionText';
+import { asks as askApi, type Ask } from '../lib/api';
 
 export function IssueView() {
   const params = useParams<{ key: string }>();
@@ -89,6 +92,20 @@ export function IssueView() {
     },
     onFresh: (d) => mutate(d),
   };
+
+  // Opening a ticket clears the signed-in person's @mentions in its notes (once per ticket shown), and their count.
+  let readFor = '';
+  createEffect(() => {
+    const key = i()?.key;
+    if (!key || key === readFor || !store.me()) return;
+    readFor = key;
+    askApi
+      .readMentions(key)
+      .then((r) => {
+        if (r.marked) void waiting.refresh();
+      })
+      .catch(() => {});
+  });
 
   const release = async () => {
     try {
@@ -216,6 +233,18 @@ export function IssueView() {
                   )}
                 </Show>
 
+                <Show when={it().ask}>
+                  {(a) => (
+                    <AskBanner
+                      ask={a()}
+                      onDone={() => {
+                        void refetch();
+                        void waiting.refresh();
+                      }}
+                    />
+                  )}
+                </Show>
+
                 <SignoffBanner
                   issue={it()}
                   canAsk={canAskSignoff()}
@@ -256,6 +285,9 @@ export function IssueView() {
                     </Show>
                     <IssueRuns issue={it()} />
                     <IssueDocs issue={it()} />
+                    <Show when={it().asks?.length}>
+                      <PastAsks asks={it().asks!} />
+                    </Show>
                     <Timeline issue={it()} onAdded={refetch} />
                     <MentionedInChat issueKey={it().key} />
                   </div>
@@ -607,7 +639,7 @@ const canHideOn = (project: string) => (a: Attachment) =>
 function NoteItem(props: { note: Note; project: string; onChange: () => void }) {
   const n = () => props.note;
   return (
-    <li class="flex gap-3">
+    <li class="flex scroll-mt-24 gap-3" id={`note-${n().id}`}>
       <Avatar name={n().author} agent={n().author_kind === 'agent'} size="md" />
       <div
         class={cx(
@@ -631,7 +663,7 @@ function NoteItem(props: { note: Note; project: string; onChange: () => void }) 
           </span>
         </div>
         <Show when={n().body.trim()}>
-          <Markdown text={n().body} />
+          <MentionMarkdown text={n().body} />
         </Show>
         <AttachmentList items={n().attachments} canHide={canHideOn(props.project)} onHidden={props.onChange} />
       </div>
@@ -724,6 +756,13 @@ function Timeline(props: { issue: IssueDetail; onAdded: () => void }) {
     }),
   );
   const items = createMemo(() => [...(first.latest?.items ?? []), ...older()].reverse());
+  // A link to one note (/issues/KEY#note-12, from a mention) scrolls to it once the timeline has loaded.
+  let scrolled = false;
+  createEffect(() => {
+    if (scrolled || !items().length || !/^#note-\d+$/.test(location.hash)) return;
+    scrolled = true;
+    queueMicrotask(() => document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: 'center' }));
+  });
   const loadOlder = async () => {
     const c = olderCursor();
     if (!c) return;
@@ -950,11 +989,11 @@ function NoteComposer(props: { issue: IssueDetail; onAdded: () => void }) {
                 <label for="note-body" class="sr-only">
                   Add a note
                 </label>
-                <TextArea
+                <MentionTextArea
                   id="note-body"
-                  placeholder="Add a note…"
+                  placeholder="Add a note… (@name mentions someone)"
                   value={body()}
-                  onInput={(e) => setBody(e.currentTarget.value)}
+                  onValue={setBody}
                   onPaste={(e) => {
                     const files = filesFrom(e.clipboardData);
                     if (!files.length) return;
@@ -968,7 +1007,7 @@ function NoteComposer(props: { issue: IssueDetail; onAdded: () => void }) {
           >
             <div aria-label="Note preview" role="region" class="min-h-20 rounded-xl bg-fill/60 px-3 py-2.5 ring-1 ring-line">
               <Show when={body().trim()} fallback={<p class="text-[15px] text-ink-3">Nothing to preview.</p>}>
-                <Markdown text={body()} />
+                <MentionMarkdown text={body()} />
               </Show>
             </div>
           </Show>
@@ -1044,6 +1083,16 @@ function describeEvent(e: IssueDetail['history'][number]): string {
       return `asked for a person's sign-off${e.data?.action === 'close' ? ' to close it' : ''}`;
     case 'signoff_decided':
       return e.new === 'approved' ? (e.data?.implicit ? 'signed off by acting on it' : 'signed off') : 'declined the sign-off';
+    case 'ask_created':
+      return `asked ${e.data?.to ?? 'a person'} for ${e.data?.kind === 'hands' ? 'a hands-on test' : e.data?.kind === 'account' ? 'an account or purchase' : e.data?.kind === 'info' ? 'information' : 'a decision'}`;
+    case 'ask_answered':
+      return `answered the question${e.data?.choice ? `: ${e.data.choice}` : ''}`;
+    case 'ask_withdrawn':
+      return 'withdrew the question';
+    case 'ask_snoozed':
+      return e.data?.until ? `put the question off until ${dateTime(String(e.data.until))}` : 'brought the question back';
+    case 'ask_declined':
+      return 'sent the question back (not theirs)';
     case 'done_overridden':
       return `resolved it although Definition of Done rules failed (${e.new})`;
     case 'project_updated':
@@ -1849,5 +1898,95 @@ function OverrideField(props: { value: string; onInput: (v: string) => void }) {
     <Field label="Override reason" id="override-reason" hint="As a project manager you can resolve anyway. The reason is recorded in the ticket's history.">
       <TextArea id="override-reason" value={props.value} onInput={(e) => props.onInput(e.currentTarget.value)} placeholder="Why it's done although rules fail" />
     </Field>
+  );
+}
+
+/** The open question to a person, at the top of the ticket, with the answer controls for whoever may use them. */
+function AskBanner(props: { ask: Ask; onDone: () => void }) {
+  const a = () => props.ask;
+  const snoozed = () => !!a().snoozed_until && Date.parse(a().snoozed_until!) > now();
+  return (
+    <section aria-label="Question" data-ask={a().id} class="flex gap-3 rounded-2xl bg-violet-50 px-4 py-3 ring-1 ring-violet-200 dark:bg-violet-400/10 dark:ring-violet-400/30">
+      <CircleHelp class="mt-0.5 size-5 shrink-0 text-violet-700 dark:text-violet-300" aria-hidden="true" />
+      <div class="min-w-0 flex-1 text-[15px]">
+        <p>
+          <span class="font-semibold">Waiting on {a().to === store.me()?.username ? 'you' : a().to}</span>
+          <span class="text-ink-3">
+            {' '}
+            · {ASK_KIND_LABEL[a().kind]} · {a().asked_by} asked <span title={dateTime(a().asked_at)}>{ago(a().asked_at, now())}</span>
+            <Show when={snoozed()}> · not now, until {dateTime(a().snoozed_until)}</Show>
+          </span>
+        </p>
+        <div class="mt-1.5">
+          <AskQuestion text={a().question} />
+        </div>
+        <Show when={!a().can_answer && a().options.length}>
+          <p class="mt-1.5 text-sm text-ink-3">
+            Options: {a().options.map((o) => (o === a().recommended ? `${o} (recommended)` : o)).join(' · ')}
+          </p>
+        </Show>
+        <Show when={a().can_answer || a().can_snooze || a().can_withdraw}>
+          <AskControls
+            id={a().id}
+            idPrefix="t-ask"
+            options={a().options}
+            recommended={a().recommended}
+            canAnswer={a().can_answer}
+            canSnooze={a().can_snooze}
+            canWithdraw={a().can_withdraw}
+            onDone={props.onDone}
+          />
+        </Show>
+      </div>
+    </section>
+  );
+}
+
+const ASK_STATE_TEXT: Record<Ask['state'], string> = { open: 'Open', answered: 'Answered', withdrawn: 'Withdrawn', declined: 'Not theirs' };
+
+/** Earlier questions on the ticket, with their answers. */
+function PastAsks(props: { asks: Ask[] }) {
+  return (
+    <section aria-labelledby="asks-h" class="flex flex-col gap-3">
+      <h2 id="asks-h" class="flex items-center gap-2 px-1 text-[17px] font-semibold">
+        <CircleHelp class="size-4.5 text-ink-3" aria-hidden="true" />
+        Questions <span class="text-ink-3 tabular-nums">{props.asks.length}</span>
+      </h2>
+      <ol class="flex flex-col gap-3">
+        <For each={[...props.asks].reverse()}>
+          {(a) => (
+            <li class="rounded-2xl bg-surface px-4 py-3 shadow-card ring-1 ring-line" data-past-ask={a.id}>
+              <p class="text-sm text-ink-3">
+                <span class="font-medium text-ink">{a.asked_by}</span> asked {a.to} ({ASK_KIND_LABEL[a.kind].toLowerCase()}) ·{' '}
+                <span title={dateTime(a.asked_at)}>{ago(a.asked_at, now())}</span>
+              </p>
+              <div class="mt-1 text-[15px]">
+                <AskQuestion text={a.question} />
+              </div>
+              <div class="mt-2 rounded-xl bg-fill px-3 py-2 text-[15px]">
+                <p class="text-sm text-ink-3">
+                  <span class="font-medium text-ink-2">{ASK_STATE_TEXT[a.state]}</span>
+                  {a.state === 'withdrawn' ? ` by ${a.withdrawn_by}` : a.answered_by ? ` by ${a.answered_by}` : ''}
+                  <Show when={a.answered_at || a.withdrawn_at}>
+                    {' · '}
+                    <span title={dateTime(a.answered_at ?? a.withdrawn_at)}>{ago(a.answered_at ?? a.withdrawn_at, now())}</span>
+                  </Show>
+                </p>
+                <Show when={a.choice}>
+                  <p class="mt-1 font-semibold">{a.choice}</p>
+                </Show>
+                <Show when={a.state === 'answered' ? a.answer : a.reason}>
+                  {(t) => (
+                    <div class="mt-1">
+                      <Markdown text={t()} />
+                    </div>
+                  )}
+                </Show>
+              </div>
+            </li>
+          )}
+        </For>
+      </ol>
+    </section>
   );
 }

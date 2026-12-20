@@ -33,5 +33,13 @@ export const waiting = createRoot(() => {
     if (document.visibilityState === 'visible') void refresh();
   });
 
-  return { data, error, refresh, total: () => data()?.total ?? 0 };
+  /** Take an ask off the list at once (answered, snoozed or sent back), before the refresh confirms it. */
+  const dropAsk = (askId: number) => {
+    const d = data();
+    if (!d?.asks?.some((a) => a.ask_id === askId)) return;
+    const asks = d.asks.filter((a) => a.ask_id !== askId);
+    setData({ ...d, asks, counts: { ...d.counts, asks: asks.length }, total: Math.max(0, d.total - 1) });
+  };
+
+  return { data, error, refresh, dropAsk, total: () => data()?.total ?? 0 };
 });

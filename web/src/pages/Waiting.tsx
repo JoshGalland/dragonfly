@@ -1,12 +1,105 @@
-import { For, Show, onMount, type JSX } from 'solid-js';
+import { For, Show, createMemo, createSignal, onMount, type JSX } from 'solid-js';
 import { A } from '@solidjs/router';
-import { AtSign, Bot, ChevronRight, CircleHelp, Hand, Inbox, KeyRound, ScanEye, ShieldCheck } from 'lucide-solid';
+import { AtSign, Bot, ChevronDown, ChevronRight, CircleHelp, Hand, Inbox, KeyRound, ScanEye, ShieldCheck } from 'lucide-solid';
+import type { AskKind, WaitingAsk, WaitingMention } from '../lib/api';
 import { messageLink } from '../lib/chat';
 import { ago, dateTime, plural } from '../lib/format';
 import { runReasonText, runStateText } from '../lib/runs';
 import { now, store } from '../lib/store';
 import { waiting } from '../lib/waiting';
-import { EmptyState, ErrorBox, Group, PageHeader, Skeleton } from '../components/ui';
+import { AskControls, AskQuestion } from '../components/AskCard';
+import { EmptyState, ErrorBox, Group, PageHeader, Skeleton, cx } from '../components/ui';
+
+/** Rows a group shows before "Show all": keeps a long list (80 rows on a phone) scannable. */
+const SHOWN = 5;
+
+/**
+ * A group with its count in the title, collapsible, showing the first few rows until "Show all" is pressed. Groups
+ * start collapsed when the whole page is long and they are big, so the headings fit on a phone screen.
+ */
+function Section<T>(props: { title: string; items: readonly T[]; footer?: JSX.Element; collapsed?: boolean; id?: string; children: (item: T) => JSX.Element }) {
+  const [closed, setClosed] = createSignal(!!props.collapsed);
+  const [all, setAll] = createSignal(false);
+  const shown = () => (all() ? props.items : props.items.slice(0, SHOWN));
+  const id = () => props.id ?? props.title.toLowerCase();
+  const hid = () => `g-${id().replace(/[^a-z0-9]+/gi, '-')}-h`;
+  return (
+    <section class="flex flex-col gap-2" aria-labelledby={hid()} data-group={id()}>
+      <div class="flex min-h-7 items-end justify-between gap-2 px-4">
+        <h2 id={hid()} class="text-[13px] font-medium tracking-wide text-ink-3 uppercase">
+          <button type="button" class="inline-flex items-center gap-1 uppercase hover:text-ink-2" aria-expanded={!closed()} onClick={() => setClosed(!closed())}>
+            <ChevronDown class={cx('size-3.5 transition-transform', closed() && '-rotate-90')} aria-hidden="true" />
+            {props.title} <span class="tabular-nums">· {props.items.length}</span>
+          </button>
+        </h2>
+      </div>
+      <Show when={!closed()}>
+        <div class="overflow-hidden rounded-2xl bg-surface shadow-card ring-1 ring-line">
+          <div class="divide-y divide-line">
+            <For each={shown()}>{(x) => props.children(x)}</For>
+            <Show when={props.items.length > SHOWN}>
+              <button type="button" class="w-full px-4 py-2.5 text-left text-[14px] font-medium text-accent-text hover:bg-fill/60" onClick={() => setAll(!all())}>
+                {all() ? 'Show fewer' : `Show all ${props.items.length}`}
+              </button>
+            </Show>
+          </div>
+        </div>
+        <Show when={props.footer}>
+          <p class="px-4 text-xs text-ink-3">{props.footer}</p>
+        </Show>
+      </Show>
+    </section>
+  );
+}
+
+/** One open ask to me: the ticket, the question, who asked, what it unblocks, and the answer controls. */
+function AskRow(props: { a: WaitingAsk }) {
+  const a = () => props.a;
+  const person = () => store.me()?.kind !== 'agent';
+  return (
+    <article class="px-4 py-3" data-ask={a().ask_id} aria-label={`${a().key}: ${a().summary}`}>
+      <A href={`/issues/${a().key}`} class="block text-[15px] font-medium hover:underline">
+        {key(a().key)} {a().summary}
+      </A>
+      <p class="mt-0.5 text-[13px] text-ink-3">
+        {a().asked_by} asked · <span title={dateTime(a().asked_at)}>{ago(a().asked_at, now())}</span>
+        <Show when={a().unblocks.count > 0}>
+          {' · '}
+          <span class="font-medium text-accent-text" title={a().unblocks.keys.join(', ')}>
+            Unblocks {plural(a().unblocks.count, 'ticket')}
+          </span>
+        </Show>
+      </p>
+      <div class="mt-1.5 text-[15px]">
+        <AskQuestion text={a().question} />
+      </div>
+      <AskControls
+        id={a().ask_id}
+        idPrefix="w-ask"
+        options={a().options}
+        recommended={a().recommended}
+        canAnswer={person()}
+        canSnooze={person()}
+        onDone={() => {
+          waiting.dropAsk(a().ask_id);
+          void waiting.refresh();
+        }}
+      />
+    </article>
+  );
+}
+
+const ASK_GROUPS: { kind: AskKind; title: string; footer: string }[] = [
+  { kind: 'decision', title: 'Decisions', footer: 'Questions only you can decide. Pick an option or write an answer; the ticket goes back to work.' },
+  { kind: 'account', title: 'Accounts and purchases', footer: 'Sign-ups, payments and purchases an agent may not make for you.' },
+  { kind: 'hands', title: 'Hands-on tests', footer: 'Something a person has to try for real, on a device or in the world.' },
+  { kind: 'info', title: 'Information', footer: 'Something you know that an agent needs.' },
+];
+
+/** Device or lane tags (lane-ios, lane-android, …) a hands-on ask needs, as one label; empty when none. */
+const lanes = (a: WaitingAsk) => a.tags.filter((t) => t.startsWith('lane-')).sort().join(' + ');
+
+const mentionHref = (m: WaitingMention) => (m.source === 'note' && m.issue ? `/issues/${m.issue}#note-${m.note_id}` : messageLink({ id: m.id, channel: m.channel ?? '', parent_id: m.parent_id }));
 
 /** One row: an icon, what it is, a line of context, and a link to the thing itself. */
 function Item(props: { href: string; icon: JSX.Element; title: JSX.Element; meta: JSX.Element; note?: string; at: string }) {
@@ -40,6 +133,17 @@ export function WaitingPage() {
   const questions = () => fb().filter((f) => f.as === 'handler' || f.as === 'reporter');
   const decisions = () => fb().filter((f) => f.as === 'owner');
   const hands = () => fb().filter((f) => f.as === 'hands');
+  const asksOf = (k: AskKind) => (w()?.asks ?? []).filter((a) => a.kind === k);
+  /** Long page: big groups start collapsed so every heading fits on a phone. */
+  const long = () => (w()?.total ?? 0) > 30;
+  /** Hands-on asks in sets by their lane tags, when there are more than a handful, so one sitting with the devices clears a batch. */
+  const handSets = createMemo(() => {
+    const list = asksOf('hands');
+    if (list.length <= SHOWN) return null;
+    const by = new Map<string, WaitingAsk[]>();
+    for (const a of list) (by.get(lanes(a)) ?? by.set(lanes(a), []).get(lanes(a))!).push(a);
+    return [...by.entries()].sort(([a, x], [b, y]) => (a === '' ? 1 : b === '' ? -1 : y.length - x.length || a.localeCompare(b)));
+  });
   return (
     <div class="animate-page">
       <PageHeader title="Waiting on you" subtitle={w() ? (w()!.total ? plural(w()!.total, 'item') : 'Nothing right now') : ' '} />
@@ -56,11 +160,43 @@ export function WaitingPage() {
                   <EmptyState
                     icon={<Inbox class="size-7" aria-hidden="true" />}
                     title="Nothing is waiting on you"
-                    body="Sign-offs you can approve, questions on tickets you reported or handle, tickets in feedback tagged owner-<your username>, hands-on tests (needs-hands, needs-human) and reviews in projects you manage, agent runs that need a person, and @mentions show up here."
+                    body="Questions agents ask you, sign-offs you can approve, questions on tickets you reported or handle, tickets in feedback tagged owner-<your username>, hands-on tests (needs-hands, needs-human) and reviews in projects you manage, agent runs that need a person, and @mentions show up here."
                   />
                 </Group>
               }
             >
+              <For each={ASK_GROUPS}>
+                {(g) => (
+                  <Show when={asksOf(g.kind).length}>
+                    <Show
+                      when={g.kind === 'hands' && handSets()}
+                      fallback={
+                        <Section title={g.title} id={`asks-${g.kind}`} items={asksOf(g.kind)} footer={g.footer} collapsed={long() && asksOf(g.kind).length > SHOWN}>
+                          {(a) => <AskRow a={a} />}
+                        </Section>
+                      }
+                    >
+                      {(sets) => (
+                        <div class="flex flex-col gap-4" data-group="asks-hands">
+                          <For each={sets()}>
+                            {([lane, list]) => (
+                              <Section
+                                title={`${g.title}: ${lane ? lane.replace(/lane-/g, '') : 'no device lane'}`}
+                                id={`asks-hands-${lane || 'none'}`}
+                                items={list}
+                                collapsed={long() && list.length > SHOWN}
+                              >
+                                {(a) => <AskRow a={a} />}
+                              </Section>
+                            )}
+                          </For>
+                          <p class="px-4 text-xs text-ink-3">{g.footer} Grouped by the ticket's lane- tags, so one sitting with the devices clears a set.</p>
+                        </div>
+                      )}
+                    </Show>
+                  </Show>
+                )}
+              </For>
               <Show when={d().signoffs.length}>
                 <Group title="Sign-offs" footer="An agent can't resolve or close these until a person approves.">
                   <For each={d().signoffs}>
@@ -93,7 +229,7 @@ export function WaitingPage() {
                 </Group>
               </Show>
               <Show when={decisions().length}>
-                <Group title="Decisions and accounts" footer={`Tickets in feedback tagged owner-${me()}: a decision, an account or a purchase only you can make.`}>
+                <Group title="Tagged decisions and accounts" footer={`Tickets in feedback tagged owner-${me()}: a decision, an account or a purchase only you can make.`}>
                   <For each={decisions()}>
                     {(f) => (
                       <Item
@@ -108,7 +244,7 @@ export function WaitingPage() {
                 </Group>
               </Show>
               <Show when={hands().length}>
-                <Group title="Hands-on tests" footer="Tickets in feedback tagged needs-hands or needs-human in projects you manage: a person has to try something for real.">
+                <Group title="Tagged hands-on tests" footer="Tickets in feedback tagged needs-hands or needs-human in projects you manage: a person has to try something for real.">
                   <For each={hands()}>
                     {(f) => (
                       <Item
@@ -155,10 +291,17 @@ export function WaitingPage() {
                 </Group>
               </Show>
               <Show when={d().mentions.length}>
-                <Group title="Mentions" footer="Unread messages that mention you.">
+                <Group title="Mentions" footer="Unread chat messages and ticket notes that mention you. Opening the ticket clears a note mention.">
                   <For each={d().mentions}>
                     {(m) => (
-                      <Item href={messageLink(m)} icon={<AtSign class="size-4.5" />} title={`${m.author} in #${m.channel}`} meta="Mentioned you" note={m.body} at={m.created_at} />
+                      <Item
+                        href={mentionHref(m)}
+                        icon={<AtSign class="size-4.5" />}
+                        title={m.source === 'note' ? <>{key(m.issue ?? '')} {m.summary ?? ''}</> : `${m.author} in #${m.channel}`}
+                        meta={m.source === 'note' ? `${m.author} mentioned you in a note` : 'Mentioned you'}
+                        note={m.body}
+                        at={m.created_at}
+                      />
                     )}
                   </For>
                 </Group>
