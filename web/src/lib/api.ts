@@ -817,7 +817,7 @@ export type RunState = (typeof RUN_STATES)[number];
 export type RunPhase = 'context' | 'act' | 'verify' | 'finishing';
 export type RunOutcome = 'review_requested' | 'change_opened' | 'released' | 'dispatched' | 'none';
 export type RunTrigger = 'manual' | 'assigner' | 'schedule';
-export type RunJob = 'work' | 'dispatch';
+export type RunJob = 'work' | 'dispatch' | 'scheduled';
 export type LogStream = 'runner' | 'agent' | 'stderr' | 'egress';
 
 export interface RunUsage {
@@ -836,6 +836,8 @@ export interface Run {
   project: string;
   issue: { key: string; summary: string; status: Status } | null;
   job: RunJob;
+  /** The schedule a scheduled run came from (DF-44); such runs have no ticket. */
+  schedule?: { id: number; name: string; kind: string } | null;
   adapter: string;
   model: string | null;
   state: RunState;
@@ -975,9 +977,86 @@ export interface RunsQuery {
   state?: RunState;
   live?: boolean;
   job?: RunJob;
+  schedule?: number;
   limit?: number;
   before?: number;
 }
+
+// ------------------------------------------------------------------ scheduled runs (DF-44)
+
+export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+export type Weekday = (typeof WEEKDAYS)[number];
+export interface ScheduleSlot {
+  slot_at: string;
+  local_time: string;
+  outcome: 'queued' | 'refused' | 'missed' | 'pending';
+  reason: string | null;
+  detail: string | null;
+  run: { id: number; state: RunState; outcome: RunOutcome | null; finished_at: string | null } | null;
+}
+export interface Schedule {
+  id: number;
+  project: string;
+  name: string;
+  kind: string;
+  prompt: string;
+  time: string;
+  time_zone: string;
+  days: Weekday[];
+  enabled: boolean;
+  archived: boolean;
+  agent: string | null;
+  adapter: string | null;
+  model: string | null;
+  max_minutes: number | null;
+  options: Record<string, unknown>;
+  abilities: string[];
+  next_due_at: string | null;
+  next_due_local: string | null;
+  last_slot: ScheduleSlot | null;
+  last_run: Run | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+  can_edit: boolean;
+}
+export interface JobKindInfo {
+  kind: string;
+  label: string;
+  description: string;
+  needs_prompt: boolean;
+  abilities: string[];
+}
+export interface ProjectSchedules {
+  project: string;
+  time_zone: string;
+  catch_up_hours: number;
+  kinds: JobKindInfo[];
+  schedules: Schedule[];
+  can_edit: boolean;
+}
+export interface ScheduleInput {
+  name?: string;
+  kind?: string;
+  prompt?: string;
+  time?: string;
+  time_zone?: string;
+  days?: Weekday[];
+  enabled?: boolean;
+  archived?: boolean;
+  agent?: string | null;
+  adapter?: string | null;
+  model?: string | null;
+  max_minutes?: number | null;
+}
+
+/** Scheduled run calls (src/http.ts, tag runs). */
+export const schedules = {
+  list: (project: string, archived = false) => api.get<ProjectSchedules>(`/projects/${enc(project)}/schedules`, archived ? { archived: true } : {}),
+  get: (id: number) => api.get<{ schedule: Schedule; slots: ScheduleSlot[] }>(`/schedules/${id}`),
+  create: (project: string, body: ScheduleInput) => api.post<Schedule>(`/projects/${enc(project)}/schedules`, body),
+  update: (id: number, body: ScheduleInput) => api.patch<Schedule>(`/schedules/${id}`, body),
+};
 
 /** Agent run calls. Paths follow the server's route table (src/http.ts, tag runs). */
 export const runs = {

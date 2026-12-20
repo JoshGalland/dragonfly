@@ -17,7 +17,7 @@ const errText = (e: unknown) => (e instanceof ApiError ? `${e.message}${e.hint ?
 
 /**
  * Agent runs across the projects you can see, newest first, with the runner's state beside them.
- * ?project=KEY&state=STATE&live=1&job=work|dispatch
+ * ?project=KEY&state=STATE&live=1&job=work|dispatch|scheduled
  */
 export function Runs() {
   const [params, setParams] = useSearchParams<Params>();
@@ -27,7 +27,7 @@ export function Runs() {
     project: params.project || undefined,
     state: (RUN_STATES as readonly string[]).includes(params.state ?? '') ? (params.state as RunState) : undefined,
     live: params.live === '1' || undefined,
-    job: params.job === 'work' || params.job === 'dispatch' ? params.job : undefined,
+    job: params.job === 'work' || params.job === 'dispatch' || params.job === 'scheduled' ? params.job : undefined,
   });
   const [list, setList] = createSignal<Run[] | null>(null);
   const [next, setNext] = createSignal<number | null>(null);
@@ -141,6 +141,7 @@ export function Runs() {
               { value: '', label: 'Any job' },
               { value: 'work', label: 'Work on tickets' },
               { value: 'dispatch', label: 'Assigner' },
+              { value: 'scheduled', label: 'Scheduled' },
             ]}
             onChange={(v) => set({ job: v || undefined })}
           />

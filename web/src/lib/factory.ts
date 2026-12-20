@@ -59,7 +59,8 @@ export interface LoopRun {
 export interface FactoryRun {
   id: number;
   issue: { key: string; summary: string; status: string } | null;
-  job: 'work' | 'dispatch';
+  job: 'work' | 'dispatch' | 'scheduled';
+  schedule?: { id: number; name: string; kind: string } | null;
   state: string;
   phase: string | null;
   trigger: string;
@@ -82,6 +83,8 @@ export interface RunnerPart extends Part {
   running?: FactoryRun[];
   today?: { runs: number; limit: number; succeeded: number; failed: number; cost_usd: number; cost_aud: number };
   assigner?: { username: string; enabled: boolean; every_minutes: number; last_dispatch_at: string | null } | null;
+  /** The next scheduled run in the project (DF-44); absent on older servers. */
+  next_schedule?: { id: number; name: string; kind: string; due_at: string; local_time: string; time_zone: string } | null;
 }
 /** An issue's Definition of Done check in brief (null when the project's Definition of Done is off). */
 export interface DoneBrief {

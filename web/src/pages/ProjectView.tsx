@@ -1,6 +1,7 @@
 import { For, Show, createResource, createSignal, type JSX } from 'solid-js';
 import { ProjectRepos } from '../components/git/ProjectRepos';
 import { RunnerSettings } from '../components/runs/RunnerSettings';
+import { Schedules } from '../components/runs/Schedules';
 import { A, useParams, useSearchParams } from '@solidjs/router';
 import { ChevronLeft, ChevronRight, Pencil, Plus, Rocket, Sparkles } from 'lucide-solid';
 import {
@@ -83,6 +84,7 @@ export function ProjectView() {
               </Show>
               <Show when={tab() === 'agents'}>
                 <Agents project={p()} onChange={(next) => mutate((cur) => (cur ? { ...cur, ...next } : cur))} />
+                <Schedules project={p()} />
               </Show>
               <Show when={tab() === 'team'}>
                 <Setup

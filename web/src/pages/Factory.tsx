@@ -1141,6 +1141,29 @@ function RunnerPanel(props: { r: RunnerPart; project: string; at: string }) {
             </p>
           )}
         </Show>
+        <Show when={r().next_schedule}>
+          {(n) => (
+            <p data-testid="next-schedule">
+              <span class="text-ink-3">Next scheduled</span>{' '}
+              <A href={`/projects/${encodeURIComponent(props.project)}?tab=agents`} class="text-accent-text hover:underline">
+                {n().name}
+              </A>{' '}
+              <span title={`${n().local_time} ${n().time_zone}`}>{dateTime(n().due_at)}</span>
+            </p>
+          )}
+        </Show>
+        <Show when={running().some((x) => x.job === 'scheduled')}>
+          <p>
+            <span class="text-ink-3">Scheduled now</span>{' '}
+            <For each={running().filter((x) => x.job === 'scheduled')}>
+              {(x) => (
+                <A href={`/runs/${x.id}`} class="mr-2 text-accent-text hover:underline">
+                  {x.schedule?.name ?? 'scheduled'} (run {x.id})
+                </A>
+              )}
+            </For>
+          </p>
+        </Show>
         <Show when={running().some((x) => x.job === 'dispatch')}>
           <p>
             <span class="text-ink-3">Running</span>{' '}
@@ -1171,10 +1194,10 @@ function QueuedRun(props: { q: FactoryRun }) {
   return (
     <li class="min-w-0 truncate">
       <A href={`/runs/${q().id}`} class="font-mono font-medium text-accent-text hover:underline">
-        {q().issue?.key ?? `run ${q().id}`}
+        {q().issue?.key ?? (q().job === 'scheduled' ? (q().schedule?.name ?? `run ${q().id}`) : `run ${q().id}`)}
       </A>{' '}
       <span class="text-ink-3">
-        {q().job === 'dispatch' ? 'assigner' : ''} by {starter(q())}
+        {q().job === 'dispatch' ? 'assigner' : q().job === 'scheduled' ? 'scheduled' : ''} by {starter(q())}
         {q().request_reason ? `: “${q().request_reason}”` : ''} · {ago(q().created_at, now())}
       </span>
     </li>

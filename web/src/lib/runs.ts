@@ -32,6 +32,10 @@ export const RUN_REASON_TEXT: Record<string, string> = {
   sandbox_error: 'the sandbox failed',
   runner_lost: 'the runner stopped answering',
   failed: 'it failed',
+  runs_off: 'runs were turned off',
+  schedule_off: 'its schedule was turned off',
+  no_agent: 'there was no agent user to act as',
+  unknown_kind: 'the server has no such job kind',
 };
 
 export const runStateText = (s: string | null | undefined) => RUN_STATE_TEXT[s as RunState] ?? (s ? s.replace(/_/g, ' ') : '');
@@ -73,8 +77,9 @@ export function startedBy(r: Pick<Run, 'started_by' | 'trigger' | 'job'>): strin
   return r.started_by ?? 'someone';
 }
 
-/** One line on what a run is for: the issue, or the assigner choosing work. */
-export const runTitle = (r: Pick<Run, 'issue' | 'job'>) => (r.issue ? r.issue.summary : r.job === 'dispatch' ? 'Assigner: choosing work' : 'Run');
+/** One line on what a run is for: the issue, the assigner choosing work, or the schedule it came from. */
+export const runTitle = (r: Pick<Run, 'issue' | 'job'> & { schedule?: Run['schedule'] }) =>
+  r.issue ? r.issue.summary : r.job === 'dispatch' ? 'Assigner: choosing work' : r.job === 'scheduled' ? `Scheduled: ${r.schedule?.name ?? 'a schedule'}` : 'Run';
 
 const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String(v));
@@ -91,6 +96,7 @@ export function runEventText(e: Pick<DfEvent, 'type' | 'data' | 'old' | 'new'>):
       }
       const reason = str(d.reason).trim();
       if (d.trigger === 'assigner') return `started ${run} (assigner${reason ? `: ${reason}` : ''})`;
+      if (d.job === 'scheduled') return `queued ${run} (schedule${reason ? ` “${reason}”` : ''})`;
       if (d.trigger === 'schedule') return `started ${run} (schedule${reason ? `: ${reason}` : ''})`;
       return `started ${run}${reason ? ` (${reason})` : ''}`;
     }

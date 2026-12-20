@@ -173,7 +173,7 @@ function RunFacts(props: { r: Run; now: number }) {
         <Opt label="Why" when={r().request_reason}>
           <span class="italic">“{r().request_reason}”</span>
         </Opt>
-        <Row label="Job">{r().job === 'dispatch' ? 'Assigner (choosing work)' : 'Work on the ticket'}</Row>
+        <Row label="Job">{r().job === 'dispatch' ? 'Assigner (choosing work)' : r().job === 'scheduled' ? `Scheduled: ${r().schedule?.name ?? 'a schedule'} (${r().schedule?.kind ?? 'prompt'}, no ticket)` : 'Work on the ticket'}</Row>
         <Opt label="Agent" when={r().agent}>
           {r().agent}
         </Opt>
