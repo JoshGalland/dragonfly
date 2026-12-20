@@ -28,6 +28,11 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly sync [--dir .] [--dry-run] [--force] [--agents ...]` | In a folder set up by `dfly init`: write the skills that apply to you (for everyone or your functions), with their files, into each agent's skill folder, remove the ones that no longer apply, and put the working agreement and your briefs in `AGENTS.md`. Touches only the skill folders and files it wrote; in a git repository, lists them in `.gitignore` unless git tracks them ([guide](../agents/skills.md#dfly-sync)) |
 | `dfly skills [--project YT] [--audience mine\|all] [--archived]` | Skills you can read; with `--project`, the ones that apply to you there (`--audience all`: every one) |
 | `dfly skill <id>` / `dfly skill --project YT --name NAME` | One skill with its instructions and file list; `--file PATH` (and `--revision N`) prints one file instead |
+| `dfly skills proposals [--project YT] [--state open\|approved\|rejected\|withdrawn\|superseded\|all]` | [Skill change proposals](../agents/skills.md#proposed-changes) you can see (open ones by default) |
+| `dfly skills proposal ID` | One proposal with its diff against the skill as it is now |
+| `dfly skills propose --file F [--kind create\|edit\|archive\|merge] [--project YT] [--name N \| --skill ID-or-NAME] [--description ..] [--reason ..] [--evidence YT-1,YT-2] [--revision N]` | Propose a change. A `.json` file is the request body; any other file is Markdown: optional front matter of `key: value` lines (`kind`, `name`, `skill`, `project`, `description`, `reason`, `evidence`, `audience`, `always_load`, `base_revision`), then the skill's instructions. Flags win over the file; without `--kind`, `create` or (with `--skill`) `edit` |
+| `dfly skills approve ID [--note ..] [--revision CURRENT]` / `dfly skills reject ID --reason ".."` | Decide a proposal (people who may write the skills). `--revision` applies it over a skill that changed since |
+| `dfly skills withdraw ID [--note ..]` | Withdraw your own proposal |
 | `dfly member KEY USERNAME [--role developer] [--functions lead,web]` | Add a member, or change their role or [functions](../agents/skills.md#functions-and-audience) (managers); `--functions ""` clears them |
 | `dfly whoami` | Your user, scopes and roles |
 | `dfly projects` / `dfly project YT` | List projects / one project |
@@ -53,7 +58,7 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly approve YT-12 [--note ...] [--resolution fixed] [--commit SHA] [--version 0.3.2] [--override "why"]` | Approve someone else's work in review: the ticket is resolved |
 | `dfly signoff YT-12 [--note "what to check"] [--close]` | Ask a person to approve resolving (or with `--close`, closing) a ticket that needs sign-off |
 | `dfly approve-signoff YT-12 [--note ...]` / `dfly decline-signoff YT-12 --note "why"` | Decide a sign-off (people who manage the project) |
-| `dfly waiting [--project YT]` | What waits on you: asks, sign-offs you can approve, `feedback` questions and tickets tagged for you, reviews in projects you manage, unread mentions |
+| `dfly waiting [--project YT]` | What waits on you: asks, sign-offs you can approve, `feedback` questions and tickets tagged for you, reviews in projects you manage, unread mentions, skill change proposals you may decide |
 | `dfly ask YT-12 "question" [--to sam] [--kind decision\|hands\|account\|info] [--option "Ship it"]... [--recommended "Ship it"]` | [Ask](../workflow.md#asks) one person one question: the ticket moves to `feedback` until they answer |
 | `dfly asks [--asked] [--to sam] [--state open\|answered\|withdrawn\|declined\|closed\|all] [--project YT]` | Asks to you, or that you asked (`--asked`), with their answers |
 | `dfly answer 7 ["answer"] [--choice "Ship it"]` | Answer ask 7 (the person asked, or a person who manages the project; never an agent) |
@@ -87,7 +92,7 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly run log ID [--follow]` | A run's log; `--follow` keeps printing until the run ends |
 | `dfly run eligible YT` | Tickets a run can start on now, and the free run slots |
 | `dfly runs schedules YT [--archived]` | A project's [scheduled runs](../runner.md#scheduled-runs), with when each is next due and its last run |
-| `dfly runs schedules add YT --name N --time 03:00 [--tz Australia/Sydney] [--days mon,tue,...] [--prompt "..." \| --prompt-file F] [--kind prompt] [--agent U] [--adapter A] [--model M] [--minutes 30] [--disabled]` | Add a schedule (managers). Without `--tz`, the runner time zone; without `--days`, every day |
+| `dfly runs schedules add YT --name N --time 03:00 [--tz Australia/Sydney] [--days mon,tue,...] [--prompt "..." \| --prompt-file F] [--kind prompt] [--agent U] [--adapter A] [--model M] [--minutes 30] [--disabled]` | Add a schedule (managers). Without `--tz`, the runner time zone; without `--days`, every day. `--kind curate_skills` adds the nightly [skills curator](../runner.md#the-skills-curator) (no prompt) |
 | `dfly runs schedules show ID` | A schedule and its recent slots: queued, refused (and why) or missed |
 | `dfly runs schedules edit ID [the add flags]` | Change a schedule; flags you leave out are kept |
 | `dfly runs schedules enable ID` / `disable ID` / `archive ID` / `unarchive ID` | Turn a schedule on or off, or archive it (nothing is deleted) |

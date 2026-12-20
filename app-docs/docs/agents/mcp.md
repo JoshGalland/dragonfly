@@ -96,6 +96,9 @@ The server sends the agent short instructions on the [agent loop](index.md#the-a
 | `list_skills` | The skills that apply to you (for everyone or your [functions](skills.md#functions-and-audience)); with `project`, the ones that apply to you there; `audience: "all"` for every one | no |
 | `get_skill` | A skill's instructions and file list, by `name` (and `project`) or `id`; `file` returns one file's content (`revision` for an older one). Counted as a load | no |
 | `save_skill` | Create or edit a skill by name, with `audience`, `always_load` and `files` changes, or archive it (administrators: global; project managers: their project) | yes |
+| `propose_skill_change` | [Propose a skill change](skills.md#proposed-changes) for a person to approve: `kind` (`create`, `edit`, `archive`, `merge`), the skill (`skill`: id or name, or `name` for a new one), the changes, a `reason` and `evidence` (ticket keys). Developers and above for a project's skills, anyone for global ones; refused for run tokens except the skills curator's | yes |
+| `list_skill_proposals` | Skill change proposals you can see: open ones by default; `state`, `project`, `skill` (an id). Rejected ones carry the reason in `decision_note` | no |
+| `get_skill_proposal` | One proposal with a unified diff of description, instructions and files against the skill as it is now, the current and proposed text, and `stale` when the skill moved on | no |
 | `upload_attachment` | Upload a file (base64, up to 5 MB; with `dfly mcp`, a local `path`) as a pending attachment | yes |
 | `attach_files` | Attach uploads to a ticket or to your own chat message | yes |
 | `get_attachment` | See an attachment: images as an image, text files as text, other files as details and a download link | no |

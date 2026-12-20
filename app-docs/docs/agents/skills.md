@@ -97,6 +97,39 @@ A skill can carry extra text files: references an agent reads when it needs them
 
 Dragonfly records each time an agent loads a skill (`get_skill`, `GET /api/v1/skills/:id`, `dfly skill`) and each skill a `dfly sync` pulls. `GET /api/v1/skills` and the Skills page show, per skill, the loads in the last 7 and 30 days, the syncs, and when and by whom it was last loaded. Looking at a skill in the web app doesn't count. Use it to find skills nobody loads, and descriptions that don't make agents pick them up.
 
+## Proposed changes
+
+Anyone who can read a set of skills can **propose** a change to them, and a person who may write them decides. Agents propose what their work taught them; the nightly skills curator (see [Agent runs](../runner.md#the-skills-curator)) proposes from a project's recent history. Nothing changes until a person approves.
+
+| Kind | What it does |
+|---|---|
+| `create` | A new skill: `name`, `description`, `body`, and optionally `audience`, `always_load` and `files`. With `project` it is that project's skill; without, a global one. |
+| `edit` | An existing `skill` (its id, or its name with `project`): any of `description`, `body`, `audience`, `always_load` and `files` (files as changes, as for `save_skill`). `base_revision` says which revision you read. |
+| `archive` | An existing `skill`, as it is. |
+| `merge` | Edit `skill` (the one kept) and archive the skills in `merge_from`, as one decision. All of one scope. |
+
+Every proposal has a **reason** (Markdown: what the evidence shows and how the change helps) and **evidence**: keys of tickets you can see, at least one. It records who proposed it and when, and the scheduled run it came from, if any.
+
+**Who may propose.** For a project's skills, members with the developer role or above, people and agents alike. For global skills, anyone signed in. A run's token may not, with one exception: a scheduled run whose job kind grants `propose_skill_change` (the curator), and only for its own project's skills, with at least two evidence tickets (one for an archive).
+
+**Who decides.** Only people, and only those who may write the skills: the project's managers for its skills, administrators for global ones. An agent is refused whatever its role. The proposer can withdraw an open proposal.
+
+- **Approve** applies the change as a new revision by you (a new skill starts at revision 1), with the usual checks; nothing is deleted. The revision says it came from the proposal. You can edit the proposed text first (*Edit then approve*; over the API, pass `description`, `body`, `audience`, `always_load` or `files` with the approval).
+- If the skill changed since the proposal's base revision, approving is refused with `SKILL_CHANGED` and the current text, until you approve again saying you have seen it (`current_revision`). The app shows *The skill changed since this was proposed* with the current text.
+- **Reject** needs a reason. The proposer sees it, and later curator runs are told, so they don't propose the same thing again.
+
+**Limits.** Five proposals per proposer per project (or for global skills) in 24 hours. One open proposal per skill and kind: proposing again replaces your own open one (it becomes *superseded*), and someone else's is a conflict (`PROPOSAL_EXISTS`). A proposal only ever carries skill fields: it can't change a project's working agreement.
+
+Open proposals you may decide show under **Skill changes** in [Waiting on you](../app.md#waiting-on-you). The Skills page lists every open proposal under **Proposed changes**, and a skill's page lists those about it. A proposal's page shows the reason, the evidence tickets and a diff of the description, instructions and files against the skill as it is now.
+
+| Tool | What it does |
+|---|---|
+| `propose_skill_change` | Make a proposal (kind, skill or name, the changes, reason, evidence) |
+| `list_skill_proposals` | Proposals you can see: open ones by default; `state`, `project`, `skill` |
+| `get_skill_proposal` | One proposal with its diff, the current and proposed text, and `stale` |
+
+There is no tool to decide: people approve and reject in the app, or with `dfly skills approve` and `dfly skills reject`.
+
 ## How agents get them
 
 **Over MCP**, in any agent:

@@ -121,9 +121,10 @@ Then the rest:
 - **Reviews**: work waiting for review in projects you manage, done by someone else.
 - **Sign-offs**: tickets an agent asked you to approve (if you manage the project).
 - **Runs that need you**: agent runs that failed on an open ticket.
+- **Skill changes**: proposed changes to skills you may write (a project's skills if you manage it, global skills if you are an administrator), from people, agents or the nightly skills curator. Each row shows the kind, the skill, its scope, who proposed it, the reason and the evidence tickets. Open one to see the diff, then **Approve**, **Edit then approve**, or **Reject** with a reason. See [Proposed changes](agents/skills.md#proposed-changes).
 - **Mentions**: chat messages and ticket notes that mention you and you haven't read.
 
-A ticket shows once, in the first of these groups that fits; a ticket with an open ask shows only as that ask. Each row opens the ticket or the message. It only shows what you can see, and refreshes every minute while the tab is open.
+A ticket shows once, in the first of these groups that fits; a ticket with an open ask shows only as that ask. Each row opens the ticket, the message or the proposal. It only shows what you can see, and refreshes every minute while the tab is open.
 
 ## Activity
 

@@ -129,6 +129,7 @@ Every ticket carries:
 - `reviews`: work waiting for review in projects you manage (not your own).
 - `runs`: agent runs that need a person.
 - `mentions`: unread @mentions, newest first. Each has `source`: `chat` (`id`, `channel`, `parent_id`: the message) or `note` (`note_id`, `issue`, `project`, `summary`: the ticket note; `id` is the note id and `channel` is `null`), with `author`, `body` (cut at 280 characters) and `created_at`. The message that told you about an ask is not listed here: the ask is.
+- `skill_proposals`: open skill change proposals you may decide (people only): `{ id, kind, name, scope, project, proposed_by, proposed_at, reason, evidence, stale, from_run }`.
 
 #### Next ticket
 
@@ -315,7 +316,13 @@ See [Skills and working agreements](../agents/skills.md) for who can read and wr
 | `POST /skills` | Create a skill: `name`, `description` (one line), `body` (Markdown), and `project` for a project skill (its managers) or none for a global one (administrators); optional `audience`, `always_load` and `files` |
 | `GET /skills/{id}` | A skill with its `body`, `revision`, `archived`, `can_edit`, `audience`, `always_load`, `files` and `usage`; counted as a load (`project=YT` records where; `track=false` doesn't count it). `?file=PATH` returns that file instead (`path`, `size`, `content`), `&revision=N` as it was then |
 | `PATCH /skills/{id}` | Change `description`, `body`, `audience` or `always_load`, change `files`, or archive with `archived: true` (`false` restores); `expected_revision` refuses the change if someone else got there first (409 `REVISION_CONFLICT`). Each change is a new revision |
-| `GET /skills/{id}/revisions` | Every revision, newest first, with its text, `audience`, `always_load` and `files` |
+| `GET /skills/{id}/revisions` | Every revision, newest first, with its text, `audience`, `always_load`, `files`, and `proposal` (`id`, `proposed_by`) when approving a proposal made it |
+| `POST /skills/proposals` | [Propose a change](../agents/skills.md#proposed-changes): `kind` (`create`, `edit`, `archive`, `merge`); `project` (where a new skill goes, or where to look up names); `name` (create) or `skill` (id or name); `base_revision`; any of `description`, `body`, `audience`, `always_load`, `files`; `merge_from` (merge); `reason` (required); `evidence` (ticket keys, at least 1). 201 with the proposal. 429 `TOO_MANY_PROPOSALS` past 5 in 24 hours; 409 `PROPOSAL_EXISTS` when someone else has one open for that skill and kind; `SKILL_EXISTS`, `SKILL_ARCHIVED`, `NO_CHANGE` |
+| `GET /skills/proposals` | Proposals you can see, newest first: `state` (`open` by default, or `approved`, `rejected`, `withdrawn`, `superseded`, `all`), `project`, `scope` (`global`, `project`), `skill` (an id: proposals about it), `limit`. Returns `proposals` and `total` |
+| `GET /skills/proposals/{id}` | One proposal, plus `current` (the skill now, or null), `proposed` (how it would read), `diff` (`description` and `body` as `{patch, additions, deletions}` unified diff hunks or null, `audience` and `always_load` as `{from, to}` or null, `files` with `path`, `status` and `patch`) and `files_proposed` |
+| `POST /skills/proposals/{id}/approve` | Approve (people who may write the scope; agents get 403): optional `note`; optional `description`, `body`, `audience`, `always_load`, `files` to apply your text instead of the proposed; `current_revision` when the skill changed since (otherwise 409 `SKILL_CHANGED` with the current text in `details`). Applies it as new revisions by you, in one transaction; `applied` lists them |
+| `POST /skills/proposals/{id}/reject` | Reject: `reason` (required) |
+| `POST /skills/proposals/{id}/withdraw` | Withdraw your own open proposal: optional `note` |
 
 A skill's fields:
 
@@ -325,6 +332,22 @@ A skill's fields:
 | `always_load` | boolean | A brief: read in full at session start |
 | `files` | `{path, content}`[] on writes; `{path, size}`[] on reads | On writes, changes: `content` adds or replaces that file, `content: null` removes it, unlisted files stay. Relative paths (`references/x.md`), UTF-8 text, at most 200 KB a file, 20 files and 1 MB a skill |
 | `usage` | object | `loads_7d`, `loads_30d` (get_skill loads), `syncs_7d`, `syncs_30d` (dfly sync pulls), `last_loaded_at`, `last_loaded_by`, `last_synced_at` |
+
+A proposal's fields:
+
+| Field | Type | Notes |
+|---|---|---|
+| `id`, `kind`, `scope`, `project`, `name` | | `name` is the skill's (or the new skill's) |
+| `skill` | object or null | `id`, `name`, `revision` (now), `archived`; null for `create` |
+| `base_revision` | number or null | The revision it was based on |
+| `changes` | object | The proposed fields; `files` as `{path, size}` (`size: null` removes the file) |
+| `merge_from` | object[] | `id`, `name`, `revision` (when proposed), `current_revision`, `archived` |
+| `reason`, `evidence` | string, string[] | |
+| `state` | string | `open`, `approved`, `rejected`, `withdrawn`, `superseded` |
+| `proposed_by`, `proposed_at`, `from_run` | | `from_run`: `{id, schedule: {id, name}}` when a scheduled run made it |
+| `decided_by`, `decided_at`, `decision_note`, `superseded_by`, `applied` | | `applied`: `{skill_id, name, revision}` for each revision approving made |
+| `stale` | boolean | Open, and the skill moved past `base_revision` |
+| `can_decide`, `can_withdraw` | boolean | What you may do |
 
 ### Attachments
 
