@@ -1,9 +1,11 @@
 // Skills: instructions agents load when a task matches the description. Global skills (administrators) and project
-// skills (that project's managers); `dfly sync` writes them into each agent's skill folder.
+// skills (that project's managers); `dfly sync` writes them into each agent's skill folder. A skill is for everyone or
+// for some functions (lead, web...); always-load skills (briefs) are read at session start. This page shows every skill
+// you can read, whoever it is for.
 import { For, Show, createMemo, createResource, createSignal } from 'solid-js';
 import { A, useNavigate, useParams, useSearchParams } from '@solidjs/router';
-import { Archive, ArchiveRestore, ChevronLeft, ChevronRight, History, Pencil, Plus, Sparkles } from 'lucide-solid';
-import { ApiError, SKILL_NAME, api, enc, type Skill, type SkillRevision } from '../lib/api';
+import { Archive, ArchiveRestore, ChevronLeft, ChevronRight, FileText, History, Pencil, Plus, Sparkles } from 'lucide-solid';
+import { ApiError, FUNCTION_NAME, SKILL_NAME, api, enc, type Skill, type SkillRevision } from '../lib/api';
 import { ago, dateTime, plural } from '../lib/format';
 import { can, now, store, toast } from '../lib/store';
 import { safe } from '../lib/resource';
@@ -21,6 +23,23 @@ function writableScopes(): { value: string; label: string }[] {
 
 const errText = (e: unknown) => (e instanceof ApiError ? `${e.message}${e.hint ? `. ${e.hint}` : ''}` : e instanceof Error ? e.message : String(e));
 
+/** Who a skill is for (its audience, or everyone) and whether it is a brief. */
+export function SkillAudience(props: { audience: string[]; alwaysLoad: boolean; class?: string }) {
+  return (
+    <span class={cx('flex shrink-0 flex-wrap items-center justify-end gap-1', props.class)} aria-label={props.audience.length ? `For ${props.audience.join(', ')}` : 'For everyone'}>
+      <Show when={props.alwaysLoad}>
+        <span class="rounded-full bg-accent px-2 py-0.5 text-xs font-medium text-on-accent">Always load</span>
+      </Show>
+      <Show when={props.audience.length} fallback={<span class="rounded-full bg-fill px-2 py-0.5 text-xs text-ink-3">Everyone</span>}>
+        <For each={props.audience}>{(f) => <span class="rounded-full bg-accent-soft px-2 py-0.5 font-mono text-xs text-accent-text">{f}</span>}</For>
+      </Show>
+    </span>
+  );
+}
+
+/** Comma-separated functions to a clean list. */
+const splitFunctions = (v: string) => [...new Set(v.toLowerCase().split(',').map((x) => x.trim()).filter(Boolean))];
+
 function SkillRow(props: { skill: Skill }) {
   return (
     <A href={`/skills/${props.skill.id}`} class="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-fill/60">
@@ -36,8 +55,16 @@ function SkillRow(props: { skill: Skill }) {
         </span>
         <span class="block truncate text-sm text-ink-3">{props.skill.description}</span>
       </span>
-      <span class="hidden shrink-0 text-xs text-ink-3 sm:block">
+      <SkillAudience audience={props.skill.audience ?? []} alwaysLoad={!!props.skill.always_load} class="hidden sm:flex" />
+      <span class="hidden w-44 shrink-0 text-right text-xs text-ink-3 sm:block">
         r{props.skill.revision} · {ago(props.skill.updated_at, now())}
+        <Show when={props.skill.usage}>
+          {(u) => (
+            <span class="block" title={u().last_loaded_at ? `Last loaded by ${u().last_loaded_by} ${ago(u().last_loaded_at!, now())}` : 'Not loaded yet'}>
+              {plural(u().loads_7d, 'load')} in 7 days · {u().loads_30d} in 30
+            </span>
+          )}
+        </Show>
       </span>
       <ChevronRight class="size-4 shrink-0 text-ink-3" aria-hidden="true" />
     </A>
@@ -46,7 +73,7 @@ function SkillRow(props: { skill: Skill }) {
 
 export function Skills() {
   const [showArchived, setShowArchived] = createSignal<'active' | 'archived'>('active');
-  const [res] = createResource(showArchived, (a) => api.get<{ skills: Skill[]; can_write_global: boolean }>('/skills', { archived: a === 'archived' ? true : undefined }));
+  const [res] = createResource(showArchived, (a) => api.get<{ skills: Skill[]; can_write_global: boolean }>('/skills', { audience: 'all', archived: a === 'archived' ? true : undefined }));
   const data = safe(res);
   const skills = () => (data()?.skills ?? []).filter((s) => (showArchived() === 'archived' ? s.archived : true));
   const groups = createMemo(() => {
@@ -85,7 +112,8 @@ export function Skills() {
       <div class="mt-5 flex flex-col gap-6">
         <p class="max-w-2xl px-1 text-[15px] leading-relaxed text-ink-2">
           Agents load a skill when its description matches the task. Global skills apply to every project; a project skill with the same name replaces
-          the global one there. Agents get them over MCP, and <code class="font-mono text-[13px]">dfly sync</code> writes them into each agent's skill folder.
+          the global one there. A skill is for everyone, or for members with one of its functions (lead, web...); always-load skills are briefs agents read at the
+          start of every session. Agents get the skills for them over MCP, and <code class="font-mono text-[13px]">dfly sync</code> writes them into each agent's skill folder.
         </p>
         <Show when={data.error}>
           <ErrorBox error={data.error} />
@@ -124,17 +152,23 @@ function SkillForm(props: { skill?: Skill; project?: string; onSaved: (s: Skill)
   const [scope, setScope] = createSignal(props.skill ? (props.skill.project ?? '') : scopes.some((s) => s.value === props.project) ? props.project! : (scopes[0]?.value ?? ''));
   const [description, setDescription] = createSignal(props.skill?.description ?? '');
   const [body, setBody] = createSignal(props.skill?.body ?? '');
+  const [audience, setAudience] = createSignal((props.skill?.audience ?? []).join(', '));
+  const [alwaysLoad, setAlwaysLoad] = createSignal(!!props.skill?.always_load);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
   const nameError = () => (name() && !SKILL_NAME.test(name()) ? 'Lowercase letters, digits and single hyphens, e.g. release-checklist' : undefined);
+  const audienceError = () => {
+    const bad = splitFunctions(audience()).filter((f) => !FUNCTION_NAME.test(f));
+    return bad.length ? `Not a function name: ${bad.join(', ')}. Use lowercase letters, digits and hyphens.` : undefined;
+  };
   const save = async (e: Event) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
       const s = props.skill
-        ? await api.patch<Skill>(`/skills/${props.skill.id}`, { description: description().trim(), body: body(), expected_revision: props.skill.revision })
-        : await api.post<Skill>('/skills', { name: name().trim(), description: description().trim(), body: body(), project: scope() || undefined });
+        ? await api.patch<Skill>(`/skills/${props.skill.id}`, { description: description().trim(), body: body(), audience: splitFunctions(audience()), always_load: alwaysLoad(), expected_revision: props.skill.revision })
+        : await api.post<Skill>('/skills', { name: name().trim(), description: description().trim(), body: body(), project: scope() || undefined, audience: splitFunctions(audience()), always_load: alwaysLoad() });
       toast(props.skill ? `Saved ${s.name} (revision ${s.revision})` : `Created ${s.name}`);
       props.onSaved(s);
     } catch (err) {
@@ -161,12 +195,24 @@ function SkillForm(props: { skill?: Skill; project?: string; onSaved: (s: Skill)
       <Field label="Description" id="sk-desc" hint="One line: what it does and when to use it. Agents decide whether to load the skill from this.">
         <Input id="sk-desc" value={description()} onInput={(e) => setDescription(e.currentTarget.value.replace(/[\r\n]+/g, ' '))} maxLength={1024} required placeholder="Use when cutting a release: version bump, changelog, tag" />
       </Field>
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <Field label="For" id="sk-audience" hint="Functions it is for, comma-separated (e.g. lead, web). Empty: everyone." error={audienceError()}>
+          <Input id="sk-audience" value={audience()} onInput={(e) => setAudience(e.currentTarget.value)} placeholder="Everyone" autocomplete="off" />
+        </Field>
+        <label class="flex items-start gap-3 self-center rounded-xl px-1 py-2" for="sk-always">
+          <input id="sk-always" type="checkbox" class="mt-0.5 size-5 shrink-0 accent-[var(--df-accent)]" checked={alwaysLoad()} onChange={(e) => setAlwaysLoad(e.currentTarget.checked)} />
+          <span>
+            <span class="block text-[15px]">Always load</span>
+            <span class="block text-xs text-ink-3">A brief: agents read it in full at the start of every session (dfly sync puts it in AGENTS.md)</span>
+          </span>
+        </label>
+      </div>
       <Field label="Instructions (Markdown)" id="sk-body">
         <TextArea id="sk-body" value={body()} onInput={(e) => setBody(e.currentTarget.value)} class="min-h-72 font-mono text-[14px]" placeholder={'# Release checklist\n\n1. ...'} />
       </Field>
       <div class="flex justify-end gap-2">
         <Button onClick={() => props.onCancel()}>Cancel</Button>
-        <Button type="submit" variant="primary" busy={busy()} disabled={!description().trim() || (!props.skill && (!name() || !!nameError() || !scopes.length))}>
+        <Button type="submit" variant="primary" busy={busy()} disabled={!description().trim() || !!audienceError() || (!props.skill && (!name() || !!nameError() || !scopes.length))}>
           {props.skill ? 'Save' : 'Create skill'}
         </Button>
       </div>
@@ -200,7 +246,8 @@ export function SkillNew() {
 
 export function SkillView() {
   const params = useParams<{ id: string }>();
-  const [res, { mutate, refetch }] = createResource(() => params.id, (id) => api.get<Skill>(`/skills/${enc(id)}`));
+  // track: false, so looking at a skill here doesn't count as an agent loading it.
+  const [res, { mutate, refetch }] = createResource(() => params.id, (id) => api.get<Skill>(`/skills/${enc(id)}`, { track: false }));
   const skill = safe(res);
   const [editing, setEditing] = createSignal(false);
   const [showHistory, setShowHistory] = createSignal(false);
@@ -287,11 +334,33 @@ export function SkillView() {
               <Group title="Description">
                 <p class="px-4 py-3 text-[15px]">{s().description}</p>
               </Group>
+              <Group title="Who gets it">
+                <div class="flex flex-wrap items-center gap-3 px-4 py-3 text-[15px]">
+                  <SkillAudience audience={s().audience ?? []} alwaysLoad={!!s().always_load} class="justify-start" />
+                  <span class="text-ink-2">
+                    {s().audience?.length ? `Members with one of these functions${s().scope === 'global' ? ' on a project' : ` on ${s().project}`}.` : 'Every agent and member.'}
+                    {s().always_load ? ' Read in full at the start of every session.' : ' Loaded when its description matches the task.'}
+                  </span>
+                </div>
+                <Show when={s().usage}>
+                  {(u) => (
+                    <p class="px-4 pb-3 text-sm text-ink-3">
+                      Loaded {plural(u().loads_7d, 'time')} in the last 7 days, {plural(u().loads_30d, 'time')} in 30 days
+                      {u().last_loaded_at ? `; last by ${u().last_loaded_by} ${ago(u().last_loaded_at!, now())}` : ''}. Synced {plural(u().syncs_30d, 'time')} in 30 days.
+                    </p>
+                  )}
+                </Show>
+              </Group>
               <Group title="Instructions">
                 <Show when={s().body?.trim()} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No instructions yet</p>}>
                   <Markdown text={s().body!} class="px-4 py-4" />
                 </Show>
               </Group>
+              <Show when={s().files?.length}>
+                <Group title="Files">
+                  <For each={s().files}>{(f) => <SkillFileRow skill={s()} path={f.path} size={f.size} />}</For>
+                </Group>
+              </Show>
               <Group
                 title="History"
                 action={
@@ -308,6 +377,9 @@ export function SkillView() {
                           <summary class={cx('cursor-pointer text-[15px]', r.archived && 'text-ink-3')}>
                             Revision {r.revision} · {r.edited_by} · {dateTime(r.edited_at)}
                             {r.archived ? ' · archived' : ''}
+                            {r.always_load ? ' · always load' : ''}
+                            {r.audience?.length ? ` · for ${r.audience.join(', ')}` : ''}
+                            {r.files?.length ? ` · ${plural(r.files.length, 'file')}` : ''}
                           </summary>
                           <p class="mt-2 text-sm text-ink-2">{r.description}</p>
                           <pre class="mt-2 max-h-80 overflow-auto rounded-xl bg-fill p-3 text-[13px] whitespace-pre-wrap">{r.body}</pre>
@@ -322,5 +394,27 @@ export function SkillView() {
         </Show>
       </div>
     </div>
+  );
+}
+
+/** One of a skill's files: opens to show its text. */
+function SkillFileRow(props: { skill: Skill; path: string; size: number }) {
+  const [open, setOpen] = createSignal(false);
+  const [res] = createResource(
+    () => (open() ? `${props.skill.id}:${props.skill.revision}:${props.path}` : null),
+    () => api.get<{ content: string }>(`/skills/${props.skill.id}`, { file: props.path }),
+  );
+  const file = safe(res);
+  return (
+    <details class="px-4 py-2.5" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary class="flex cursor-pointer items-center gap-2 text-[15px]">
+        <FileText class="size-4 shrink-0 text-ink-3" aria-hidden="true" />
+        <span class="min-w-0 flex-1 truncate font-mono">{props.path}</span>
+        <span class="text-xs text-ink-3">{props.size < 1024 ? `${props.size} B` : `${Math.round(props.size / 1024)} KB`}</span>
+      </summary>
+      <Show when={file()} fallback={<p class="mt-2 text-sm text-ink-3">{file.error ? errText(file.error) : 'Loading…'}</p>}>
+        <pre class="mt-2 max-h-96 overflow-auto rounded-xl bg-fill p-3 text-[13px] whitespace-pre-wrap">{file()!.content}</pre>
+      </Show>
+    </details>
   );
 }

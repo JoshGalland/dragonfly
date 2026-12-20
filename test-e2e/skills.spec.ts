@@ -153,3 +153,60 @@ test('a viewer reads the agreement and skills but gets no editing controls; phon
   expect(problems).toEqual([]);
   await ctx.close();
 });
+
+test('skills by function: a manager sets a member\'s functions on the Setup tab, then adds an always-load skill for one function', async ({ browser }) => {
+  const { ctx, page, problems } = await signedIn(browser);
+  const stamp = Date.now().toString(36);
+  await page.goto('/projects/YT');
+  await page.getByRole('radio', { name: 'Setup' }).click();
+  await page.getByLabel('User', { exact: true }).selectOption('claude-code');
+  await expect(page.getByLabel('Role', { exact: true })).toHaveValue('developer');
+  // A bad function name is caught before it is sent.
+  await page.getByLabel('Functions', { exact: true }).fill('Web Dev');
+  await expect(page.getByRole('button', { name: 'Save member' })).toBeDisabled();
+  await page.getByLabel('Functions', { exact: true }).fill('web, Lead');
+  await page.getByRole('button', { name: 'Save member' }).click();
+  await expect(page.getByText('claude-code is now developer, functions web, lead')).toBeVisible();
+  const chips = page.getByLabel('Functions of claude-code');
+  await expect(chips.getByText('lead', { exact: true })).toBeVisible();
+  await expect(chips.getByText('web', { exact: true })).toBeVisible();
+  // Choosing the member again fills in their functions.
+  await page.getByLabel('User', { exact: true }).selectOption('sam');
+  await expect(page.getByLabel('Functions', { exact: true })).toHaveValue('');
+  await page.getByLabel('User', { exact: true }).selectOption('claude-code');
+  await expect(page.getByLabel('Functions', { exact: true })).toHaveValue('lead, web');
+  await page.screenshot({ path: `${SHOTS}/project-setup-functions-1440.png`, animations: 'disabled', fullPage: true });
+  const proj = await api(page, 'GET', '/projects/YT');
+  expect(proj.members.find((m: any) => m.username === 'claude-code')).toMatchObject({ role: 'developer', functions: ['lead', 'web'] });
+
+  // A YT skill for the web function, always loaded.
+  const name = `web-brief-${stamp}`;
+  await page.goto('/skills/new?project=YT');
+  await page.getByLabel('Name').fill(name);
+  await page.getByLabel('Description').fill('Who the web agent is and how it works');
+  await page.getByLabel('For', { exact: true }).fill('Not ok');
+  await expect(page.getByText('Not a function name: not ok')).toBeVisible();
+  await page.getByLabel('For', { exact: true }).fill('web');
+  await page.getByLabel('Always load').check();
+  await page.getByLabel('Instructions (Markdown)').fill('You are the **web** agent.');
+  await page.getByRole('button', { name: 'Create skill' }).click();
+  await expect(page.getByText('YT skill · revision 1')).toBeVisible();
+  const who = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Who gets it' }) });
+  await expect(who.getByText('Always load', { exact: true })).toBeVisible();
+  await expect(who.getByText('Members with one of these functions on YT.')).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/skill-audience-1440.png`, animations: 'disabled' });
+  await page.goto('/skills');
+  const row = page.getByRole('link', { name: new RegExp(name) });
+  await expect(row.getByText('Always load', { exact: true })).toBeVisible();
+  await expect(row.getByLabel('For web')).toBeVisible();
+
+  const all = await api(page, 'GET', '/skills?project=YT&audience=all');
+  expect(all.skills.find((s: any) => s.name === name)).toMatchObject({ audience: ['web'], always_load: true });
+  // The tester has no functions in YT, so the skill is not among theirs.
+  const mine = await api(page, 'GET', '/skills?project=YT');
+  expect(mine.skills.map((s: any) => s.name)).not.toContain(name);
+  // Leave claude-code as the other tests expect it.
+  await api(page, 'PUT', '/projects/YT/members', { username: 'claude-code', functions: [] });
+  expect(problems).toEqual([]);
+  await ctx.close();
+});

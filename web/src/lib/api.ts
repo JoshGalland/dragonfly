@@ -292,13 +292,15 @@ export interface Project {
   parent: string | null;
   subprojects: string[];
   your_role: RoleName;
+  /** Your functions here (lead, web...): skills for those functions apply to you. */
+  your_functions?: string[];
   categories: string[];
   versions: Version[];
-  members: { username: string; kind: 'human' | 'agent'; role: RoleName }[];
+  members: { username: string; kind: 'human' | 'agent'; role: RoleName; functions?: string[] }[];
   flow: Flow;
   working_agreement: WorkingAgreement;
-  /** Skills that apply to the project: its own, and global ones it doesn't override. */
-  skills: { id: number; name: string; description: string; scope: 'global' | 'project' }[];
+  /** Skills that apply to you in the project: its own, and global ones it doesn't override, for everyone or your functions. */
+  skills: { id: number; name: string; description: string; scope: 'global' | 'project'; audience?: string[]; always_load?: boolean }[];
   /** The Definition of Done the server checks. */
   done: { mode: DoneMode; rules: Record<DoneRule, { enabled: boolean; tags: string[]; categories: string[] }> };
   /** Issues with these tags or categories need a person's sign-off; approvers are the people who can give it. */
@@ -335,16 +337,40 @@ export interface Skill {
   updated_by: string;
   updated_at: string;
   can_edit: boolean;
+  /** Functions it is for; empty means everyone. */
+  audience: string[];
+  /** A brief: agents read it in full at session start. */
+  always_load: boolean;
+  files: SkillFileInfo[];
+  usage?: SkillUsage;
   body?: string;
+}
+export interface SkillFileInfo {
+  path: string;
+  size: number;
+}
+export interface SkillUsage {
+  loads_7d: number;
+  loads_30d: number;
+  syncs_7d: number;
+  syncs_30d: number;
+  last_loaded_at: string | null;
+  last_loaded_by: string | null;
+  last_synced_at: string | null;
 }
 export interface SkillRevision {
   revision: number;
   description: string;
   body: string;
   archived: boolean;
+  audience: string[];
+  always_load: boolean;
+  files: SkillFileInfo[];
   edited_by: string;
   edited_at: string;
 }
+/** Member function names: lowercase letters, digits and hyphens, at most 32. */
+export const FUNCTION_NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 /** Skill names as agent tools expect them. */
 export const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export interface VersionReport {

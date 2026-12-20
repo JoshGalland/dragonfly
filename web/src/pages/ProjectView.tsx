@@ -4,13 +4,14 @@ import { RunnerSettings } from '../components/runs/RunnerSettings';
 import { A, useParams, useSearchParams } from '@solidjs/router';
 import { ChevronLeft, ChevronRight, Pencil, Plus, Rocket, Sparkles } from 'lucide-solid';
 import {
-  api, enc, DONE_RULES, OPEN_STATUSES, ROLE_NAMES, SEVERITIES, STATUSES, TICKET_TYPES, type DoneMode, type DoneRule, type Project, type Status, type Summary, type VersionReport, type WipMode,
+  api, enc, FUNCTION_NAME, DONE_RULES, OPEN_STATUSES, ROLE_NAMES, SEVERITIES, STATUSES, TICKET_TYPES, type DoneMode, type DoneRule, type Project, type Status, type Summary, type VersionReport, type WipMode,
   type WorkingAgreement,
 } from '../lib/api';
 import { dateTime, label, plural } from '../lib/format';
 import { can, isAgent, store, toast } from '../lib/store';
 import { Avatar, Button, EmptyState, ErrorBox, Field, Group, Input, PageHeader, Row, Segmented, Select, Skeleton, StatusPill, TextArea, TypeIcon, cx, opts, statusDot } from '../components/ui';
 import { Markdown } from '../components/Markdown';
+import { SkillAudience } from './Skills';
 import { safe } from '../lib/resource';
 
 type Tab = 'overview' | 'roadmap' | 'changelog' | 'agents' | 'team';
@@ -319,6 +320,7 @@ function Setup(props: { project: Project; onChange: (p: Partial<Project>) => voi
   const key = () => props.project.key;
   const [member, setMember] = createSignal('');
   const [role, setRole] = createSignal('developer');
+  const [functions, setFunctions] = createSignal('');
   const [category, setCategory] = createSignal('');
   const [version, setVersion] = createSignal('');
   const [busy, setBusy] = createSignal<string | null>(null);
@@ -340,7 +342,14 @@ function Setup(props: { project: Project; onChange: (p: Partial<Project>) => voi
   return (
     <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
       <div class="flex flex-col gap-6">
-        <Group title="Members" footer={manager() ? 'Handlers need the developer role. You can grant roles up to your own.' : undefined}>
+        <Group
+          title="Members"
+          footer={
+            manager()
+              ? 'Handlers need the developer role. You can grant roles up to your own. Functions (lead, web, ios...) say what someone does here: skills for a function go to its members.'
+              : undefined
+          }
+        >
           <For each={props.project.members} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No members yet</p>}>
             {(m) => (
               <div class="flex items-center gap-3 px-4 py-2.5">
@@ -348,6 +357,9 @@ function Setup(props: { project: Project; onChange: (p: Partial<Project>) => voi
                 <span class="min-w-0 flex-1">
                   <span class="block truncate text-[15px]">{m.username}</span>
                   <span class="block text-xs text-ink-3">{m.kind === 'agent' ? 'Agent' : 'Human'}</span>
+                </span>
+                <span class="flex flex-wrap justify-end gap-1" aria-label={`Functions of ${m.username}`}>
+                  <For each={m.functions ?? []}>{(f) => <span class="rounded-full bg-accent-soft px-2 py-0.5 font-mono text-xs text-accent-text">{f}</span>}</For>
                 </span>
                 <span class="text-sm text-ink-2">{label(m.role)}</span>
               </div>
@@ -359,8 +371,16 @@ function Setup(props: { project: Project; onChange: (p: Partial<Project>) => voi
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!member()) return;
-                const ok = await run('member', async () => ({ members: (await api.put<{ members: Project['members'] }>(`/projects/${enc(key())}/members`, { username: member(), role: role() })).members }), `${member()} is now ${role()}`);
-                if (ok) setMember('');
+                const fns = splitList(functions().toLowerCase());
+                const ok = await run(
+                  'member',
+                  async () => ({ members: (await api.put<{ members: Project['members'] }>(`/projects/${enc(key())}/members`, { username: member(), role: role(), functions: fns })).members }),
+                  `${member()} is now ${role()}${fns.length ? `, functions ${fns.join(', ')}` : ''}`,
+                );
+                if (ok) {
+                  setMember('');
+                  setFunctions('');
+                }
               }}
             >
               <div class="min-w-36 flex-1">
@@ -371,6 +391,7 @@ function Setup(props: { project: Project; onChange: (p: Partial<Project>) => voi
                     setMember(e.currentTarget.value);
                     const cur = props.project.members.find((x) => x.username === e.currentTarget.value);
                     if (cur && cur.role !== 'admin') setRole(cur.role);
+                    setFunctions((cur?.functions ?? []).join(', '));
                   }}
                   options={[{ value: '', label: 'Choose a user…' }, ...(store.users() ?? []).map((u) => ({ value: u.username, label: `${u.username}${isAgent(u.username) ? ' (agent)' : ''}` }))]}
                 />
@@ -378,8 +399,19 @@ function Setup(props: { project: Project; onChange: (p: Partial<Project>) => voi
               <div class="w-36">
                 <Select aria-label="Role" value={role()} onChange={(e) => setRole(e.currentTarget.value)} options={opts(ROLE_NAMES)} />
               </div>
-              <Button type="submit" variant="primary" size="sm" busy={busy() === 'member'} disabled={!member()}>
-                Set role
+              <div class="min-w-40 flex-1">
+                <Input
+                  aria-label="Functions"
+                  title="Comma-separated, e.g. lead, web (at most 8)"
+                  value={functions()}
+                  onInput={(e) => setFunctions(e.currentTarget.value)}
+                  placeholder="Functions, e.g. lead, web"
+                  autocomplete="off"
+                  class="h-9"
+                />
+              </div>
+              <Button type="submit" variant="primary" size="sm" busy={busy() === 'member'} disabled={!member() || splitList(functions().toLowerCase()).some((f) => !FUNCTION_NAME.test(f))}>
+                Save member
               </Button>
             </form>
           </Show>
@@ -642,8 +674,15 @@ function Agents(props: { project: Project; onChange: (p: Partial<Project>) => vo
     }
   };
   const empty = () => !wa().instructions.trim() && !wa().definition_of_done.trim() && !wa().no_go_areas.trim();
-  const own = () => props.project.skills.filter((s) => s.scope === 'project');
-  const global = () => props.project.skills.filter((s) => s.scope === 'global');
+  // Every skill that applies in the project, whoever it is for (get_project lists only the ones for your functions).
+  const [allRes] = createResource(
+    () => props.project.key,
+    (k) => api.get<{ skills: Project['skills'] }>('/skills', { project: k, audience: 'all' }),
+  );
+  const all = safe(allRes);
+  const list = () => all()?.skills ?? props.project.skills;
+  const own = () => list().filter((s) => s.scope === 'project');
+  const global = () => list().filter((s) => s.scope === 'global');
   return (
     <div class="grid grid-cols-1 gap-6 lg:grid-cols-[3fr_2fr]">
       <Group
@@ -723,7 +762,7 @@ function Agents(props: { project: Project; onChange: (p: Partial<Project>) => vo
         >
           <For each={own()} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">No project skills yet</p>}>{(s) => <SkillLink skill={s} />}</For>
         </Group>
-        <Group title="Global skills used here" footer="A project skill with the same name replaces the global one in this project.">
+        <Group title="Global skills used here" footer="A project skill with the same name replaces the global one in this project. A skill for some functions goes only to members with one of them.">
           <For each={global()} fallback={<p class="px-4 py-3 text-[15px] text-ink-3">None</p>}>{(s) => <SkillLink skill={s} />}</For>
         </Group>
         <A href="/skills" class="px-4 text-sm text-accent-text hover:underline">
@@ -742,6 +781,7 @@ function SkillLink(props: { skill: Project['skills'][number] }) {
         <span class="block truncate font-mono text-[15px]">{props.skill.name}</span>
         <span class="block truncate text-sm text-ink-3">{props.skill.description}</span>
       </span>
+      <SkillAudience audience={props.skill.audience ?? []} alwaysLoad={!!props.skill.always_load} />
       <ChevronRight class="size-4 shrink-0 text-ink-3" aria-hidden="true" />
     </A>
   );

@@ -340,7 +340,7 @@ test('projects: roadmap, changelog, setup actions', async ({ browser }) => {
   await expect(page.getByText('0.6.0', { exact: true })).toBeVisible();
   await page.getByLabel('User', { exact: true }).selectOption('sam');
   await page.getByLabel('Role', { exact: true }).selectOption('manager');
-  await page.getByRole('button', { name: 'Set role' }).click();
+  await page.getByRole('button', { name: 'Save member' }).click();
   await expect(page.getByText('sam is now manager')).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/project-setup-1440-light.png`, fullPage: true, animations: 'disabled' });
   expect(problems).toEqual([]);
