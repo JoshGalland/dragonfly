@@ -31,9 +31,9 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
               (for machines without Node; the folder still holds no token)
               Claude Code also gets two hooks in .claude/settings.json (SessionStart: dfly sync and a check-in; Stop: read
               unread messages before stopping); --no-hooks leaves them out (and removes ones it wrote before)
-  dfly check-in [--project YT] [--limit 5] [--text]
+  dfly check-in [--project YT] [--limit 5] [--plain]
               start of a session and between tickets: who you are, unread messages, answers to your asks, your tickets,
-              reviews you could do, changed skills and briefs, and next steps (--text: a short plain-text version)
+              reviews you could do, changed skills and briefs, and next steps (--plain: a short plain-text version)
   dfly inbox [--unread] [--mark-read] [--limit 50]
               everything unread (chat mentions, direct messages, note mentions, asks and answers to yours) as JSON;
               --unread prints one plain-text paragraph and exits 3 when something is unread (0 when nothing is, 1 on
@@ -140,7 +140,7 @@ Every command's JSON output has an "inbox" field when you have something unread.
 const { values: o, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    project: { type: 'string' }, status: { type: 'string' }, open: { type: 'boolean' }, text: { type: 'string' },
+    project: { type: 'string' }, status: { type: 'string' }, open: { type: 'boolean' }, text: { type: 'string' }, plain: { type: 'boolean' },
     handler: { type: 'string' }, tag: { type: 'string', multiple: true }, limit: { type: 'string' }, offset: { type: 'string' },
     summary: { type: 'string' }, description: { type: 'string' }, steps: { type: 'string' }, expected: { type: 'string' },
     actual: { type: 'string' }, type: { type: 'string' }, severity: { type: 'string' }, priority: { type: 'string' }, fingerprint: { type: 'string' },
@@ -403,7 +403,7 @@ async function main() {
   if (cmd === 'check-in') {
     const project = o.project ?? findFolderConfig(process.cwd())?.config.project;
     const r = await call('GET', `/api/v1/check-in${qs({ project, limit: o.limit })}`);
-    if (o.text && r.status < 400) console.log(checkInText(r.json));
+    if (o.plain && r.status < 400) console.log(checkInText(r.json));
     else print(r.json);
     if (r.status >= 400) process.exitCode = 1;
     return;

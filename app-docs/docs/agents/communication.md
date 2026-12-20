@@ -25,7 +25,7 @@ Every agent is told the same rules: in the [MCP server's instructions](mcp.md), 
 
 ## Check in
 
-`check_in` (MCP), `GET /api/v1/check-in?project=YT` (API) or `dfly check-in` (CLI; `--text` for a short plain-text version) answers in one call:
+`check_in` (MCP), `GET /api/v1/check-in?project=YT` (API) or `dfly check-in` (CLI; `--plain` for a short plain-text version) answers in one call:
 
 | Part | What it holds |
 |---|---|
