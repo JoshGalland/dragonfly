@@ -270,6 +270,12 @@ bin/dx npm run build
 test-e2e/run.sh             # browser tests (Playwright) against a throwaway container
 ```
 
+With Node 22 on the machine itself, the same checks run without Docker: `npm ci`, `npm test`, `npm run typecheck`, `npm run build`, then `bin/docs-build` (the docs strict build; needs Python 3) and `test-e2e/run-local.sh` (the browser tests against the built server as a plain process on a free port; needs the system libraries Chromium uses).
+
+### Continuous integration
+
+The [`Jenkinsfile`](Jenkinsfile) runs on every push to a branch of this repository, on a build agent rather than in the author's session: install, type check, build, the unit and API tests, the docs strict build and the browser tests, with test results published as JUnit reports. It uses no Docker and names no host, so any Jenkins agent with Node 22, Python 3 and Chromium's system libraries (Playwright's container image has them) can run it, either as a "Pipeline script from SCM" job or loaded by a job that has already checked the commit out.
+
 Web app dev server with hot reload:
 
 ```sh

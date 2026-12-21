@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Build the docs (app-docs/) with Zensical in strict mode, without Docker: broken links or anchors fail the build.
+# Needs Python 3 with venv. The Zensical version is the one the Dockerfile's docs stage pins; it is installed once
+# into a virtual environment under the user's cache directory (DOCS_VENV overrides the place).
+# Output: app-docs/site, which a server run from this checkout serves at /docs/.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+VERSION="$(sed -n 's/^ARG ZENSICAL_VERSION=//p' "$ROOT/Dockerfile")"
+[ -n "$VERSION" ] || { echo "docs-build: no ZENSICAL_VERSION in the Dockerfile" >&2; exit 1; }
+VENV="${DOCS_VENV:-${XDG_CACHE_HOME:-$HOME/.cache}/dragonfly/docs-venv-$VERSION}"
+if [ ! -x "$VENV/bin/zensical" ]; then
+  rm -rf "$VENV"
+  python3 -m venv "$VENV"
+  "$VENV/bin/pip" install --quiet --no-cache-dir --disable-pip-version-check "zensical==$VERSION"
+fi
+cd "$ROOT/app-docs"
+exec "$VENV/bin/zensical" build --clean --strict
