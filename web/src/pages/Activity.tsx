@@ -49,6 +49,18 @@ function sentence(e: DfEvent): string {
       return `archived skill ${e.new}`;
     case 'skill_restored':
       return `restored skill ${e.new}`;
+    case 'brain_saved':
+      return `${e.data?.created ? 'saved' : 'edited'} Brain ${e.data?.type ?? 'entry'} “${e.new}”`;
+    case 'brain_proposed':
+      return `proposed an edit to Brain entry “${e.new}”`;
+    case 'brain_approved':
+      return `approved Brain entry “${e.new}”`;
+    case 'brain_rejected':
+      return `rejected an edit to Brain entry “${e.new}”`;
+    case 'brain_archived':
+      return `archived Brain entry “${e.new}”`;
+    case 'brain_restored':
+      return `restored Brain entry “${e.new}”`;
     case 'member_set':
       return `set ${e.data?.username ?? 'a member'}'s role to ${e.new}`;
     case 'review_requested':

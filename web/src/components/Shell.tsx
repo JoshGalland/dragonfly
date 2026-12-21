@@ -1,6 +1,6 @@
 import { For, Show, onMount, type ParentProps } from 'solid-js';
 import { A, useLocation } from '@solidjs/router';
-import { Activity, BookOpen, Bot, Factory as FactoryIcon, FolderKanban, GitPullRequest, Inbox, LayoutList, MessagesSquare, Plus, Sparkles, SquareKanban, UserRound } from 'lucide-solid';
+import { Activity, BookOpen, Bot, Brain, Factory as FactoryIcon, FolderKanban, GitPullRequest, Inbox, LayoutList, MessagesSquare, Plus, Sparkles, SquareKanban, UserRound } from 'lucide-solid';
 import { store } from '../lib/store';
 import { chat } from '../lib/chatStore';
 import { waiting } from '../lib/waiting';
@@ -20,7 +20,9 @@ const NAV = [
   // Phones reach it from the Account page (the tab bar is full).
   { href: '/waiting', label: 'Waiting on you', icon: Inbox, match: (p: string) => p.startsWith('/waiting'), waiting: true, desktopOnly: true },
   { href: '/projects', label: 'Projects', icon: FolderKanban, match: (p: string) => p.startsWith('/projects') },
-  // Phones reach Skills from the Projects page (the tab bar is full).
+  // The company brain (DF-55): entries, the space's skills and agreement, one search over everything.
+  { href: '/brain', label: 'Brain', icon: Brain, match: (p: string) => p.startsWith('/brain') },
+  // Phones reach Skills from the Projects page and the Brain's Skills section (the tab bar is full).
   { href: '/skills', label: 'Skills', icon: Sparkles, match: (p: string) => p.startsWith('/skills'), desktopOnly: true },
   { href: '/activity', label: 'Activity', icon: Activity, match: (p: string) => p.startsWith('/activity') },
   // The Zensical docs site (built from app-docs/) is a separate static site: a full page load, not a client route.

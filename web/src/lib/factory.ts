@@ -198,7 +198,10 @@ export interface FactoryState {
     deploys: Part;
   };
   learn: Part & {
-    lessons: Part & { count?: number; recent?: number; last_at?: string | null };
+    /** Lesson notes on tickets plus lesson entries in the Brain (this project's space and the Company space). */
+    lessons: Part & { count?: number; recent?: number; last_at?: string | null; notes?: number; entries?: number };
+    /** Brain entries in this project's space (company: the Company space's). */
+    brain?: { page: number; decision: number; lesson: number; finding: number; unreviewed: number; company: { page: number; decision: number; lesson: number; finding: number } };
     notes: { analysis: number; fix: number; recent: number };
     skills: { count: number; last_updated_at: string | null };
     working_agreement_updated_at: string | null;

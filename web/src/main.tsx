@@ -19,6 +19,7 @@ import { ActivityFeed } from './pages/Activity';
 import { Account } from './pages/Account';
 import { Chat } from './pages/Chat';
 import { SkillNew, SkillView, Skills } from './pages/Skills';
+import { Brain, BrainEntryView, BrainNew } from './pages/Brain';
 import { NotFound } from './pages/NotFound';
 import { WaitingPage } from './pages/Waiting';
 import { SkillProposalView } from './pages/SkillProposal';
@@ -90,6 +91,9 @@ function App() {
       <Route path="/report" component={Report} />
       <Route path="/projects" component={Projects} />
       <Route path="/projects/:key" component={ProjectView} />
+      <Route path="/brain" component={Brain} />
+      <Route path="/brain/new" component={BrainNew} />
+      <Route path="/brain/entries/:id" component={BrainEntryView} />
       <Route path="/skills" component={Skills} />
       <Route path="/skills/new" component={SkillNew} />
       <Route path="/skills/:id" component={SkillView} />

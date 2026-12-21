@@ -1057,30 +1057,55 @@ function PerDay(props: { s: FactoryState }) {
 
 function Learn(props: { s: FactoryState }) {
   const l = () => props.s.learn;
+  const key = () => enc(props.s.project.key);
+  const b = () => l().brain;
+  const link = (section: string, text: JSX.Element) => (
+    <A href={`/brain?space=${key()}${section ? `&section=${section}` : ''}`} class="hover:underline">
+      {text}
+    </A>
+  );
   return (
     <section aria-labelledby="f-learn" class="flex flex-col items-center gap-2">
-      <div class="w-full rounded-2xl border-2 border-accent bg-accent-soft/40 px-4 py-3 text-center">
+      <div class="w-full rounded-2xl border-2 border-accent bg-accent-soft/40 px-4 py-3 text-center" data-testid="company-brain">
         <h3 class="flex items-center justify-center gap-1.5 text-[17px] font-bold text-ink">
-          <Brain class="size-5 text-accent-text" aria-hidden="true" /> Company brain
-        </h3>
-        <p class="mt-1 font-mono text-[14px] text-ink-2">
-          <span class="font-semibold text-ink tabular-nums">{l().notes.analysis + l().notes.fix}</span> analysis and fix notes
-          <span class="text-ink-3"> · {l().notes.recent} in {props.s.days} days</span>
-        </p>
-        <p class="font-mono text-[13px] text-ink-3">
-          <A href={`/skills`} class="hover:underline">
-            {plural(l().skills.count, 'skill')}
+          <A href={`/brain?space=${key()}`} class="flex items-center gap-1.5 hover:underline">
+            <Brain class="size-5 text-accent-text" aria-hidden="true" /> Company brain
           </A>
+        </h3>
+        <Show
+          when={b()}
+          fallback={
+            <p class="mt-1 font-mono text-[14px] text-ink-2">
+              <span class="font-semibold text-ink tabular-nums">{l().notes.analysis + l().notes.fix}</span> analysis and fix notes
+            </p>
+          }
+        >
+          <p class="mt-1 font-mono text-[14px] text-ink-2" data-part="brain">
+            {link('', <><span class="font-semibold text-ink tabular-nums">{b()!.page}</span> {b()!.page === 1 ? 'page' : 'pages'}</>)}
+            {' · '}
+            {link('decisions', <><span class="font-semibold text-ink tabular-nums">{b()!.decision}</span> {b()!.decision === 1 ? 'decision' : 'decisions'}</>)}
+            {' · '}
+            {link('findings', <><span class="font-semibold text-ink tabular-nums">{b()!.finding}</span> {b()!.finding === 1 ? 'finding' : 'findings'}</>)}
+          </p>
+          <Show when={b()!.unreviewed}>
+            <p class="font-mono text-[13px] text-ink-3">{link('review', `${b()!.unreviewed} unreviewed`)}</p>
+          </Show>
+        </Show>
+        <p class="font-mono text-[13px] text-ink-3">
+          {link('skills', plural(l().skills.count, 'skill'))}
           {l().skills.last_updated_at ? ` · last changed ${ago(l().skills.last_updated_at, now())}` : ''}
-          {' · agreement '}
-          {l().working_agreement_updated_at ? `updated ${ago(l().working_agreement_updated_at, now())}` : 'not written yet'}
+          {' · '}
+          {link('agreement', `agreement ${l().working_agreement_updated_at ? `updated ${ago(l().working_agreement_updated_at, now())}` : 'not written yet'}`)}
         </p>
         <Show when={l().lessons.status === 'live'} fallback={<Missing part={l().lessons} title="Lessons" class="mt-2 text-left" />}>
           <p class="font-mono text-[13px] text-ink-3" data-part-status="live" data-part="lessons">
-            <span class="font-semibold text-ink tabular-nums">{l().lessons.count ?? 0}</span> {(l().lessons.count ?? 0) === 1 ? 'lesson' : 'lessons'}
+            {link('lessons', <><span class="font-semibold text-ink tabular-nums">{l().lessons.count ?? 0}</span> {(l().lessons.count ?? 0) === 1 ? 'lesson' : 'lessons'}</>)}
             {l().lessons.count ? ` · ${l().lessons.recent ?? 0} in ${props.s.days} days` : ' · agents write one when a fix teaches something'}
           </p>
         </Show>
+        <p class="font-mono text-[12px] text-ink-3">
+          {l().notes.analysis + l().notes.fix} analysis and fix notes · {l().notes.recent} in {props.s.days} days
+        </p>
       </div>
       <StageLabel n="4" text="Learn" id="f-learn" />
     </section>

@@ -1,0 +1,164 @@
+// The Brain (DF-55): types for /api/v1/brain and small helpers shared by its pages.
+import { api, enc } from './api';
+
+export const ENTRY_TYPES = ['page', 'decision', 'lesson', 'finding'] as const;
+export type EntryType = (typeof ENTRY_TYPES)[number];
+export const COMPANY = 'company';
+
+export const TYPE_LABEL: Record<EntryType, { one: string; many: string; hint: string }> = {
+  page: { one: 'Page', many: 'Pages', hint: 'How something works, or how we do it' },
+  decision: { one: 'Decision', many: 'Decisions', hint: 'What was decided, by whom, and why' },
+  lesson: { one: 'Lesson', many: 'Lessons', hint: 'What went wrong, and what to do now' },
+  finding: { one: 'Finding', many: 'Findings', hint: 'Something discovered, and where it came from' },
+};
+
+/** A starting body for a new entry of each type: headings the type's shape calls for. */
+export const TEMPLATES: Record<EntryType, string> = {
+  page: '',
+  decision: '## Context\n\n\n## Decision\n\n\n## Why\n\n',
+  lesson: '## What happened\n\n\n## Why\n\n\n## Do this now\n\n',
+  finding: '## Finding\n\n\n## How we know\n\n',
+};
+
+export interface BrainEntry {
+  id: number;
+  space: string;
+  space_name: string;
+  type: EntryType;
+  title: string;
+  folder: string;
+  read_when: string;
+  source: string;
+  tags: string[];
+  owner: { user: string | null; function: string | null };
+  issues: { key: string; summary: string; status: string }[];
+  revision: number;
+  reviewed: boolean;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  checked_by: string;
+  checked_at: string;
+  archived: boolean;
+  archived_at: string | null;
+  created_by: string;
+  created_at: string;
+  updated_by: string;
+  updated_at: string;
+  can_edit: boolean;
+  can_write: boolean;
+  can_review: boolean;
+  open_proposals: number;
+  body?: string;
+}
+
+export interface BrainProposal {
+  id: number;
+  entry: number;
+  entry_title: string;
+  space: string;
+  state: string;
+  base_revision: number;
+  stale: boolean;
+  note: string;
+  proposed_by: string;
+  proposed_at: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_note: string;
+  changes: Record<string, unknown>;
+  body: { proposed: string; diff: { patch: string; additions: number; deletions: number } } | null;
+  can_decide?: boolean;
+}
+
+export interface BrainEntryDetail extends BrainEntry {
+  body: string;
+  proposals: BrainProposal[];
+}
+
+export interface TicketLesson {
+  note_id: number;
+  issue: string;
+  issue_summary: string;
+  space: string;
+  author: string;
+  created_at: string;
+  private: boolean;
+  body: string;
+}
+
+export interface EntryList {
+  entries: BrainEntry[];
+  total: number;
+  next_offset: number | null;
+  can_write?: boolean;
+  can_review?: boolean;
+  ticket_lessons?: TicketLesson[];
+}
+
+export interface BrainSpace {
+  space: string;
+  name: string;
+  counts: Record<EntryType, number>;
+  ticket_lessons: number;
+  unreviewed: number;
+  open_proposals: number;
+  can_write: boolean;
+  can_review: boolean;
+}
+
+export interface BrainRevision {
+  revision: number;
+  title: string;
+  folder: string;
+  body: string;
+  read_when: string;
+  source: string;
+  tags: string[];
+  issues: string[];
+  owner: { user: string | null; function: string | null };
+  archived: boolean;
+  reviewed: boolean;
+  note: string;
+  edited_by: string;
+  edited_at: string;
+  proposal: { id: number; proposed_by: string | null } | null;
+}
+
+export type SearchKind = 'entry' | 'skill' | 'agreement' | 'ask' | 'ticket' | 'note' | 'chat';
+export interface BrainHit {
+  kind: SearchKind;
+  subtype: string | null;
+  title: string;
+  space: string | null;
+  trust: 'reviewed' | 'unreviewed' | 'curated' | 'record';
+  source: { label: string; url: string };
+  match: { snippet: string; highlights: [number, number][] };
+  at: string | null;
+  ref: Record<string, unknown>;
+}
+
+export const KIND_LABEL: Record<SearchKind, string> = {
+  entry: 'Brain',
+  skill: 'Skill',
+  agreement: 'Agreement',
+  ask: 'Ask',
+  ticket: 'Ticket',
+  note: 'Note',
+  chat: 'Chat',
+};
+
+export const spaceLabel = (space: string, name?: string) => (space === COMPANY ? 'Company' : name ? `${name} · ${space}` : space);
+
+export const brain = {
+  overview: () => api.get<{ spaces: BrainSpace[] }>('/brain'),
+  list: (q: Record<string, string | number | boolean | undefined>) => api.get<EntryList>('/brain/entries', q),
+  get: (id: number | string) => api.get<BrainEntryDetail>(`/brain/entries/${enc(String(id))}`),
+  revisions: (id: number) => api.get<{ revisions: BrainRevision[] }>(`/brain/entries/${id}/revisions`),
+  create: (body: Record<string, unknown>) => api.post<BrainEntry>('/brain/entries', body),
+  update: (id: number, body: Record<string, unknown>) => api.patch<BrainEntry & { applied: boolean; proposal?: BrainProposal; hint?: string }>(`/brain/entries/${id}`, body),
+  approve: (id: number, proposal?: number) => api.post<BrainEntry & { approved: boolean }>(`/brain/entries/${id}/approve`, proposal ? { proposal } : {}),
+  reject: (proposal: number, reason: string) => api.post<BrainEntryDetail>(`/brain/proposals/${proposal}/reject`, { reason }),
+  withdraw: (proposal: number) => api.post<BrainEntryDetail>(`/brain/proposals/${proposal}/withdraw`, {}),
+  proposals: (space?: string) => api.get<{ proposals: BrainProposal[] }>('/brain/proposals', { space }),
+  search: (q: string, space?: string) => api.get<{ query: string; results: BrainHit[]; counts: Partial<Record<SearchKind, number>> }>('/brain/search', { q, space, limit: 40 }),
+};
