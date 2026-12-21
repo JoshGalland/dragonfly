@@ -177,7 +177,8 @@ test('Waiting on you keeps a half-typed answer through a refresh of the list, an
   await expect(page.getByLabel('Your answer')).toHaveValue('Australia first, then');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect.poll(async () => (await api(page, 'GET', `/issues/${mine.key}`)).asks.at(-1)?.answer).toBe('Australia first, then');
-  expect(await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('dfly.draft.')))).toEqual([]);
+  // The draft goes once the page has the server's answer (a moment after the server has it).
+  await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('dfly.draft.')))).toEqual([]);
   expect(problems).toEqual([]);
   await ctx.close();
 });
@@ -211,6 +212,12 @@ test('Waiting on you filtered by project: only that project, in the address, and
   await expect(page.locator('[data-ask]')).toHaveCount(1);
   await page.locator(`[data-ask="${there}"]`).getByLabel('Your answer').fill('Green');
   await page.locator(`[data-ask="${there}"]`).getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByText('Nothing in Asks two is waiting on you')).toBeVisible();
+  // From a project with nothing waiting to one with items (DF-50: this showed "Something went wrong"), and back.
+  await picker.selectOption('AK');
+  await expect(page.locator(`[data-ask="${here.id}"]`)).toBeVisible();
+  await expect(page.getByText('Something went wrong')).toHaveCount(0);
+  await picker.selectOption('AB');
   await expect(page.getByText('Nothing in Asks two is waiting on you')).toBeVisible();
   await picker.selectOption('');
   await expect(page).toHaveURL(/\/waiting$/);

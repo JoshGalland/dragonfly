@@ -1,7 +1,7 @@
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
 import { A, useSearchParams } from '@solidjs/router';
 import { AtSign, Bot, ChevronDown, ChevronRight, CircleHelp, Flag, Hand, Inbox, KeyRound, ScanEye, ShieldCheck } from 'lucide-solid';
-import type { AskKind, WaitingAsk, WaitingMention, WaitingTop } from '../lib/api';
+import type { AskKind, Waiting, WaitingAsk, WaitingMention, WaitingTop } from '../lib/api';
 import { messageLink } from '../lib/chat';
 import { ago, dateTime, plural } from '../lib/format';
 import { runReasonText, runStateText } from '../lib/runs';
@@ -163,6 +163,8 @@ function TopRow(props: { t: WaitingTop }) {
   );
 }
 
+const NOTHING: Waiting = { signoffs: [], feedback: [], reviews: [], mentions: [], counts: { signoffs: 0, feedback: 0, reviews: 0, mentions: 0 }, total: 0 };
+
 /** Everything waiting on the signed-in person, each row linking to the issue or message. */
 export function WaitingPage() {
   // ?project=YT looks at one project. The choice lives in the address, so it survives a reload and can be bookmarked.
@@ -171,6 +173,16 @@ export function WaitingPage() {
   onCleanup(() => waiting.setProject(''));
   onMount(() => void waiting.refresh());
   const w = () => waiting.view();
+  /**
+   * The list for the parts of the page drawn only while there is one. While another project's list loads there is
+   * none for a moment, and a part that is about to be removed may still read it: it then gets an empty list (DF-50).
+   */
+  const d = () => w() ?? NOTHING;
+  /** Read once: a condition written inline is remembered apart from its branch, which then read a list that had gone. */
+  const subtitle = () => {
+    const list = w();
+    return list ? (list.total ? plural(list.total, 'item') : 'Nothing right now') : ' ';
+  };
   /** How much waits in each project, from the whole list (chat mentions belong to no project here). */
   const perProject = createMemo(() => {
     const n = new Map<string, number>();
@@ -219,7 +231,7 @@ export function WaitingPage() {
   });
   return (
     <div class="animate-page">
-      <PageHeader title="Waiting on you" subtitle={w() ? (w()!.total ? plural(w()!.total, 'item') : 'Nothing right now') : ' '} />
+      <PageHeader title="Waiting on you" subtitle={subtitle()} />
       <Show when={(store.projects() ?? []).length > 1 || params.project}>
         <div class="mt-4 flex flex-wrap items-center gap-2" data-testid="waiting-filters">
           <SelectChip label="Project" value={params.project ?? ''} options={projectOpts()} onChange={(v) => setParams({ project: v || undefined })} />
@@ -230,7 +242,7 @@ export function WaitingPage() {
           <ErrorBox error={waiting.error()} />
         </Show>
         <Show when={w()} fallback={<Show when={!waiting.error()}><Skeleton rows={4} /></Show>}>
-          {(d) => (
+          {(_list) => (
             <Show
               when={d().total > 0}
               fallback={
