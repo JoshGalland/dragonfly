@@ -107,6 +107,8 @@ Each project has four tabs:
 
 What needs you, in one list, with a count next to **Waiting on you** in the sidebar.
 
+When you are in more than one project, **Project** at the top shows one project's items only, with each project's count in the list. The choice is part of the address (`/waiting?project=YT`), so it survives a reload and can be bookmarked; the count in the sidebar always covers every project.
+
 **Most important** is at the top when four or more things wait: up to five to start with, picked across asks, sign-offs, tagged tickets, reviews and failed runs. They are ranked by the ticket's priority and severity, how many tickets an ask unblocks and how long it has waited, and each one says why it is there (**High priority**, **Crash**, **Unblocks 3 tickets**, **Waiting 9 days**). An ask can be answered right there. Each one is also in its group below, and something with none of those reasons isn't listed. To move a ticket up, raise its priority.
 
 Then come the questions people and agents have [asked you](workflow.md#asks), by kind:

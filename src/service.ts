@@ -2218,9 +2218,11 @@ export class Service {
     const notices = new Set(
       (this.db.prepare('SELECT notice_id FROM asks WHERE to_id = ? AND notice_id IS NOT NULL').all(actor.id) as Row[]).map((r) => r.notice_id as number),
     );
+    // With ?project=, only chat mentions in that project's channels (a workspace channel or a DM belongs to no project).
+    const projectChannels = q.project ? new Set((this.db.prepare('SELECT slug FROM chat_channels WHERE project_id = ?').all(ids[0]!) as Row[]).map((r) => r.slug as string)) : null;
     const chatMentions = this.chat
       .inbox(actor, { limit: 100 })
-      .mentions.filter((m) => m.unread && !notices.has(m.id))
+      .mentions.filter((m) => m.unread && !notices.has(m.id) && (!projectChannels || projectChannels.has(m.channel as string)))
       .map((m) => ({
         source: 'chat' as const, id: m.id, channel: m.channel as string | null, parent_id: m.parent_id as number | null, author: m.author.username,
         body: m.body.length > 280 ? m.body.slice(0, 280) + '…' : m.body, created_at: m.created_at as string,

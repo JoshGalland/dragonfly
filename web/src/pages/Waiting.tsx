@@ -1,5 +1,5 @@
-import { For, Match, Show, Switch, createMemo, createSignal, onMount, type JSX } from 'solid-js';
-import { A } from '@solidjs/router';
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import { A, useSearchParams } from '@solidjs/router';
 import { AtSign, Bot, ChevronDown, ChevronRight, CircleHelp, Flag, Hand, Inbox, KeyRound, ScanEye, ShieldCheck } from 'lucide-solid';
 import type { AskKind, WaitingAsk, WaitingMention, WaitingTop } from '../lib/api';
 import { messageLink } from '../lib/chat';
@@ -9,7 +9,7 @@ import { now, store } from '../lib/store';
 import { waiting } from '../lib/waiting';
 import { AskControls, AskQuestion } from '../components/AskCard';
 import { ProposalRow } from '../components/proposals/ProposalBits';
-import { EmptyState, ErrorBox, Group, PageHeader, Skeleton, cx } from '../components/ui';
+import { EmptyState, ErrorBox, Group, PageHeader, SelectChip, Skeleton, cx } from '../components/ui';
 
 /** Rows a group shows before "Show all": keeps a long list (80 rows on a phone) scannable. */
 const SHOWN = 5;
@@ -142,7 +142,7 @@ const key = (k: string) => <span class="font-mono text-ink-3">{k}</span>;
 /** One "Most important" entry, drawn as its own kind of row with the reasons it ranks. */
 function TopRow(props: { t: WaitingTop }) {
   const t = () => props.t;
-  const d = () => waiting.data();
+  const d = () => waiting.view();
   const title = (x: { key: string; summary: string }) => <>{key(x.key)} {x.summary}</>;
   return (
     <Switch>
@@ -165,8 +165,26 @@ function TopRow(props: { t: WaitingTop }) {
 
 /** Everything waiting on the signed-in person, each row linking to the issue or message. */
 export function WaitingPage() {
+  // ?project=YT looks at one project. The choice lives in the address, so it survives a reload and can be bookmarked.
+  const [params, setParams] = useSearchParams<{ project?: string }>();
+  createEffect(() => waiting.setProject(params.project ?? ''));
+  onCleanup(() => waiting.setProject(''));
   onMount(() => void waiting.refresh());
-  const w = () => waiting.data();
+  const w = () => waiting.view();
+  /** How much waits in each project, from the whole list (chat mentions belong to no project here). */
+  const perProject = createMemo(() => {
+    const n = new Map<string, number>();
+    const all = waiting.data();
+    if (!all) return n;
+    const rows: { project?: string | null }[] = [...(all.asks ?? []), ...all.signoffs, ...all.feedback, ...all.reviews, ...(all.runs ?? []), ...(all.skill_proposals ?? []), ...all.mentions];
+    for (const r of rows) if (r.project) n.set(r.project, (n.get(r.project) ?? 0) + 1);
+    return n;
+  });
+  const projectOpts = () => [
+    { value: '', label: 'All projects' },
+    ...(store.projects() ?? []).filter((p) => !p.archived || p.key === params.project).map((p) => ({ value: p.key, label: `${p.key} · ${p.name}${perProject().get(p.key) ? ` (${perProject().get(p.key)})` : ''}` })),
+  ];
+  const projectName = () => (store.projects() ?? []).find((p) => p.key === params.project)?.name ?? params.project ?? '';
   const me = () => store.me()?.username ?? 'you';
   const fb = () => w()?.feedback ?? [];
   const questions = () => fb().filter((f) => f.as === 'handler' || f.as === 'reporter');
@@ -202,6 +220,11 @@ export function WaitingPage() {
   return (
     <div class="animate-page">
       <PageHeader title="Waiting on you" subtitle={w() ? (w()!.total ? plural(w()!.total, 'item') : 'Nothing right now') : ' '} />
+      <Show when={(store.projects() ?? []).length > 1 || params.project}>
+        <div class="mt-4 flex flex-wrap items-center gap-2" data-testid="waiting-filters">
+          <SelectChip label="Project" value={params.project ?? ''} options={projectOpts()} onChange={(v) => setParams({ project: v || undefined })} />
+        </div>
+      </Show>
       <div class="mt-5 flex flex-col gap-6">
         <Show when={waiting.error() && !w()}>
           <ErrorBox error={waiting.error()} />
@@ -214,7 +237,7 @@ export function WaitingPage() {
                 <Group>
                   <EmptyState
                     icon={<Inbox class="size-7" aria-hidden="true" />}
-                    title="Nothing is waiting on you"
+                    title={params.project ? `Nothing in ${projectName()} is waiting on you` : 'Nothing is waiting on you'}
                     body="Questions agents ask you, sign-offs and skill changes you can approve, questions on tickets you reported or handle, tickets in feedback tagged owner-<your username>, hands-on tests (needs-hands, needs-human) and reviews in projects you manage, agent runs that need a person, and @mentions show up here."
                   />
                 </Group>

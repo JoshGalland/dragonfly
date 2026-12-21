@@ -182,6 +182,43 @@ test('Waiting on you keeps a half-typed answer through a refresh of the list, an
   await ctx.close();
 });
 
+test('Waiting on you filtered by project: only that project, in the address, and the sidebar count stays the total (DF-49)', async ({ browser }) => {
+  const { ctx, page, problems } = await signedIn(browser);
+  await project(page);
+  if (!(await api(page, 'GET', '/projects')).projects.some((p: { key: string }) => p.key === 'AB')) {
+    await api(page, 'POST', '/projects', { key: 'AB', name: 'Asks two' });
+    await api(page, 'PUT', '/projects/AB/members', { username: 'claude-code', role: 'developer' });
+  }
+  const here = await asked(page, 'Pick the launch date', { kind: 'decision', question: 'Launch on the 1st or the 15th?', options: ['1st', '15th'] });
+  const abKey = (await api(page, 'POST', '/issues', { project: 'AB', summary: 'Choose the icon colour' }, agent())).issue.key as string;
+  const there = (await api(page, 'POST', `/issues/${abKey}/asks`, { to: 'tester', kind: 'decision', question: 'Blue or green?' }, agent())).ask.id as number;
+
+  await page.goto('/waiting');
+  await expect(page.locator(`[data-ask="${here.id}"]`)).toBeVisible();
+  await expect(page.locator(`[data-ask="${there}"]`)).toBeVisible();
+  const total = Number(await count(page).textContent());
+  const picker = page.getByTestId('waiting-filters').getByRole('combobox');
+  await expect(picker.locator('option', { hasText: 'AB · Asks two (1)' })).toHaveCount(1);
+  await picker.selectOption('AB');
+  await expect(page).toHaveURL(/\/waiting\?project=AB$/);
+  await expect(page.locator(`[data-ask="${there}"]`)).toBeVisible();
+  await expect(page.locator('[data-ask]')).toHaveCount(1);
+  await expect(page.getByText('1 item', { exact: true })).toBeVisible();
+  await expect(count(page)).toHaveText(String(total)); // the sidebar counts every project
+
+  // A reload keeps the filter; answering removes the row at once and the project is then empty.
+  await page.reload();
+  await expect(page.locator('[data-ask]')).toHaveCount(1);
+  await page.locator(`[data-ask="${there}"]`).getByLabel('Your answer').fill('Green');
+  await page.locator(`[data-ask="${there}"]`).getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByText('Nothing in Asks two is waiting on you')).toBeVisible();
+  await picker.selectOption('');
+  await expect(page).toHaveURL(/\/waiting$/);
+  await expect(page.locator(`[data-ask="${here.id}"]`)).toBeVisible();
+  expect(problems).toEqual([]);
+  await ctx.close();
+});
+
 test('The ask on the ticket page: answered there, then shown with its answer', async ({ browser }) => {
   const { ctx, page, problems } = await signedIn(browser);
   await project(page);

@@ -66,3 +66,19 @@ describe('GET /waiting top', () => {
     expect(w.top).toEqual([expect.objectContaining({ section: 'feedback', key: k, id: null, reasons: ['Immediate priority'] })]);
   });
 });
+
+describe('GET /waiting?project=', () => {
+  it('keeps chat mentions to that project\'s channels', async () => {
+    const { sam, asAdmin, bot } = await topSetup();
+    await asAdmin('POST', '/projects', { key: 'OT', name: 'Other' });
+    await asAdmin('PUT', '/projects/OT/members', { username: 'sam', role: 'developer' });
+    await asAdmin('PUT', '/projects/OT/members', { username: 'bot', role: 'developer' });
+    expect((await bot('POST', '/chat/channels/yt/messages', { body: '@sam about YT' })).status).toBe(201);
+    expect((await bot('POST', '/chat/channels/ot/messages', { body: '@sam about OT' })).status).toBe(201);
+    expect((await bot('POST', '/chat/channels/general/messages', { body: '@sam about everything' })).status).toBe(201);
+    const bodies = async (q: string) => (await sam('GET', `/waiting${q}`)).body.mentions.map((m: any) => m.body).sort();
+    expect(await bodies('')).toEqual(['@sam about OT', '@sam about YT', '@sam about everything']);
+    expect(await bodies('?project=YT')).toEqual(['@sam about YT']);
+    expect(await bodies('?project=OT')).toEqual(['@sam about OT']);
+  });
+});

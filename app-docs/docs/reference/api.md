@@ -127,7 +127,7 @@ Every ticket carries:
 
 #### Waiting on you
 
-`GET /waiting` returns one section per kind of thing, plus `counts` (one per section) and `total`. `?project=` limits it to one project; `?limit=` (default 200, at most 500) is per section. It never lists what you can't see.
+`GET /waiting` returns one section per kind of thing, plus `counts` (one per section) and `total`. `?project=` limits it to one project (chat mentions then only from that project's channels); `?limit=` (default 200, at most 500) is per section. It never lists what you can't see.
 
 - `asks`: open [asks](#asks) to you that aren't snoozed, the ones that unblock the most first, then the oldest. Each is `{ ask_id, key, project, summary, status, kind, question, options, recommended, asked_by, asked_at, unblocks: { count, keys }, tags }`.
 - `signoffs`: sign-offs you can approve.

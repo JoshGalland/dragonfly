@@ -41,21 +41,59 @@ export function keepRows(prev: Waiting | undefined, next: Waiting): Waiting {
 export const waiting = createRoot(() => {
   const [data, setData] = createSignal<Waiting | undefined>(undefined);
   const [error, setError] = createSignal<unknown>(null);
+  // The Waiting on you page can look at one project (GET /waiting?project=): kept next to the whole list, which the
+  // sidebar count and the picker's counts always come from.
+  const [project, setProjectKey] = createSignal('');
+  const [scoped, setScoped] = createSignal<Waiting | undefined>(undefined);
   let inFlight: Promise<void> | null = null;
+  let scopedFlight: { key: string; p: Promise<void> } | null = null;
 
-  const refresh = (): Promise<void> => {
+  const refreshScoped = (): Promise<void> => {
+    const key = project();
+    if (!key || !signedIn()) return Promise.resolve();
+    if (scopedFlight?.key === key) return scopedFlight.p;
+    const p = api
+      .get<Waiting>('/waiting', { project: key })
+      .then((w) => {
+        if (project() !== key) return; // another project was picked meanwhile
+        setScoped(keepRows(scoped(), w));
+        setError(null);
+      })
+      .catch((e) => {
+        if (project() === key) setError(e);
+      })
+      .finally(() => {
+        if (scopedFlight?.p === p) scopedFlight = null;
+      });
+    scopedFlight = { key, p };
+    return p;
+  };
+
+  const refreshAll = (): Promise<void> => {
     if (!signedIn()) return Promise.resolve();
     inFlight ??= api
       .get<Waiting>('/waiting')
       .then((w) => {
         setData(keepRows(data(), w));
-        setError(null);
+        if (!project()) setError(null);
       })
-      .catch((e) => setError(e))
+      .catch((e) => {
+        if (!project()) setError(e);
+      })
       .finally(() => {
         inFlight = null;
       });
     return inFlight;
+  };
+  const refresh = (): Promise<void> => Promise.all([refreshAll(), refreshScoped()]).then(() => undefined);
+
+  /** Look at one project ('' for all). The list shown is empty until that project's answer arrives. */
+  const setProject = (key: string) => {
+    if (key === project()) return;
+    setProjectKey(key);
+    setScoped(undefined);
+    setError(null);
+    void refreshScoped();
   };
 
   setInterval(() => {
@@ -65,13 +103,19 @@ export const waiting = createRoot(() => {
     if (document.visibilityState === 'visible') void refresh();
   });
 
+  const without = (d: Waiting | undefined, askId: number) => {
+    if (!d?.asks?.some((a) => a.ask_id === askId)) return d;
+    const asks = d.asks.filter((a) => a.ask_id !== askId);
+    return { ...d, asks, counts: { ...d.counts, asks: asks.length }, total: Math.max(0, d.total - 1) };
+  };
   /** Take an ask off the list at once (answered, snoozed or sent back), before the refresh confirms it. */
   const dropAsk = (askId: number) => {
-    const d = data();
-    if (!d?.asks?.some((a) => a.ask_id === askId)) return;
-    const asks = d.asks.filter((a) => a.ask_id !== askId);
-    setData({ ...d, asks, counts: { ...d.counts, asks: asks.length }, total: Math.max(0, d.total - 1) });
+    setData(without(data(), askId));
+    setScoped(without(scoped(), askId));
   };
 
-  return { data, error, refresh, dropAsk, total: () => data()?.total ?? 0 };
+  /** What the page shows: the chosen project's list, else everything. */
+  const view = () => (project() ? scoped() : data());
+
+  return { data, view, project, setProject, error, refresh, dropAsk, total: () => data()?.total ?? 0 };
 });

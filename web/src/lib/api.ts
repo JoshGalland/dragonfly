@@ -174,6 +174,8 @@ export interface WaitingMention {
   body: string;
   created_at: string;
   issue?: string;
+  /** The ticket's project, for a note mention. */
+  project?: string;
   note_id?: number;
   summary?: string;
 }
