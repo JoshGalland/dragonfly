@@ -137,6 +137,16 @@ export const ErrorInfo = z.object({
   stack: text(50000).optional().describe('Raw stack trace; frames are normalised to build the fingerprint'),
 });
 
+/** An error seen in the web app, sent by the browser so Dragonfly can file it against itself. */
+export const ClientError = z.object({
+  name: text(100).describe('Error name, e.g. "TypeError"'),
+  message: text(2000).optional(),
+  stack: text(20000).optional(),
+  path: text(500).optional().describe('The page path it happened on (no query string)'),
+  source: z.enum(['error', 'unhandledrejection', 'boundary']).optional(),
+  app_version: text(60).optional(),
+});
+
 export const ReportIssue = z.object({
   project: z.string().describe('Project key, e.g. YT'),
   summary: z.string().trim().min(3).max(255),
@@ -158,6 +168,9 @@ export const ReportIssue = z.object({
   tags: z.array(name).max(20).default([]),
   fingerprint: z.string().trim().min(1).max(200).optional().describe('Stable identity of this defect; a repeat report adds an occurrence instead of a new ticket'),
   error: ErrorInfo.optional().describe('Crash details; used to derive a fingerprint when none is given'),
+  app_version: z.string().trim().min(1).max(100).optional().describe('Version of the app that failed, e.g. "0.3.1 (42)". A repeat report from a version older than the ticket\'s fixed version adds an occurrence without reopening it'),
+  occurred_at: z.string().datetime({ offset: true }).optional().describe('When the failure happened, if known (the report time is recorded anyway)'),
+  occurrence_key: z.string().trim().min(8).max(200).optional().describe('Identity of this one occurrence, e.g. a hash of the crash report. A report whose key the project has already seen is not counted again (already_counted: true)'),
   commit_sha: sha.optional(),
   branch: text(200).optional(),
   handler: username.optional(),
@@ -200,7 +213,7 @@ export const Transition = z.object({
 export const AddNote = z
   .object({
     body: z.string().trim().max(50000).default('').describe('Markdown; may be empty when attachment_ids are given'),
-    kind: z.enum(NOTE_KINDS).default('comment'),
+    kind: z.enum(NOTE_KINDS).default('comment').describe('comment, analysis (what you found), fix (what you changed), handoff (for whoever continues), or lesson: one thing the next agent working on something similar should know, with the reason. Lessons come back through recall when a related ticket is claimed'),
     visibility: z.enum(['public', 'private']).default('public'),
     attachment_ids: attachmentIds.optional().describe('Files you uploaded, attached to this note (a private note keeps its files private)'),
   })
@@ -521,6 +534,15 @@ export const IssueChatQuery = z.object({ limit: z.number().int().min(1).max(100)
 
 export const IssueThreadQuery = z.object({
   limit: z.number().int().min(1).max(100).default(20).describe('Most recent replies to return'),
+});
+
+/** Recall for a ticket: how many related fixed tickets (and loose lessons) to return. */
+export const RecallQuery = z.object({ limit: z.number().int().min(1).max(10).default(5) });
+/** Recall for free text in a project. */
+export const RecallTextQuery = z.object({
+  project: z.string().trim().min(1).max(20).describe('Project key, e.g. YT'),
+  text: z.string().trim().min(3).max(500).describe('What you are about to work on, in a few words'),
+  limit: z.number().int().min(1).max(10).default(5),
 });
 
 export const TimelineQuery = z.object({

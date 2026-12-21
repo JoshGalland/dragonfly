@@ -61,7 +61,7 @@ export function gatherCuratorData(db: DB, now: Date, projectId: number, windowHo
     )
     .all(projectId, since) as Row[];
   const notes = db.prepare(
-    `SELECT n.kind, n.body, u.username FROM notes n JOIN users u ON u.id = n.author_id WHERE n.issue_id = ? AND n.visibility = 'public' AND n.kind IN ('fix','handoff','analysis') ORDER BY n.id DESC LIMIT ?`,
+    `SELECT n.kind, n.body, u.username FROM notes n JOIN users u ON u.id = n.author_id WHERE n.issue_id = ? AND n.visibility = 'public' AND n.kind IN ('fix','handoff','analysis','lesson') ORDER BY n.id DESC LIMIT ?`,
   );
   const resolved = cap('resolved', resolvedRows, L.resolved).map((r) => ({
     key: r.key as string, summary: oneLine(r.summary, 160), resolution: r.resolution as string, at: r.at as string,

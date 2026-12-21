@@ -63,9 +63,10 @@ There are no `DELETE` endpoints.
 | Method and path | What it does |
 |---|---|
 | `GET /issues` | Search ([parameters](#search-parameters)) |
-| `POST /issues` | Report a ticket; `type` defaults as in [Ticket types](fields.md#ticket-types); deduplicates by fingerprint; `attachment_ids` attaches your uploads (to the occurrence note when deduplicated); honours `Idempotency-Key` |
+| `POST /issues` | Report a ticket; `type` defaults as in [Ticket types](fields.md#ticket-types); deduplicates by fingerprint; `attachment_ids` attaches your uploads (to the occurrence note when deduplicated); honours `Idempotency-Key` With `error`, `app_version`, `occurred_at` or `occurrence_key` it is a [failure report](../agents/claims-and-dedupe.md#failure-reports); the response adds `older_version` and `already_counted` |
 | `GET /issues/{ref}` | Ticket with `attachments`, notes (each with its `attachments`), links, tests (latest run each), `verification`, docs, `reviews`, `done`, `signoff`, `signoffs`, `can_sign_off`, watchers and history |
 | `GET /issues/{ref}/timeline` | Everything on the ticket in one list ([below](#ticket-timeline)) |
+| `GET /issues/{ref}/recall`, `GET /recall?project=KEY&text=...` | [Recall](../agents/claims-and-dedupe.md#recall-and-lessons): related fixed tickets with their latest fix note and lessons, and lessons from other tickets, as `{ terms, tickets, lessons }`; `limit` 1 to 10 (default 5) |
 | `GET /issues/{ref}/thread`, `POST /issues/{ref}/thread` | The ticket's chat thread; `POST` starts it if needed ([Chat](../chat.md#ticket-threads)) |
 | `PATCH /issues/{ref}` | Update fields (not status), `type` included; optional `expected_revision` |
 | `POST /issues/{ref}/transition` | Change status: `status`, `resolution`, `handler`, `duplicate_of`, `fixed_version`, `commit_sha`, `note`, `override_reason` (a person who manages the project, where the Definition of Done is enforced). Into `review` it requests a review; out of `review` it approves (`resolved`) or requests changes (`assigned`), with the same rules as the review endpoints |
@@ -379,6 +380,7 @@ Attach with `attachment_ids` (up to 10) on `POST /chat/channels/{channel}/messag
 | Method and path | What it does |
 |---|---|
 | `GET /me` | Your user, scopes, and your `role` and `functions` in each project |
+| `POST /client-errors` | An error seen in the web app (`name`, and optionally `message`, `stack`, `path`, `source`), from any signed-in user. Where the server [reports its own errors](../admin.md#reporting-its-own-errors) it becomes a ticket; answers 202 with `reported` true or false |
 | `GET /users` | Users (to pick a handler) |
 | `POST /users` | Create a user (admin) |
 | `GET /tokens` | Your tokens (never the secrets) |

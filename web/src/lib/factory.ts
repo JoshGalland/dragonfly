@@ -198,7 +198,7 @@ export interface FactoryState {
     deploys: Part;
   };
   learn: Part & {
-    lessons: Part;
+    lessons: Part & { count?: number; recent?: number; last_at?: string | null };
     notes: { analysis: number; fix: number; recent: number };
     skills: { count: number; last_updated_at: string | null };
     working_agreement_updated_at: string | null;
@@ -208,7 +208,9 @@ export interface FactoryState {
     regression_count: number;
     occurrences: number;
     fingerprinted_open: number;
-    intake: Part;
+    /** Open tickets with failure reports (crash details), unlike any ticket with a fingerprint. */
+    failures_open?: number;
+    intake: Part & { reports?: number; new_tickets?: number; regressions?: number; older_version?: number; total?: number; last_report_at?: string; self_report?: boolean };
   };
 }
 

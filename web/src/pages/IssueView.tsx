@@ -614,6 +614,25 @@ function Details(props: { issue: IssueDetail; project: Project | undefined; ctx:
         </Row>
       </Show>
       <Row label="Occurrences">{i().occurrences}</Row>
+      <Show when={i().failure}>
+        {(f) => (
+          <Row label="Failure reports">
+            <span title={`First ${dateTime(f().first_at)}, latest ${dateTime(f().last_at)}`}>
+              {f().reports}
+              <Show when={f().versions.some((v) => v.app_version)}>
+                <span class="text-ink-3">
+                  {' · '}
+                  {f()
+                    .versions.filter((v) => v.app_version)
+                    .slice(0, 4)
+                    .map((v) => `${v.app_version}${v.reports > 1 ? ` ×${v.reports}` : ''}`)
+                    .join(', ')}
+                </span>
+              </Show>
+            </span>
+          </Row>
+        )}
+      </Show>
       <Row label="Last seen">
         <span title={dateTime(i().last_seen_at)}>{ago(i().last_seen_at, now())}</span>
       </Row>
@@ -630,6 +649,7 @@ const KIND_STYLE: Record<string, string> = {
   fix: 'bg-emerald-50 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-300',
   handoff: 'bg-violet-50 text-violet-700 dark:bg-violet-400/15 dark:text-violet-300',
   occurrence: 'bg-amber-50 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300',
+  lesson: 'bg-sky-50 text-sky-800 dark:bg-sky-400/15 dark:text-sky-300',
 };
 
 /** Who may remove a file: whoever attached it, a project manager, an administrator. */

@@ -92,6 +92,22 @@ Attached files are never deleted: removing one in the app hides it, and administ
 
 The container needs the data volume writable by its user (the image's `/data` is). With a read-only root filesystem, nothing else needs to be writable apart from `/tmp`.
 
+## Reporting its own errors
+
+Set `DRAGONFLY_SELF_REPORT` to a project key and Dragonfly files its own failures as tickets in that project, as [failure reports](agents/claims-and-dedupe.md#failure-reports):
+
+| What failed | The ticket |
+|---|---|
+| A request ends in an unexpected error (HTTP 500) | *Server error: …*, tagged `self-report` and `server-error`, with the error's stack and the route |
+| The server process dies on an uncaught error | The error is written to `crash.json` beside the database before the process exits. The next start files *Server crashed: …* (severity crash, tagged `server-crash`) and removes the file |
+| An error in the web app, in a signed-in person's browser | *Web app error: …*, tagged `web-error`, with the page path and who saw it. Failed API calls are not sent |
+
+The same error is one ticket: repeats add occurrences, and an error that comes back after the ticket was fixed reopens it as a regression, unless it comes from a version older than the fix. The reports carry the server's version.
+
+Limits keep a failing server from flooding the project: the same error is filed at most once in ten minutes, the server files at most 20 reports an hour, and each person's browser sends at most five in ten minutes.
+
+The reports are filed by the user `dragonfly-self`, which Dragonfly creates on first use with the reporter role on that project. Error messages can contain details of the request that failed, so pick a project whose members may see them. If the project doesn't exist or is archived, nothing is filed and a crash file is kept for a later start.
+
 ## Deploying
 
 The app is one container. It serves the API, MCP, the web app and these docs. Build and start it from the repository:
@@ -116,6 +132,7 @@ docker compose up -d --build
 | `DRAGONFLY_MAX_UPLOAD_MB` | `25` | Largest file that can be uploaded, in megabytes. Your reverse proxy must allow request bodies this big |
 | `DRAGONFLY_GITHUB_TOKEN` | unset | The server's one read-only GitHub token for the [Factory view](factory.md#github): a fine-grained token that selects every repository your projects use (the exact permissions are listed there); projects only set their repository on their Setup tab. Never stored in the database, logged or returned. Unset: public repositories only, with GitHub's low anonymous rate limit |
 | `DRAGONFLY_GITHUB_API` | `https://api.github.com` | GitHub API root, for GitHub Enterprise Server (`https://<host>/api/v3`) |
+| `DRAGONFLY_SELF_REPORT` | unset | A project key. The server files its own errors and crashes as tickets there ([below](#reporting-its-own-errors)) |
 | `DRAGONFLY_PUBLIC_URL` | unset | Dragonfly's public address. Needed for [code and GitHub](code.md): webhooks, check links and the Connect GitHub flow |
 | `DRAGONFLY_GITHUB_APP_*`, `DRAGONFLY_GITHUB_WEBHOOK_SECRET_FILE` | unset | A GitHub App you created yourself, instead of **Git → Admin → Connect GitHub** ([details](code.md#settings)) |
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | Where the server listens |

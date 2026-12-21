@@ -1023,6 +1023,27 @@ const MIGRATIONS: string[] = [
   CREATE INDEX skill_proposals_state ON skill_proposals (state, project_id);
   CREATE INDEX skill_proposals_proposer ON skill_proposals (proposed_by, proposed_at);
   ALTER TABLE skill_revisions ADD COLUMN proposal_id INTEGER REFERENCES skill_proposals(id);
+  `,  // 28: failure reports (DF-15). A report that carries crash details (an error, the app version or an occurrence
+  // key) is a failure report: issues.failures counts them, and each is kept with its version and outcome. The
+  // occurrence key is unique per project, so importing the same crash twice counts it once.
+  `
+  ALTER TABLE issues ADD COLUMN failures INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE failure_reports (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    issue_id INTEGER NOT NULL REFERENCES issues(id),
+    occurrence_key TEXT,
+    app_version TEXT,
+    environment TEXT,
+    error_type TEXT,
+    occurred_at TEXT,
+    reported_by INTEGER NOT NULL REFERENCES users(id),
+    reported_at TEXT NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('created','repeat','regression','older_version'))
+  );
+  CREATE UNIQUE INDEX failure_reports_key ON failure_reports (project_id, occurrence_key) WHERE occurrence_key IS NOT NULL;
+  CREATE INDEX failure_reports_issue ON failure_reports (issue_id);
+  CREATE INDEX failure_reports_project ON failure_reports (project_id, reported_at);
   `,
 ];
 

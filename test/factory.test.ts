@@ -320,8 +320,8 @@ describe('GET /factory', () => {
     expect(f.production.per_day.days.at(-1).count).toBe(7); // six fixes and the fingerprinted issue, all today
     expect(f.production.deploys.status).toBe('not_built');
 
-    expect(f.learn).toMatchObject({ status: 'live', notes: { analysis: 1, fix: 0 }, lessons: { status: 'not_built' } });
-    expect(f.self_healing).toMatchObject({ status: 'live', regression_count: 1, occurrences: 1, fingerprinted_open: 1, intake: { status: 'not_built' } });
+    expect(f.learn).toMatchObject({ status: 'live', notes: { analysis: 1, fix: 0 }, lessons: { status: 'live', count: 0 } });
+    expect(f.self_healing).toMatchObject({ status: 'live', regression_count: 1, occurrences: 1, fingerprinted_open: 1, failures_open: 0, intake: { status: 'offline' } });
     expect(f.self_healing.regressions[0].key).toBe('YT-16');
     expect(JSON.stringify(f)).not.toContain(TOKEN);
   });
@@ -449,10 +449,10 @@ describe('GET /factory', () => {
 describe('project GitHub setting', () => {
   it('the migration adds the columns to existing projects, empty', async () => {
     const { db, asAdmin } = await setup({ github: null });
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(27);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(28);
     db.exec(UNDO_0130 + 'PRAGMA user_version = 19;');
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(27);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(28);
     expect((await asAdmin('GET', '/projects/YT')).body.github).toEqual({ repo: null, default_branch: null });
   });
 

@@ -20,7 +20,7 @@ describe('migration 23', () => {
     db.exec(UNDO_0160 + 'PRAGMA user_version = 22;');
     expect(db.prepare("SELECT count(*) AS n FROM pragma_table_info('issues') WHERE name = 'type'").get()).toEqual({ n: 0 });
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(27);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(28);
     expect(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'index' AND name = 'issues_type'").get()).toEqual({ n: 1 });
 
     const type = (key: string) => asAdmin('GET', `/issues/${key}`).then((r) => r.body);

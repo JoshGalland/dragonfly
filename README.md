@@ -45,9 +45,11 @@ Dragonfly keeps the proven model of MantisBT (projects, a server-enforced status
 
 ### Built for agents
 
-- **Native MCP server.** 74 tools over streamable HTTP (`/mcp`) or stdio (`dfly mcp`), with the same permissions and validation as the REST API.
+- **Native MCP server.** 75 tools over streamable HTTP (`/mcp`) or stdio (`dfly mcp`), with the same permissions and validation as the REST API.
 - **Claim leases.** `next_issue` atomically claims the most urgent unclaimed ticket for a renewable lease, skipping tickets that wait on a person or are blocked by another open ticket, so many agents can share one queue without colliding.
 - **Deduplication and regression detection.** Reports carrying a fingerprint or a stack trace merge into the existing ticket as another occurrence, and a fixed ticket that recurs reopens as a regression.
+- **Failure intake.** A report with crash details (an error, the app version, a key for the occurrence) is a failure report: a crash from a build older than the fix doesn't reopen the ticket, the same crash imported twice counts once, and the server can file its own errors and crashes as tickets (`DRAGONFLY_SELF_REPORT`).
+- **Recall and lessons.** Claiming a ticket returns the project's fixed tickets about the same things, with their fix notes and the lessons agents wrote down, so the next agent starts from what the last one learned.
 - **Safe retries.** Every create honours an `Idempotency-Key`; updates carry an `expected_revision` and get a `409` with the current state on conflict.
 - **Errors that teach.** Every error returns a `code`, a `message`, the offending `field` and a `hint` saying how to fix the call.
 - **Verified fixes.** Agents record the tests that prove a fix and each run. A ticket is *untested*, *failing*, *pending* or *verified*, and resolving an unverified fix warns.
@@ -128,7 +130,7 @@ claude mcp add --transport http dragonfly https://dragonfly.example.com/mcp \
 ```sh
 docker run --rm -i \
   -e DRAGONFLY_URL=https://dragonfly.example.com -e DRAGONFLY_TOKEN \
-  dragonfly:0.20.4 dfly mcp
+  dragonfly:0.21.0 dfly mcp
 ```
 
 **Any coding agent in a folder.** `dfly init` sets up a folder so that Claude Code, Codex, Gemini CLI and Cursor all use the same project, instructions (`AGENTS.md`) and identity, with no token in the folder:
@@ -199,6 +201,7 @@ Set these as environment variables on the container.
 | `DRAGONFLY_RUNNER_MAX` | `2` | Default for the number of agent runs live at once across every runner (administrators change it on the Runs page) |
 | `DRAGONFLY_GITHUB_TOKEN` | unset | The server's one read-only GitHub token for the [Factory view](app-docs/docs/factory.md#github), covering every project: a fine-grained token that selects all the repositories the projects use, with read-only Actions, Commit statuses, Contents, Metadata and Pull requests. Never stored or logged. Unset: public repositories only, anonymously |
 | `DRAGONFLY_GITHUB_API` | `https://api.github.com` | GitHub API root (GitHub Enterprise Server: `https://<host>/api/v3`) |
+| `DRAGONFLY_SELF_REPORT` | unset | A project key: the server files its own errors and crashes as tickets there ([details](app-docs/docs/admin.md#reporting-its-own-errors)) |
 | `DRAGONFLY_PUBLIC_URL` | unset | Dragonfly's public address, for [code and GitHub](app-docs/docs/code.md) (webhooks, check links, the Connect GitHub flow) |
 | `DRAGONFLY_GITHUB_APP_ID`, `…_CLIENT_ID`, `…_SLUG`, `…_INSTALLATION_ID`, `…_KEY_FILE`, `DRAGONFLY_GITHUB_WEBHOOK_SECRET_FILE` | unset | A GitHub App you created yourself, instead of Git → Admin → Connect GitHub ([details](app-docs/docs/code.md#settings)) |
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | Listen address |

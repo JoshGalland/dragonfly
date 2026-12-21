@@ -20,6 +20,7 @@
 | `tags` | Lowercase words | An edit replaces the whole set |
 | `fingerprint` | Up to 200 characters | Deduplication identity |
 | `occurrences`, `last_seen_at` | | Read-only; go up with duplicate reports |
+| `failures` | | Read-only; how many [failure reports](../agents/claims-and-dedupe.md#failure-reports) the ticket has (0 for ordinary tickets) |
 | `commit_sha` | 7–64 hex characters | |
 | `branch` | Text | |
 | `claim` | `{ holder, expires_at }` or `null` | Read-only; see [Claims](../agents/claims-and-dedupe.md#claims) |
@@ -95,7 +96,7 @@ A ticket's open ask is `ask` on `GET /issues/{ref}`, and earlier ones are in `as
 
 | Field | Values |
 |---|---|
-| `kind` | `comment`, `analysis`, `fix`, `handoff`, `occurrence` |
+| `kind` | `comment`, `analysis`, `fix`, `handoff`, `occurrence`, `lesson` ([lessons](../agents/claims-and-dedupe.md#recall-and-lessons)) |
 | `visibility` | `public`, `private` (developers and above) |
 
 ## Tests

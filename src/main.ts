@@ -7,6 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import { openDb } from './db.js';
 import { buildApp, maxUploadFromEnv } from './http.js';
 import { Service } from './service.js';
+import { writeCrashFile } from './selfreport.js';
 import { VERSION } from './version.js';
 
 const USAGE = `dragonfly ${VERSION}
@@ -29,6 +30,7 @@ Limits (env): DRAGONFLY_RATE_LIMIT API/MCP requests per IP per minute (600); DRA
   DRAGONFLY_CLIENT_IP says where the caller's IP comes from: direct (default), x-forwarded-for, cf-connecting-ip.
 Attachments are stored beside the database in <data dir>/files (DRAGONFLY_FILES overrides); back both up.
 Agent run logs go in <data dir>/runs (DRAGONFLY_RUN_LOGS overrides). DRAGONFLY_RUNNER_MAX: live runs at once (2).
+DRAGONFLY_SELF_REPORT=KEY: the server files its own errors and crashes as tickets in that project.
 Tokens are printed once: store them in a password manager.`;
 
 const { values, positionals } = parseArgs({
@@ -57,7 +59,15 @@ async function main() {
   switch (cmd) {
     case 'serve': {
       mkdirSync(filesDir, { recursive: true });
-      const app = buildApp({ db, logger: true, filesDir, maxUploadBytes: maxUploadFromEnv() });
+      // A fatal error is written beside the database, so the next start can file it as a ticket (DRAGONFLY_SELF_REPORT).
+      const crashFile = join(dirname(dbPath), 'crash.json');
+      for (const origin of ['uncaughtException', 'unhandledRejection'] as const)
+        process.on(origin, (err) => {
+          console.error(err);
+          writeCrashFile(crashFile, err, origin);
+          process.exit(1);
+        });
+      const app = buildApp({ db, logger: true, filesDir, maxUploadBytes: maxUploadFromEnv(), selfReport: { project: process.env.DRAGONFLY_SELF_REPORT ?? null, crashFile } });
       const port = Number(process.env.PORT ?? 8080);
       await app.listen({ port, host: process.env.HOST ?? '0.0.0.0' });
       const stop = async () => {

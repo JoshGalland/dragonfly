@@ -68,11 +68,11 @@ const edit = (skill: number, evidence: string[], extra: Record<string, unknown> 
 describe('migration 26', () => {
   it('adds skill_proposals and skill_revisions.proposal_id to an existing database', async () => {
     const { db } = await setup();
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(27);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(28);
     db.exec(UNDO_PROPOSALS + 'PRAGMA user_version = 26;');
     expect(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'skill_proposals'").get()).toEqual({ n: 0 });
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(27);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(28);
     expect(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name IN ('skill_proposals','skill_proposals_state','skill_proposals_proposer')").get()).toEqual({ n: 3 });
     expect(db.prepare("SELECT count(*) AS n FROM pragma_table_info('skill_revisions') WHERE name = 'proposal_id'").get()).toEqual({ n: 1 });
   });

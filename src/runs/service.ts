@@ -885,6 +885,7 @@ export class RunService {
         earlierRuns: earlier.map((r) => ({ id: r.id, state: r.state, reason: r.reason ?? null, outcome: r.outcome ?? null, summary: r.summary ?? null, finished_at: r.finished_at ?? null })),
         repo: repo ? { full_name: repo.full_name, branch: issue.branch ?? null, default_branch: repo.default_branch } : null,
         briefs: this.svc.skills.briefsFor(agentActor, p.key),
+        recall: this.svc.recall.forIssue(agentActor, key!, 4),
       });
     }
     this.db

@@ -42,11 +42,12 @@ When you have something unread, every tool result gets a second text content blo
 | `search_issues` | Search with filters; most urgent first, 50 a page. `text` is [full-text](../reference/api.md#full-text-search), best match first, and each hit has a `match` snippet; `type` is an array of [ticket types](../reference/fields.md#ticket-types); `ready` lists [Ready](../workflow.md#ready) tickets or the rest | no |
 | `get_issue` | Full ticket with `acceptance_criteria`, `ready` (and why not), notes, links, tests and verification, docs, `reviews`, `done` (each Definition of Done rule, passing or not), `signoff` (whether a person must approve, and its state), `signoffs`, claim, history, `allowed_transitions` | no |
 | `issue_timeline` | Everything on a ticket in time order: notes, changes, test runs, docs, thread messages; page with `cursor` | no |
-| `report_issue` | File a ticket, with an optional `type`; deduplicates by fingerprint or error stack | yes |
+| `recall` | What the project already learned that bears on a ticket (`issue`) or on a few words (`project` and `text`): related fixed tickets with their fix notes, and lessons ([how](claims-and-dedupe.md#recall-and-lessons)) | no |
+| `report_issue` | File a ticket, with an optional `type`; deduplicates by fingerprint or error stack. With `error`, `app_version` or `occurrence_key` it is a [failure report](claims-and-dedupe.md#failure-reports) | yes |
 | `update_issue` | Change fields (not status), `type` included; pass `expected_revision` | yes |
 | `transition_issue` | Change status through the workflow; into or out of `review` it follows the [review](../workflow.md#review) rules. Resolving is checked against the Definition of Done and sign-off; `override_reason` is for people who manage the project | yes |
-| `add_note` | Add a comment, analysis, fix or handoff note; `@username` mentions someone who can see the ticket ([how](../workflow.md#mentions-in-notes)) | yes |
-| `claim_issue` | Claim or renew a lease on a ticket | yes |
+| `add_note` | Add a comment, analysis, fix, handoff or [lesson](claims-and-dedupe.md#recall-and-lessons) note; `@username` mentions someone who can see the ticket ([how](../workflow.md#mentions-in-notes)) | yes |
+| `claim_issue` | Claim or renew a lease on a ticket; a fresh claim returns `recall` when the project has related fixed tickets or lessons | yes |
 | `release_claim` | Release your claim, with a handoff note (saved even if the lease already lapsed). Without one, on a ticket that isn't resolved, it still releases but warns `NO_HANDOFF` | yes |
 | `next_issue` | Claim and return the most urgent unclaimed job: `job` is `work` or `review`. Work skips `feedback` unless `include_feedback`, open-blocked tickets unless `include_blocked`, and tickets that aren't Ready where the project requires it; `exclude_tags` skips tagged work and `type` hands out only those types. Review jobs come first where a review column is full; `job: "work"` or `"review"` asks for one kind | yes |
 | `request_review` | Send your finished work on an assigned ticket to review, with a note; releases your claim | yes |

@@ -13,7 +13,7 @@ export const SEVERITIES = ['feature', 'trivial', 'text', 'tweak', 'minor', 'majo
 export const PRIORITIES = ['none', 'low', 'normal', 'high', 'urgent', 'immediate'] as const;
 export const REPRODUCIBILITY = ['always', 'sometimes', 'random', 'have_not_tried', 'unable_to_duplicate', 'not_applicable'] as const;
 export const RESOLUTIONS = ['fixed', 'duplicate', 'not_a_bug', 'wont_fix', 'unable_to_duplicate', 'not_fixable', 'suspended'] as const;
-export const NOTE_KINDS = ['comment', 'analysis', 'fix', 'handoff'] as const;
+export const NOTE_KINDS = ['comment', 'analysis', 'fix', 'handoff', 'lesson'] as const;
 export const LINK_TYPES = ['related_to', 'duplicate_of', 'has_duplicate', 'parent_of', 'child_of', 'blocks', 'blocked_by'] as const;
 export const ROLE_NAMES = ['viewer', 'reporter', 'updater', 'developer', 'manager'] as const;
 export const SCOPES = ['read', 'write', 'admin'] as const;
@@ -65,6 +65,8 @@ export interface Issue {
   tags: string[];
   fingerprint: string | null;
   occurrences: number;
+  /** Failure reports on it: reports that carried crash details. 0 for ordinary tickets. */
+  failures?: number;
   last_seen_at: string;
   commit_sha: string | null;
   branch: string | null;
@@ -320,6 +322,8 @@ export interface IssueDetail extends Issue {
   /** Files attached to the issue itself (notes carry their own). */
   attachments?: Attachment[];
   notes: Note[];
+  /** Its failure reports in brief, or null when it has none. */
+  failure?: { reports: number; first_at: string; last_at: string; versions: { app_version: string | null; reports: number; last_at: string }[]; last_outcome: 'created' | 'repeat' | 'regression' | 'older_version' } | null;
   links: IssueLink[];
   watchers: string[];
   history: DfEvent[];

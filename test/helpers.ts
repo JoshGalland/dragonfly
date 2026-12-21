@@ -40,8 +40,13 @@ export async function setup(opts: Partial<AppOptions> = {}) {
   return { app, db, clock, svc, admin, asAdmin, client, member, filesDir };
 }
 
-/** SQL that undoes the DF-45 migration (skill change proposals). */
+/** SQL that undoes the DF-15 migration (failure reports). */
+export const UNDO_FAILURES =
+  'DROP INDEX failure_reports_project; DROP INDEX failure_reports_issue; DROP INDEX failure_reports_key; DROP TABLE failure_reports; ALTER TABLE issues DROP COLUMN failures; ';
+
+/** SQL that undoes the DF-45 migration (skill change proposals), and the later ones. */
 export const UNDO_PROPOSALS =
+  UNDO_FAILURES +
   'ALTER TABLE skill_revisions DROP COLUMN proposal_id; DROP INDEX skill_proposals_proposer; DROP INDEX skill_proposals_state; DROP TABLE skill_proposals; ';
 
 /** SQL that undoes the asks migration (DF-39, DF-40: asks, and @mentions in ticket notes), and the later ones. */

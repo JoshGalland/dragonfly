@@ -1,0 +1,177 @@
+// Recall (DF-13): what the project already learned that bears on a ticket. Given a ticket (or some text), find the
+// project's fixed tickets about the same things, each with its latest fix note and its lessons, plus lesson notes
+// from anywhere in the project. Matching is any-word, not every-word like search: the words of the ticket's summary
+// are weighed by how rare they are in the project, and a candidate must share enough of that weight to be listed, so
+// a ticket that only shares "android" or "call" with this one is left out. Returned when a ticket is claimed, by the
+// recall tool, and in an agent run's brief.
+
+import type { DB } from './db.js';
+import { ROLES } from './enums.js';
+import type { Actor, Service } from './service.js';
+
+type Row = Record<string, any>;
+
+const STOP = new Set(
+  `the and for with that this from into onto when then than them they their there here have has had not but are was were will would should could can may
+   its it's his her our your you all any some more most other each also only just over under after before while does doing done did use uses used using
+   add adds added make makes made get gets set sets new old one two per via out off how why what which who where show shows shown still even very much
+   need needs want wants keep keeps let lets work works working fix fixes fixed bug issue ticket error problem support check checks`.split(/\s+/),
+);
+
+export const RECALL_MAX_TERMS = 14;
+/** A candidate needs this share of the query's weight (summary matches count double, notes single). */
+export const RECALL_MIN_SHARE = 0.3;
+
+/** A word reduced so its plain variants match: plurals and -ing/-ed endings dropped where enough of the word is left. */
+export function stem(w: string): string {
+  for (const suffix of ['ing', 'ies', 'es', 'ed', 's']) if (w.length - suffix.length >= 4 && w.endsWith(suffix)) return w.slice(0, -suffix.length);
+  return w;
+}
+
+/** The words worth matching on: lowercased, stop words and short words dropped, stemmed, in order, without repeats. */
+export function recallTerms(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)) {
+    const w = m[0];
+    if (w.length < 3 || STOP.has(w) || /^\d+$/.test(w)) continue;
+    const s = stem(w);
+    if (!out.includes(s)) out.push(s);
+    if (out.length >= RECALL_MAX_TERMS) break;
+  }
+  return out;
+}
+
+const wordsOf = (text: string) => new Set([...text.toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)].map((m) => stem(m[0])));
+const excerpt = (s: string, n: number) => {
+  const t = s.trim();
+  return t.length > n ? t.slice(0, n).trimEnd() + '…' : t;
+};
+
+export interface RecallTicket {
+  key: string;
+  summary: string;
+  status: string;
+  fixed_version: string | null;
+  resolved_at: string | null;
+  /** How strongly it matches, 0 to 1. */
+  score: number;
+  fix_note: { id: number; author: string; created_at: string; body: string } | null;
+  lessons: { id: number; author: string; created_at: string; body: string }[];
+}
+
+export interface RecallLesson {
+  id: number;
+  issue: string;
+  author: string;
+  created_at: string;
+  body: string;
+}
+
+export interface RecallResult {
+  terms: string[];
+  tickets: RecallTicket[];
+  lessons: RecallLesson[];
+}
+
+export class RecallService {
+  constructor(
+    private db: DB,
+    private svc: Service,
+  ) {}
+
+  /** What the project learned that bears on this ticket. */
+  forIssue(actor: Actor, ref: string, limit = 5): RecallResult {
+    this.svc.need(actor, 'read');
+    const { row, role } = this.svc.issueFor(actor, ref);
+    return this.find(actor, row.project_id, role, `${row.summary} ${row.category ?? ''}`, row.id, limit);
+  }
+
+  /** The same for free text in a project. */
+  forText(actor: Actor, projectKey: string, text: string, limit = 5): RecallResult {
+    this.svc.need(actor, 'read');
+    const p = this.svc.projectFor(actor, projectKey);
+    return this.find(actor, p.id, this.svc.roleLevel(actor, p.id), text, null, limit);
+  }
+
+  private find(actor: Actor, projectId: number, role: number, text: string, excludeId: number | null, limit: number): RecallResult {
+    const terms = recallTerms(text);
+    if (!terms.length) return { terms, tickets: [], lessons: [] };
+    const db = this.db;
+    const q = (t: string) => `"${t.replace(/"/g, '""')}"*`;
+    const any = terms.map(q).join(' OR ');
+    const seePrivate = role >= ROLES.developer ? 1 : 0;
+
+    // Rare words weigh more: a word in every other summary says little about what a ticket is about.
+    const total = Math.max(1, (db.prepare('SELECT count(*) AS n FROM issues WHERE project_id = ?').get(projectId) as Row).n as number);
+    const weight = new Map<string, number>();
+    for (const t of terms) {
+      const df = (db.prepare('SELECT count(*) AS n FROM issue_fts JOIN issues i ON i.id = issue_fts.rowid WHERE issue_fts MATCH ? AND i.project_id = ?').get(`summary : ${q(t)}`, projectId) as Row).n as number;
+      weight.set(t, Math.log(1 + total / (1 + df)));
+    }
+    const full = [...weight.values()].reduce((a, b) => a + b, 0) * 2;
+    const share = (summary: string, notes: string) => {
+      const s = wordsOf(summary);
+      const n = wordsOf(notes);
+      let got = 0;
+      for (const t of terms) got += s.has(t) ? weight.get(t)! * 2 : n.has(t) ? weight.get(t)! : 0;
+      return full ? got / full : 0;
+    };
+
+    // Candidates: fixed tickets whose own text matches, and fixed tickets with a matching fix or lesson note.
+    const cand = new Map<number, Row>();
+    const fixed = "i.status IN ('resolved', 'closed') AND i.resolution = 'fixed'";
+    const cols = 'i.id, i.number, i.summary, i.status, i.status_changed_at, p.key AS project_key, fv.name AS fixed_version';
+    const from = 'JOIN projects p ON p.id = i.project_id LEFT JOIN versions fv ON fv.id = i.fixed_version_id';
+    for (const r of db
+      .prepare(`SELECT ${cols} FROM issue_fts JOIN issues i ON i.id = issue_fts.rowid ${from} WHERE issue_fts MATCH ? AND i.project_id = ? AND ${fixed} ORDER BY bm25(issue_fts, 8.0, 3.0, 2.0, 1.0, 2.0, 2.0) LIMIT 40`)
+      .all(any, projectId) as Row[])
+      cand.set(r.id, r);
+    for (const r of db
+      .prepare(
+        `SELECT ${cols} FROM note_fts JOIN notes n ON n.id = note_fts.rowid JOIN issues i ON i.id = n.issue_id ${from}
+         WHERE note_fts MATCH ? AND i.project_id = ? AND ${fixed} AND n.kind IN ('fix', 'lesson') AND (n.visibility = 'public' OR ? OR n.author_id = ?)
+         ORDER BY bm25(note_fts) LIMIT 40`,
+      )
+      .all(any, projectId, seePrivate, actor.id) as Row[])
+      if (!cand.has(r.id)) cand.set(r.id, r);
+    if (excludeId) cand.delete(excludeId);
+
+    const notesOf = db.prepare(
+      `SELECT n.id, n.kind, n.body, n.created_at, u.username AS author FROM notes n JOIN users u ON u.id = n.author_id
+       WHERE n.issue_id = ? AND n.kind IN ('fix', 'lesson') AND trim(n.body) <> '' AND (n.visibility = 'public' OR ? OR n.author_id = ?) ORDER BY n.id DESC`,
+    );
+    const tickets: RecallTicket[] = [];
+    for (const r of cand.values()) {
+      const notes = notesOf.all(r.id, seePrivate, actor.id) as Row[];
+      const score = share(r.summary as string, notes.map((n) => n.body).join('\n'));
+      if (score < RECALL_MIN_SHARE) continue;
+      const fix = notes.find((n) => n.kind === 'fix');
+      tickets.push({
+        key: `${r.project_key}-${r.number}`, summary: r.summary, status: r.status, fixed_version: r.fixed_version ?? null, resolved_at: r.status_changed_at ?? null,
+        score: Math.round(score * 100) / 100,
+        fix_note: fix ? { id: fix.id, author: fix.author, created_at: fix.created_at, body: excerpt(fix.body, 700) } : null,
+        lessons: notes.filter((n) => n.kind === 'lesson').slice(0, 3).map((n) => ({ id: n.id, author: n.author, created_at: n.created_at, body: excerpt(n.body, 500) })),
+      });
+    }
+    tickets.sort((a, b) => b.score - a.score || (b.resolved_at ?? '').localeCompare(a.resolved_at ?? ''));
+    const top = tickets.slice(0, limit);
+
+    // Lessons from anywhere in the project (open tickets too) that aren't already listed under a ticket above.
+    const listed = new Set(top.flatMap((t) => t.lessons.map((l) => l.id)));
+    const lessons: RecallLesson[] = [];
+    for (const n of db
+      .prepare(
+        `SELECT n.id, n.body, n.created_at, u.username AS author, p.key AS project_key, i.number, i.id AS issue_id FROM note_fts JOIN notes n ON n.id = note_fts.rowid
+         JOIN issues i ON i.id = n.issue_id JOIN projects p ON p.id = i.project_id JOIN users u ON u.id = n.author_id
+         WHERE note_fts MATCH ? AND i.project_id = ? AND n.kind = 'lesson' AND (n.visibility = 'public' OR ? OR n.author_id = ?) ORDER BY bm25(note_fts) LIMIT 20`,
+      )
+      .all(any, projectId, seePrivate, actor.id) as Row[]) {
+      if (listed.has(n.id) || n.issue_id === excludeId) continue;
+      // A lesson is short, so it is held to the single-count share: half the bar of a ticket.
+      if (share('', n.body as string) < RECALL_MIN_SHARE / 2) continue;
+      lessons.push({ id: n.id, issue: `${n.project_key}-${n.number}`, author: n.author, created_at: n.created_at, body: excerpt(n.body, 500) });
+      if (lessons.length >= limit) break;
+    }
+    return { terms, tickets: top, lessons };
+  }
+}

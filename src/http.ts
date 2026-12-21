@@ -70,6 +70,7 @@ function coerceQuery(raw: Record<string, unknown>) {
 
 export const ROUTES: Route[] = [
   // identity
+  { method: 'POST', url: '/client-errors', tag: 'identity', summary: 'Report an error seen in the web app; where the server reports its own failures (DRAGONFLY_SELF_REPORT) it becomes a ticket there, deduplicated and rate-limited. Any signed-in user', body: S.ClientError, status: 202, run: (s, c) => s.selfReport.clientError(c.actor, c.body) },
   { method: 'GET', url: '/me', tag: 'identity', summary: 'Who am I: user, scopes and project roles', run: (s, c) => s.me(c.actor) },
   { method: 'GET', url: '/users', tag: 'identity', summary: 'List users (for assigning handlers)', run: (s, c) => ({ users: s.listUsers(c.actor) }) },
   { method: 'POST', url: '/users', tag: 'identity', summary: 'Create a user (admin)', body: S.CreateUser, status: 201, run: (s, c) => s.createUser(c.actor, c.body) },
@@ -98,6 +99,8 @@ export const ROUTES: Route[] = [
   { method: 'POST', url: '/issues/:ref/transition', tag: 'issues', summary: 'Change status through the workflow', body: S.Transition, run: (s, c) => s.transitionIssue(c.actor, c.params.ref!, c.body) },
   { method: 'POST', url: '/issues/:ref/notes', tag: 'issues', summary: 'Add a note. Honours Idempotency-Key.', body: S.AddNote, status: 201, run: (s, c) => s.addNote(c.actor, c.params.ref!, c.body, c.idem) },
   { method: 'POST', url: '/issues/:ref/attachments', tag: 'attachments', summary: 'Attach your uploads to the ticket itself (reporter or higher). Honours Idempotency-Key.', body: S.AttachFiles, status: 201, run: (s, c) => s.attachToIssue(c.actor, c.params.ref!, c.body, c.idem) },
+  { method: 'GET', url: '/issues/:ref/recall', tag: 'agents', summary: "What the project already learned that bears on a ticket: its fixed tickets about the same things, each with its latest fix note and lessons, and lesson notes from other tickets. Matches on any of the summary's words, rare ones weighing more", query: S.RecallQuery, run: (s, c) => s.recall.forIssue(c.actor, c.params.ref!, c.query.limit) },
+  { method: 'GET', url: '/recall', tag: 'agents', summary: 'Recall for free text in a project (see /issues/{ref}/recall)', query: S.RecallTextQuery, run: (s, c) => s.recall.forText(c.actor, c.query.project, c.query.text, c.query.limit) },
   { method: 'GET', url: '/issues/:ref/timeline', tag: 'issues', summary: "Everything on a ticket in one list: notes, field changes, test runs, docs and its chat thread's messages; paged with ?cursor=<next_cursor>", query: S.TimelineQuery, run: (s, c) => s.timeline(c.actor, c.params.ref!, c.query) },
   { method: 'GET', url: '/issues/:ref/thread', tag: 'chat', summary: "The ticket's chat thread (in its project's channel) with recent replies, or thread: null when nobody has started one", query: S.IssueThreadQuery, run: (s, c) => s.chat.issueThread(c.actor, c.params.ref!, false, c.query.limit) },
   { method: 'POST', url: '/issues/:ref/thread', tag: 'chat', summary: "Get or start the ticket's chat thread (201 when started); reply with POST /chat/channels/:channel/messages and parent_id = thread.root.id", query: S.IssueThreadQuery, status: 201, run: (s, c) => { const out = s.chat.issueThread(c.actor, c.params.ref!, true, c.query.limit); return new WithStatus(out.created ? 201 : 200, out); } },
@@ -302,6 +305,11 @@ export interface AppOptions {
   git?: GitOptions;
   /** Where agent run logs go. Defaults to DRAGONFLY_RUN_LOGS, else runs/ beside filesDir; null keeps no logs. */
   runLogsDir?: string | null;
+  /**
+   * Dragonfly filing its own failures as tickets: the project they go to, and the file a crash is written to.
+   * Defaults to DRAGONFLY_SELF_REPORT (a project key; unset: off) with no crash file; null turns it off.
+   */
+  selfReport?: { project: string | null; crashFile?: string | null } | null;
 }
 
 export function maxUploadFromEnv(): number {
@@ -387,6 +395,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   // The GitHub client logs only paths and reasons, never the token.
   const github = opts.github === undefined ? githubFromEnv((msg, data) => app.log.warn(data ?? {}, msg)) : opts.github;
   svc.factory = new FactoryService(opts.db, opts.now ?? (() => new Date()), svc, { github, githubBudgetMs: opts.githubBudgetMs });
+  svc.selfReport.configure({
+    ...(opts.selfReport === undefined ? { project: process.env.DRAGONFLY_SELF_REPORT ?? null } : (opts.selfReport ?? { project: null })),
+    log: (msg, data) => app.log.warn(data ?? {}, msg),
+  });
+  // A crash the previous process wrote down is filed once the server is up.
+  app.addHook('onReady', async () => void svc.selfReport.flushCrashFile());
   svc.git.configure({
     publicUrl: process.env.DRAGONFLY_PUBLIC_URL?.replace(/\/$/, '') || null,
     log: (msg, data) => app.log.warn(data ?? {}, msg),
@@ -509,6 +523,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     if (e.statusCode && e.statusCode < 500)
       return reply.status(e.statusCode).send(new DfError(e.statusCode, e.code ?? 'BAD_REQUEST', e.message, 'Send a JSON body with Content-Type: application/json.').toJSON());
     req.log.error(err);
+    svc.selfReport.serverError(err, { method: req.method, route: req.routeOptions?.url ?? 'unknown route' });
     return reply.status(500).send(new DfError(500, 'INTERNAL', 'Internal error', 'Retry; if it persists, report it.').toJSON());
   });
   const sendIndex = (reply: FastifyReply) =>

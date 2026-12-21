@@ -12,7 +12,7 @@ export const TICKET_TYPES = ['bug', 'feature', 'suggestion', 'documentation', 'r
 export const PRIORITIES = ['none', 'low', 'normal', 'high', 'urgent', 'immediate'] as const;
 export const REPRODUCIBILITY = ['always', 'sometimes', 'random', 'have_not_tried', 'unable_to_duplicate', 'not_applicable'] as const;
 export const RESOLUTIONS = ['open', 'fixed', 'reopened', 'unable_to_duplicate', 'not_fixable', 'duplicate', 'not_a_bug', 'suspended', 'wont_fix'] as const;
-export const NOTE_KINDS = ['comment', 'analysis', 'fix', 'handoff', 'occurrence'] as const;
+export const NOTE_KINDS = ['comment', 'analysis', 'fix', 'handoff', 'occurrence', 'lesson'] as const;
 export const LINK_TYPES = ['duplicate_of', 'has_duplicate', 'related_to', 'parent_of', 'child_of', 'blocks', 'blocked_by'] as const;
 /** runner (0.15.0): a dfly runner process. It leases runs and reports on them; nothing else. Only administrators grant it. */
 export const SCOPES = ['read', 'write', 'admin', 'runner'] as const;

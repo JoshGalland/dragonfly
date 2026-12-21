@@ -1075,7 +1075,12 @@ function Learn(props: { s: FactoryState }) {
           {' · agreement '}
           {l().working_agreement_updated_at ? `updated ${ago(l().working_agreement_updated_at, now())}` : 'not written yet'}
         </p>
-        <Missing part={l().lessons} title="Lessons" class="mt-2 text-left" />
+        <Show when={l().lessons.status === 'live'} fallback={<Missing part={l().lessons} title="Lessons" class="mt-2 text-left" />}>
+          <p class="font-mono text-[13px] text-ink-3" data-part-status="live" data-part="lessons">
+            <span class="font-semibold text-ink tabular-nums">{l().lessons.count ?? 0}</span> {(l().lessons.count ?? 0) === 1 ? 'lesson' : 'lessons'}
+            {l().lessons.count ? ` · ${l().lessons.recent ?? 0} in ${props.s.days} days` : ' · agents write one when a fix teaches something'}
+          </p>
+        </Show>
       </div>
       <StageLabel n="4" text="Learn" id="f-learn" />
     </section>
@@ -1099,7 +1104,7 @@ function SelfHealing(props: { s: FactoryState }) {
           <span class="font-mono text-[15px] font-semibold text-ink tabular-nums">{h().occurrences}</span> repeat {h().occurrences === 1 ? 'report' : 'reports'}
         </span>
         <span>
-          <span class="font-mono text-[15px] font-semibold text-ink tabular-nums">{h().fingerprinted_open}</span> open with a fingerprint
+          <span class="font-mono text-[15px] font-semibold text-ink tabular-nums">{h().failures_open ?? 0}</span> open with failure reports
         </span>
         <span>in {props.s.days} days</span>
       </p>
@@ -1116,7 +1121,17 @@ function SelfHealing(props: { s: FactoryState }) {
           </For>
         </ul>
       </Show>
-      <Missing part={h().intake} title="Automatic failure intake" />
+      <Show when={h().intake.status === 'live'} fallback={<Missing part={h().intake} title="Automatic failure intake" />}>
+        <p class="text-[13px] text-ink-3" data-part-status="live" data-part="intake">
+          <span class="font-semibold text-ink-2">Failure intake</span>
+          {': '}
+          <span class="font-mono font-semibold text-ink tabular-nums">{h().intake.reports ?? 0}</span> failure {(h().intake.reports ?? 0) === 1 ? 'report' : 'reports'} in {props.s.days} days
+          {` · ${plural(h().intake.new_tickets ?? 0, 'new ticket')}`}
+          <Show when={h().intake.older_version}>{` · ${h().intake.older_version} from versions older than the fix`}</Show>
+          <Show when={h().intake.last_report_at}>{` · latest ${ago(h().intake.last_report_at!, now())}`}</Show>
+          <Show when={h().intake.self_report}>{' · this server reports its own errors here'}</Show>
+        </p>
+      </Show>
     </section>
   );
 }
@@ -1588,12 +1603,12 @@ function FactoryTable(props: { s: FactoryState }) {
       </Section>
       <Section title="4 Learn" part={s().learn}>
         <p class="px-4 py-3 text-[14px]">
-          {s().learn.notes.analysis} analysis notes and {s().learn.notes.fix} fix notes ({s().learn.notes.recent} in {s().days} days); {plural(s().learn.skills.count, 'skill')}. Lessons: <Status part={s().learn.lessons} />
+          {s().learn.notes.analysis} analysis notes and {s().learn.notes.fix} fix notes ({s().learn.notes.recent} in {s().days} days); {plural(s().learn.skills.count, 'skill')}. Lessons: <Show when={s().learn.lessons.status === 'live'} fallback={<Status part={s().learn.lessons} />}>{s().learn.lessons.count ?? 0} ({s().learn.lessons.recent ?? 0} in {s().days} days)</Show>
         </p>
       </Section>
       <Section title="Self-healing" part={s().self_healing}>
         <p class="px-4 py-3 text-[14px]">
-          {plural(s().self_healing.regression_count, 'regression')} reopened ({s().self_healing.regressions.map((r) => r.key).join(', ') || 'none'}), {plural(s().self_healing.occurrences, 'repeat report')}, {plural(s().self_healing.fingerprinted_open, 'open ticket')} with a fingerprint, in {s().days} days. Automatic failure intake: <Status part={s().self_healing.intake} />
+          {plural(s().self_healing.regression_count, 'regression')} reopened ({s().self_healing.regressions.map((r) => r.key).join(', ') || 'none'}), {plural(s().self_healing.occurrences, 'repeat report')}, {plural(s().self_healing.failures_open ?? 0, 'open ticket')} with failure reports, in {s().days} days. Automatic failure intake: <Show when={s().self_healing.intake.status === 'live'} fallback={<Status part={s().self_healing.intake} />}>{plural(s().self_healing.intake.reports ?? 0, 'failure report')} ({plural(s().self_healing.intake.new_tickets ?? 0, 'new ticket')})</Show>
         </p>
       </Section>
     </div>

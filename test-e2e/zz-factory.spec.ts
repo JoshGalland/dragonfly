@@ -94,8 +94,11 @@ test('diagram: every stage from live data, loops in each phase, review gate, Git
   await expect(lane('ready_to_push').locator('[data-done]')).toHaveCount(2);
 
   // Parts with no data source say so; none hides.
-  await expect(page.locator('[data-part-status="not_built"]')).toHaveCount(3); // deploys, lessons, intake (the runner is live: the e2e runner is up)
-  await expect(page.locator('[data-part-status="offline"]')).toHaveCount(0);
+  await expect(page.locator('[data-part-status="not_built"]')).toHaveCount(1); // deploys (the runner is live: the e2e runner is up)
+  // Failure intake is offline until a failure report arrives: this project's repeat reports carry only a fingerprint.
+  await expect(page.locator('[data-part-status="offline"]')).toHaveCount(1);
+  await expect(page.locator('[data-part-status="offline"]')).toContainText('No failure reports yet');
+  await expect(page.locator('[data-part="lessons"]')).toContainText('0 lessons');
   expect(await noSideways(page)).toBe(0);
   await shot(page, 'factory-1440-light.png');
   // The review gate on its own (clipped from the full page, so the sticky header doesn't cover it).
@@ -199,13 +202,13 @@ test('offline and not-built parts: a project without GitHub', async ({ browser }
   const { ctx, page, problems } = await open(browser, '/factory?project=FOFF');
   await expect(page.getByRole('heading', { name: 'Stage 1: Context' })).toBeVisible();
   const offline = page.locator('[data-part-status="offline"]');
-  // The GitHub notice, the three lanes only GitHub can fill, and sign-off (this project asks for none).
-  await expect(offline).toHaveCount(5);
+  // The GitHub notice, the three lanes only GitHub can fill, sign-off (this project asks for none) and failure intake.
+  await expect(offline).toHaveCount(6);
   await expect(offline.filter({ hasText: 'GitHub not connected' })).toHaveCount(1);
   for (const s of ['ready_to_push', 'in_pr', 'merged']) await expect(page.locator(`[data-lane="${s}"]`)).toContainText('Offline: needs GitHub');
   await expect(page.locator('[data-lane="ready_to_push"]')).not.toContainText('None');
   await expect(page.getByText('Not tracked (1)')).toBeVisible();
-  await expect(page.locator('[data-part-status="not_built"]')).toHaveCount(3); // deploys, lessons, intake (the e2e runner is up)
+  await expect(page.locator('[data-part-status="not_built"]')).toHaveCount(1); // deploys (the e2e runner is up)
   await expect(offline.filter({ hasText: 'Sign-off' })).toContainText('no tags or categories need sign-off');
   await expect(page.getByText('No working agreement yet')).toBeVisible();
   await shot(page, 'factory-offline-1440-light.png');

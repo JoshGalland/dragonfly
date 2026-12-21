@@ -23,6 +23,9 @@ import { CommsService } from './comms.js';
 import { GitService } from './git/service.js';
 import { RunService } from './runs/service.js';
 import { abilitiesOf } from './runs/jobs.js';
+import { SelfReporter } from './selfreport.js';
+import { RecallService } from './recall.js';
+import { compareVersions, failureSummary, insertFailure, isFailureReport, type FailureOutcome } from './failures.js';
 
 /** An Idempotency-Key bound to the request it came with. */
 export interface IdemKey {
@@ -155,6 +158,10 @@ export class Service {
   readonly runs: RunService;
   /** Skill change proposals: suggested, then decided by a person (src/proposals.ts). */
   readonly proposals: ProposalService;
+  /** Dragonfly filing its own failures as tickets (src/selfreport.ts). Off until buildApp names a project. */
+  readonly selfReport: SelfReporter;
+  /** What the project already learned that bears on a ticket: related fixed tickets and lessons (src/recall.ts). */
+  readonly recall: RecallService;
 
   constructor(
     private db: DB,
@@ -170,6 +177,8 @@ export class Service {
     this.git = new GitService(db, now, this);
     this.runs = new RunService(db, now, this);
     this.proposals = new ProposalService(db, now, this);
+    this.selfReport = new SelfReporter(db, now, this);
+    this.recall = new RecallService(db, this);
   }
 
   private ts() {
@@ -1057,6 +1066,8 @@ export class Service {
       tags: (JSON.parse(row.tags_json ?? '[]') as string[]).sort(),
       fingerprint: row.fingerprint ?? null,
       occurrences: row.occurrences,
+      /** How many failure reports it has: reports that carried crash details (an error, the app version). 0 for ordinary tickets. */
+      failures: (row.failures ?? 0) as number,
       last_seen_at: row.last_seen_at,
       commit_sha: row.commit_sha ?? null,
       branch: row.branch ?? null,
@@ -1123,6 +1134,8 @@ export class Service {
     const tests = this.testRows(row.id);
     return {
       ...this.issueDto(row, role, tests), attachments: files.issue, notes, links, watchers, history,
+      /** Its failure reports in brief (how many, when, which app versions), or null when it has none. */
+      failure: failureSummary(this.db, row.id),
       tests: tests.map((t) => this.testDto(t)),
       docs: this.docRows(row.id).map((d) => this.docDto(d)),
       reviews: this.reviewsFor(row.id),
@@ -1537,19 +1550,50 @@ export class Service {
         if (p.archived) throw conflict('PROJECT_ARCHIVED', `Project ${p.key} is archived`, 'Report against an active project.');
         const fingerprint = input.fingerprint ?? (input.error ? fingerprintFromError(input.error) : null);
         const now = this.ts();
+        // A failure report (DF-15) carries crash details; each is kept, with the app version and what came of it.
+        const failure = isFailureReport(input);
+        const occurredAt = input.occurred_at ? new Date(input.occurred_at).toISOString() : null;
+        const fail = (issueId: number, outcome: FailureOutcome) => {
+          if (!failure) return;
+          insertFailure(this.db, {
+            project_id: p.id, issue_id: issueId, occurrence_key: input.occurrence_key ?? null, app_version: input.app_version ?? null,
+            environment: input.environment ?? null, error_type: input.error?.type ?? null, occurred_at: occurredAt, reported_by: actor.id, reported_at: now, outcome,
+          });
+        };
+        // The same occurrence sent again (an export imported twice) is not counted again.
+        if (input.occurrence_key) {
+          const seen = this.db.prepare('SELECT issue_id FROM failure_reports WHERE project_id = ? AND occurrence_key = ?').get(p.id, input.occurrence_key) as Row | undefined;
+          if (seen) {
+            const { row, role } = this.issueRow(actor, String(seen.issue_id));
+            return { issue: this.issueDto(row, role), created: false, deduplicated: true, regression: false, older_version: false, already_counted: true };
+          }
+        }
 
         if (fingerprint) {
           const dup = this.db
             .prepare('SELECT * FROM issues WHERE project_id = ? AND fingerprint = ? ORDER BY id DESC LIMIT 1')
             .get(p.id, fingerprint) as Row | undefined;
           if (dup) {
-            const regression = DONE_STATUSES.includes(dup.status) && dup.resolution === 'fixed';
+            const wasFixed = DONE_STATUSES.includes(dup.status) && dup.resolution === 'fixed';
+            // A report from an app version older than the fix doesn't mean the fix failed: it adds an occurrence only.
+            const fixedIn = wasFixed && dup.fixed_version_id
+              ? ((this.db.prepare('SELECT name FROM versions WHERE id = ?').get(dup.fixed_version_id) as Row | undefined)?.name as string | undefined) ?? null
+              : null;
+            const older = wasFixed && !!input.app_version && !!fixedIn && compareVersions(input.app_version, fixedIn) === -1;
+            const regression = wasFixed && !older;
             this.db.prepare('UPDATE issues SET occurrences = occurrences + 1, last_seen_at = ? WHERE id = ?').run(now, dup.id);
             this.event(actor, p.id, dup.id, 'occurrence', 'occurrences', dup.occurrences, dup.occurrences + 1, {
-              commit_sha: input.commit_sha, environment: input.environment,
+              commit_sha: input.commit_sha, environment: input.environment, app_version: input.app_version, ...(failure ? { failure: true } : {}), ...(older ? { older_version: true } : {}),
             });
+            fail(dup.id, regression ? 'regression' : older ? 'older_version' : 'repeat');
             const bits = [
-              regression ? `Regression: seen again after being ${dup.status} as fixed.` : 'Seen again.',
+              regression
+                ? `Regression: seen again after being ${dup.status} as fixed.`
+                : older
+                  ? `Seen again on ${input.app_version}, which is older than the fix in ${fixedIn}: not reopened.`
+                  : 'Seen again.',
+              input.app_version && !older ? `App version ${input.app_version}.` : '',
+              occurredAt ? `Happened ${occurredAt}.` : '',
               input.commit_sha ? `Commit ${input.commit_sha}.` : '',
               input.environment ? `Environment: ${JSON.stringify(input.environment)}` : '',
               input.actual ? `\n\n${input.actual}` : '',
@@ -1568,7 +1612,7 @@ export class Service {
             if (regression) this.touch(dup.id);
             else this.touchUpdated(dup.id);
             const { row, role } = this.issueRow(actor, String(dup.id));
-            return { issue: this.issueDto(row, role), created: false, deduplicated: true, regression };
+            return { issue: this.issueDto(row, role), created: false, deduplicated: true, regression, older_version: older, already_counted: false };
           }
         }
 
@@ -1584,12 +1628,13 @@ export class Service {
           )
           .run(
             p.id, number, input.summary, input.description, input.steps, input.expected, input.actual, input.acceptance_criteria,
-            input.environment ? JSON.stringify(input.environment) : null,
+            input.environment || input.app_version ? JSON.stringify({ ...(input.environment ?? {}), ...(input.app_version ? { app_version: input.app_version } : {}) }) : null,
             handlerId ? 'assigned' : 'new', type, input.severity, input.priority, input.reproducibility,
             actor.id, handlerId, this.categoryId(p, input.category), this.versionId(p, input.target_version, 'target_version'),
             fingerprint, now, input.commit_sha ?? null, input.branch ?? null, now, now, now,
           );
         const id = Number(r.lastInsertRowid);
+        fail(id, 'created');
         if (input.error)
           this.insertNote(actor, { id, project_id: p.id }, 'analysis', 'public',
             `Error: ${input.error.type}${input.error.message ? `: ${input.error.message}` : ''}${input.error.stack ? `\n\n\`\`\`\n${input.error.stack}\n\`\`\`` : ''}`, false);
@@ -1599,7 +1644,7 @@ export class Service {
         this.db.prepare('INSERT INTO monitors (issue_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING').run(id, actor.id);
         this.event(actor, p.id, id, 'created', null, null, null, { summary: input.summary, type, severity: input.severity });
         const { row, role } = this.issueRow(actor, String(id));
-        return { issue: this.issueDto(row, role), created: true, deduplicated: false, regression: false };
+        return { issue: this.issueDto(row, role), created: true, deduplicated: false, regression: false, older_version: false, already_counted: false };
       }),
     );
   }
@@ -2800,7 +2845,10 @@ export class Service {
       if (fieldsChanged) this.touch(row.id);
       else this.touchUpdated(row.id);
       const out = this.getIssue(actor, String(row.id));
-      return warnings.length ? { ...out, warnings } : out;
+      // A fresh claim on work comes with what the project already learned about it (src/recall.ts), when there is any.
+      const recalled = renew || review ? null : this.recall.forIssue(actor, String(row.id), 3);
+      const recall = recalled && (recalled.tickets.length || recalled.lessons.length) ? { tickets: recalled.tickets, lessons: recalled.lessons } : null;
+      return { ...out, ...(recall ? { recall } : {}), ...(warnings.length ? { warnings } : {}) };
     });
   }
 

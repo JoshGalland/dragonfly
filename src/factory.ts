@@ -395,9 +395,16 @@ export class FactoryService {
     const skillRow = db
       .prepare('SELECT count(*) AS n, max(updated_at) AS last FROM skills WHERE archived_at IS NULL AND (project_id = ? OR project_id IS NULL)')
       .get(p.id) as Row;
+    const lessonRow = db
+      .prepare(
+        `SELECT count(*) AS n, sum(CASE WHEN n.created_at >= ? THEN 1 ELSE 0 END) AS recent, max(n.created_at) AS last FROM notes n JOIN issues i ON i.id = n.issue_id
+         WHERE i.project_id = ? AND n.kind = 'lesson' AND (n.visibility = 'public' OR ? OR n.author_id = ?)`,
+      )
+      .get(since, p.id, privateOk ? 1 : 0, actor.id) as Row;
     const learn = {
       ...live,
-      lessons: notBuilt('Not built yet: a lessons store. Shown instead: analysis and fix notes, which hold what agents learned.'),
+      /** Lesson notes: what agents wrote down for whoever works on something similar next; recall hands them back on related tickets. */
+      lessons: { ...live, count: lessonRow.n as number, recent: (lessonRow.recent ?? 0) as number, last_at: (lessonRow.last ?? null) as string | null },
       notes: { analysis: nc('analysis').n as number, fix: nc('fix').n as number, recent: ((nc('analysis').recent ?? 0) + (nc('fix').recent ?? 0)) as number },
       skills: { count: project.skills.length, last_updated_at: (skillRow.last ?? null) as string | null },
       working_agreement_updated_at: wa.updated_at,
@@ -415,13 +422,45 @@ export class FactoryService {
     ).map((r) => ({ key: key_(r.number), summary: r.summary as string, status: r.status as string, at: r.created_at as string }));
     const occurrences = (db.prepare("SELECT count(*) AS n FROM events WHERE project_id = ? AND type = 'occurrence' AND created_at >= ?").get(p.id, since) as Row).n as number;
     const fingerprinted = (db.prepare(`SELECT count(*) AS n FROM issues i WHERE i.project_id = ? AND i.fingerprint IS NOT NULL AND i.status IN (${open})`).get(p.id) as Row).n as number;
+    // Failure intake: reports that carry crash details (an error, the app version), from an app's crash importer, a
+    // monitor, or Dragonfly reporting itself. Live once the project has had one.
+    const fr = db
+      .prepare(
+        `SELECT count(*) AS total, sum(CASE WHEN reported_at >= ? THEN 1 ELSE 0 END) AS recent, max(reported_at) AS last_at,
+           sum(CASE WHEN reported_at >= ? AND outcome = 'created' THEN 1 ELSE 0 END) AS created,
+           sum(CASE WHEN reported_at >= ? AND outcome = 'regression' THEN 1 ELSE 0 END) AS regressions,
+           sum(CASE WHEN reported_at >= ? AND outcome = 'older_version' THEN 1 ELSE 0 END) AS older
+         FROM failure_reports WHERE project_id = ?`,
+      )
+      .get(since, since, since, since, p.id) as Row;
+    const failuresOpen = (db.prepare(`SELECT count(*) AS n FROM issues i WHERE i.project_id = ? AND i.failures > 0 AND i.status IN (${open})`).get(p.id) as Row).n as number;
+    const selfReports = this.svc.selfReport.project?.toLowerCase() === String(p.key).toLowerCase();
+    const intake = fr.total
+      ? {
+          ...live,
+          /** Failure reports in the window: how many, and what came of them. */
+          reports: (fr.recent ?? 0) as number,
+          new_tickets: (fr.created ?? 0) as number,
+          regressions: (fr.regressions ?? 0) as number,
+          older_version: (fr.older ?? 0) as number,
+          total: fr.total as number,
+          last_report_at: fr.last_at as string,
+          self_report: selfReports,
+        }
+      : offline(
+          selfReports
+            ? 'No failure reports yet. This server files its own errors and crashes here (DRAGONFLY_SELF_REPORT); none has happened.'
+            : 'No failure reports yet. Nothing has reported a crash to this project: send report_issue with error and app_version from a crash importer or a monitor.',
+        );
     const selfHealing = {
       ...live,
       regressions,
       regression_count: regressions.length,
       occurrences,
       fingerprinted_open: fingerprinted,
-      intake: notBuilt('Not built yet: automatic failure intake. Failures come back only when an agent or monitor reports them with a fingerprint (report_issue); nothing watches production for them.'),
+      /** Open tickets that have failure reports (reports with crash details), as opposed to any ticket with a fingerprint. */
+      failures_open: failuresOpen,
+      intake,
     };
 
     // ------------------------------------------------ communication (DF-41): who talks where, asks, handoffs, unread

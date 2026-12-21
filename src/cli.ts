@@ -60,6 +60,8 @@ ${PROPOSALS_USAGE}
   dfly show YT-12
   dfly report --project YT --summary "..." [--type bug|feature|suggestion|documentation|release] [--description ..] [--steps ..] [--actual ..] [--severity major]
               [--priority high] [--fingerprint F] [--tag t]... [--env '{"os":"16"}'] [--commit SHA] [--key IDEMPOTENCY_KEY] [--file F]...
+              a crash or error: [--error-type SIGSEGV] [--error-message ..] [--stack-file trace.txt] [--app-version "0.3.1 (42)"]
+              [--occurred-at 2026-12-21T09:00:00Z] [--occurrence-key HASH]   (a key already seen is not counted again)
   dfly update YT-12 --json '{"priority":"high","expected_revision":3}' [--type feature]
   dfly next [--project YT] [--type bug,feature] [--tag lane-web] [--exclude-tag t]... [--include-feedback] [--include-blocked] [--work | --review] [--ttl 1800]
               job in the result is "work" or "review"; --work or --review asks for one kind only
@@ -89,6 +91,8 @@ ${PROPOSALS_USAGE}
               [--location path] [--command "npm test"] [--commit SHA] [--env ..] [--output-file log.txt] [--key ..]
   dfly tests YT-12            tests with every run and the verification state
   dfly timeline YT-12 [--limit 100] [--cursor C] [--desc]   notes, changes, test runs, docs and thread messages in order
+  dfly recall YT-12 | dfly recall "words" --project YT [--limit 5]
+              what the project already learned: related fixed tickets with their fix notes, and lessons
   dfly thread YT-12 ["reply text"] [--key IDEMPOTENCY_KEY] [--file F]...
               gets or starts the ticket's chat thread; with text, posts it as a reply there
   dfly doc YT-12 --title "..." [--url https://..] [--path docs/x.md] [--kind user|api|runbook|changelog|design|other] [--note ..]
@@ -144,6 +148,8 @@ const { values: o, positionals } = parseArgs({
     handler: { type: 'string' }, tag: { type: 'string', multiple: true }, limit: { type: 'string' }, offset: { type: 'string' },
     summary: { type: 'string' }, description: { type: 'string' }, steps: { type: 'string' }, expected: { type: 'string' },
     actual: { type: 'string' }, type: { type: 'string' }, severity: { type: 'string' }, priority: { type: 'string' }, fingerprint: { type: 'string' },
+    'error-type': { type: 'string' }, 'error-message': { type: 'string' }, 'stack-file': { type: 'string' }, 'app-version': { type: 'string' },
+    'occurred-at': { type: 'string' }, 'occurrence-key': { type: 'string' },
     env: { type: 'string' }, commit: { type: 'string' }, key: { type: 'string' }, json: { type: 'string' }, ttl: { type: 'string' },
     note: { type: 'string' }, kind: { type: 'string' }, private: { type: 'boolean' }, resolution: { type: 'string' },
     version: { type: 'string' }, after: { type: 'string' }, help: { type: 'boolean', short: 'h' },
@@ -441,6 +447,10 @@ async function main() {
             project: need(o.project, '--project'), summary: need(o.summary, '--summary'), description: o.description, steps: o.steps,
             expected: o.expected, actual: o.actual, type: o.type, severity: o.severity, priority: o.priority, fingerprint: o.fingerprint, tags: o.tag,
             environment: o.env ? JSON.parse(o.env) : undefined, commit_sha: o.commit, attachment_ids: ids,
+            error: o['error-type']
+              ? clean({ type: o['error-type'], message: o['error-message'], stack: o['stack-file'] ? readFileSync(o['stack-file'], 'utf8').slice(0, 50000) : undefined })
+              : undefined,
+            app_version: o['app-version'], occurred_at: o['occurred-at'], occurrence_key: o['occurrence-key'],
           }),
           o.key ? { 'idempotency-key': o.key } : undefined,
         ),
@@ -565,6 +575,10 @@ async function main() {
         o.key ? { 'idempotency-key': o.key } : undefined,
       ),
     tests: () => call('GET', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/tests`),
+    recall: () =>
+      /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(a1 ?? '')
+        ? call('GET', `/api/v1/issues/${enc(a1!)}/recall${qs({ limit: o.limit })}`)
+        : call('GET', `/api/v1/recall${qs({ project: need(o.project, '--project'), text: need(a1, 'a ticket key or some words'), limit: o.limit })}`),
     timeline: () => call('GET', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/timeline${qs({ limit: o.limit, cursor: o.cursor, order: o.desc ? 'desc' : undefined })}`),
     thread: async () => {
       const t = await call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/thread${qs({ limit: o.limit })}`);

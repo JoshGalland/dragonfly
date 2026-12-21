@@ -3,6 +3,7 @@ import { ErrorBoundary, Match, Show, Switch, createEffect, on, onMount, type Par
 import { render } from 'solid-js/web';
 import { Navigate, Route, Router, useLocation, useParams } from '@solidjs/router';
 import { authReady, initAuth, signedIn } from './lib/auth';
+import { installErrorReporting, reportClientError } from './lib/errorReport';
 import { Shell } from './components/Shell';
 import { Button, ErrorBox, PageHeader, Spinner } from './components/ui';
 import { SignIn } from './pages/SignIn';
@@ -31,6 +32,7 @@ import { RunView } from './pages/RunView';
 function PageError(props: { error: unknown; reset: () => void }) {
   const loc = useLocation();
   createEffect(on(() => loc.pathname + loc.search, () => props.reset(), { defer: true }));
+  onMount(() => reportClientError(props.error, 'boundary'));
   return (
     <div class="animate-page">
       <PageHeader title="Something went wrong" />
@@ -101,4 +103,5 @@ function App() {
   );
 }
 
+installErrorReporting();
 render(() => <App />, document.getElementById('root')!);
