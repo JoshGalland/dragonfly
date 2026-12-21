@@ -15,6 +15,7 @@ nav = [
     "getting-started.md",
     "app.md",
     "factory.md",
+    "brain.md",
     "code.md",
     "runner.md",
     "workflow.md",

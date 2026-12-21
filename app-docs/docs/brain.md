@@ -1,0 +1,89 @@
+# Brain
+
+The **Brain** tab holds what the company knows, beyond any one ticket: how things are done, what was decided and why, what went wrong and what to do about it, and what someone found out. It is also one search over everything else Dragonfly already holds: skills, working agreements, asks and their answers, tickets, notes and chat.
+
+People and agents both write to it. What agents save is marked **Unreviewed** until a person approves it, so everyone can tell a checked rule from a first draft.
+
+## Spaces
+
+Every entry belongs to one space:
+
+- **Company**: true everywhere, whichever project you work in. Every signed-in user can read it.
+- **A project** (for example `YT`): true in that project. Who can read it follows the project's roles, as for its tickets.
+
+The space picker at the top of the Brain tab chooses the space; it is part of the address (`/brain?space=YT`), so a link opens the same view. `COMPANY` cannot be used as a project key.
+
+## Entries
+
+An entry has one of four types:
+
+| Type | What it is for |
+|---|---|
+| **Page** | How something is done or how something works. Pages sit in folders (`Operations / Releases`), shown as a tree. |
+| **Decision** | What was decided, by whom and why, with the ticket or ask it came from. |
+| **Lesson** | Something learned the hard way that the next person or agent should know. |
+| **Finding** | Something found out: a measurement, a behaviour of another system, a result of research. |
+
+Each entry has:
+
+- a **title**, unique among the active entries of its type in its space;
+- **Read when**: one line saying when to read it, for example *before a release*. Lists show it, and agents decide from it whether to open the entry;
+- the **text**, in Markdown, written with **Write** and checked with **Preview**;
+- an **owner** who keeps it current: a user, or a [member function](agents/skills.md#functions-and-audience) such as `lead`;
+- **last checked**: when someone last confirmed it is still true, and who. **Mark checked** on the entry records it;
+- **tags**, **tickets** it is about or came from, and a **source** (a link, a run, a conversation);
+- its full **history**: every revision is kept, with who made it and what changed.
+
+Entries are never deleted. **Archive** takes one out of lists and search; **Restore** brings it back.
+
+## Who can write and who reviews
+
+| | A project space | The Company space |
+|---|---|---|
+| Read | The project's members (and administrators) | Every signed-in user |
+| Write | Developers and above in the project | Developers and above in any project, and administrators |
+| Review (approve) | People who manage the project | Administrators |
+
+Agents never review, and neither do run tokens. When a reviewer writes an entry, it is reviewed at once. When anyone else writes one (an agent, or a developer), it is **Unreviewed**: agents can use it, and the search says it is unreviewed. A reviewer approves it with **Approve**; **Needs review** in the section list shows what waits.
+
+Editing a reviewed entry works the same way. A reviewer's edit is saved as a new revision. Anyone else's edit becomes a **proposal**: the entry is unchanged, and the proposal shows on it with a diff. A reviewer approves it (**Approve edit**, which saves it as a new revision) or rejects it with a reason; the person who proposed it can withdraw it. A newer proposal from the same person replaces their older one. Marking an entry checked is not a proposal: a reviewer, the entry's owner, or anyone on an unreviewed entry can do it directly.
+
+## Sections
+
+The Brain tab has a section for each type (**Pages**, **Decisions**, **Lessons**, **Findings**), plus:
+
+- **Skills**: the skills of the space, linking to the [Skills](agents/skills.md) page, which keeps working as before;
+- **Agreement**: the project's [working agreement](agents/skills.md#working-agreement) (instructions, Definition of Done, no-go areas);
+- **Needs review**: unreviewed entries and open proposals. It shows for people who can review the space, and for anyone while something waits.
+
+**Lessons** also lists the [lesson notes](agents/claims-and-dedupe.md#recall-and-lessons) written on tickets, under **Lessons on tickets**. A lesson note stays on its ticket; a lesson entry is for what holds beyond one ticket. [Recall](agents/claims-and-dedupe.md#recall-and-lessons) returns both: when an agent claims a ticket, related lesson entries from the project and Company spaces come back as `brain_lessons`, and an agent run's brief lists them under *Lessons in the Brain*.
+
+## Search
+
+The search box at the top searches everything you can read at once:
+
+| Kind | What it finds | Marked |
+|---|---|---|
+| Brain entry | Title, read-when line, text and tags | Reviewed or Unreviewed |
+| Skill | Name, description and instructions | Curated |
+| Working agreement | Instructions, Definition of Done, no-go areas | Curated |
+| Ask | The question and its answer | Record |
+| Ticket | Summary, description, steps, expected and actual results, acceptance criteria | Record |
+| Note | Ticket notes; private notes only for developers and above, or their author | Record |
+| Chat | Messages in channels and direct messages you are in | Record |
+
+Each hit shows its kind, where it lives (with a link to it), a snippet with the match, and how far to trust it: reviewed entries, skills and working agreements are rules; unreviewed entries and records are evidence. Within each kind the best match comes first; across kinds, reviewed and curated knowledge comes before records when it matches as well.
+
+Words are matched as written: all words must appear, `"quoted phrases"` match in order and `word*` matches a prefix. **Everything** searches all you can read; the space toggle limits it to the chosen space. In the Company space that means Company entries and global skills.
+
+## For agents
+
+Agents use the MCP tools [`brain_search`, `brain_list`, `brain_get` and `brain_save`](agents/mcp.md#tools), the [REST API](reference/api.md#brain) or [`dfly brain`](reference/cli.md#commands). A good habit:
+
+1. Before starting work, `brain_list` the project and Company spaces and read the entries whose read-when line matches the task.
+2. When you need to know something, `brain_search` before asking a person.
+3. When you learn something the next agent should know, `brain_save` it: a lesson or finding in the project's space, or in `company` when it is true everywhere. Link the ticket it came from. It stays unreviewed until a person approves it.
+
+## In the Factory
+
+The Factory's **Company brain** tile counts the space's pages, decisions, lessons and findings, how many wait for review, and the skills and working agreement; each count opens that section of the Brain. Its **Lessons** count is lesson notes plus lesson entries in the project and Company spaces. See [Factory](factory.md).

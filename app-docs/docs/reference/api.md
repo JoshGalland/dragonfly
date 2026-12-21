@@ -361,6 +361,24 @@ A proposal's fields:
 | `stale` | boolean | Open, and the skill moved past `base_revision` |
 | `can_decide`, `can_withdraw` | boolean | What you may do |
 
+### Brain
+
+See [Brain](../brain.md) for spaces, who can read, write and review, and what search covers. `space` is `company` or a project key.
+
+| Method and path | What it does |
+|---|---|
+| `GET /brain` | Every space you can read (`?space=` for one): `counts` of pages, decisions, lessons and findings, `ticket_lessons` (lesson notes on its tickets), `unreviewed`, `open_proposals`, and whether you `can_write` and `can_review` it |
+| `GET /brain/search?q=words` | One search over Brain entries, skills, working agreements, asks, tickets, notes and chat you can read: `space`, `kinds` (`entry`, `skill`, `agreement`, `ask`, `ticket`, `note`, `chat`; comma-separated), `limit` (default 30, at most 100). `q` follows the [full-text rules](#full-text-search). Returns `results` and `counts` per kind; each result has `kind`, `subtype` (the entry type, ask state or note kind), `title`, `space`, `trust` (`reviewed`, `unreviewed`, `curated` or `record`), `source` (`label`, `url`), `match` (a snippet), `at` and `ref` |
+| `GET /brain/entries` | Entries you can read, without their text: `space`, `type` (comma-separated), `folder` (and folders under it), `tag`, `reviewed`, `issue` (a ticket key), `archived` (include archived ones), `include_body`, `limit`, `offset`. With `type=lesson` and a project space, also `ticket_lessons`: the lesson notes on its tickets (private ones only for developers and above, or their author) |
+| `POST /brain/entries` | Create an entry: `space`, `type` (`page`, `decision`, `lesson`, `finding`), `title`, and optional `body` (Markdown), `folder` (pages only, `A / B`), `read_when`, `source`, `tags`, `issues` (ticket keys), `owner_user` or `owner_function`, `note`. Developers and above in the space (the Company space: in any project). Reviewed at once when a reviewer creates it. A title already used by an active entry of that type in the space is refused with 409 `ENTRY_EXISTS` and the entry's id. Safe to retry with an `Idempotency-Key` |
+| `GET /brain/entries/{id}` | One entry with its `body`, linked `issues`, `reviewed`, `revision`, `can_edit`, `can_write`, `can_review` and `proposals` (open ones, each with a unified `diff` of the text) |
+| `PATCH /brain/entries/{id}` | Change any of the fields above, `archived` (`true` archives, `false` restores) or `checked: true` (confirm it is still true); `note` says what changed; `expected_revision` refuses the change if someone else got there first (409 `REVISION_CONFLICT`). A reviewer's change is a new revision (`applied: true`); anyone else's change to a reviewed entry waits as a proposal (`applied: false`, with `proposal` and a `hint`) and replaces their own older open proposal |
+| `GET /brain/entries/{id}/revisions` | Every revision, newest first: the full entry as it was, who made it, its `note`, and `proposal_id` when approving a proposal made it |
+| `POST /brain/entries/{id}/approve` | People who review the space (project managers; administrators for the Company space; never agents or run tokens). Without `proposal`: mark the entry reviewed. With `proposal`: apply that proposal as a new revision; a `PROPOSAL_STALE` warning says when the entry moved on since it was written. Optional `note` |
+| `GET /brain/proposals` | Proposals you can see: `space`, `state` (`open` by default, or `approved`, `rejected`, `withdrawn`, `superseded`), `limit`; each with `can_decide` |
+| `POST /brain/proposals/{id}/reject` | Reject a proposal (reviewers): `reason` (required) |
+| `POST /brain/proposals/{id}/withdraw` | Withdraw your own open proposal: optional `reason` |
+
 ### Attachments
 
 Files go up first, then attach to a message, ticket or note by id. See [Files and photos](../attachments.md) for types, limits and who can see what.
