@@ -93,6 +93,17 @@ ${PROPOSALS_USAGE}
   dfly timeline YT-12 [--limit 100] [--cursor C] [--desc]   notes, changes, test runs, docs and thread messages in order
   dfly recall YT-12 | dfly recall "words" --project YT [--limit 5]
               what the project already learned: related fixed tickets with their fix notes, and lessons
+  dfly brain [--space company|YT] [--type page|decision|lesson|finding] [--tag t] [--folder F] [--reviewed|--unreviewed]
+              Brain entries you can read (titles and read_when lines); dfly brain overview: every space with its counts
+  dfly brain search "words" [--space company|YT] [--kinds entry,skill,agreement,ask,ticket,note,chat] [--limit 30]
+              one search over entries, skills, working agreements, asks, tickets, notes and chat
+  dfly brain show ID [--revisions]
+  dfly brain save --space company|YT --type lesson --title "..." (--body "..." | --body-file F) [--read-when ".."] [--folder A/B]
+              [--source ..] [--tag t]... [--issue YT-12]... [--owner user | --owner-function lead] [--note ..] [--key IDEMPOTENCY_KEY]
+  dfly brain edit ID [--title ..] [--body .. | --body-file F] [--read-when ..] [--folder ..] [--source ..] [--tag t]... [--issue K]...
+              [--owner ..] [--archive | --restore] [--checked] [--note ..] [--revision N]
+              an edit to a reviewed entry by anyone but a reviewer waits as a proposal
+  dfly brain proposals [--space ..] | dfly brain approve ID [--proposal N] [--note ..] | dfly brain reject PROPOSAL --reason ".."
   dfly thread YT-12 ["reply text"] [--key IDEMPOTENCY_KEY] [--file F]...
               gets or starts the ticket's chat thread; with text, posts it as a reply there
   dfly doc YT-12 --title "..." [--url https://..] [--path docs/x.md] [--kind user|api|runbook|changelog|design|other] [--note ..]
@@ -175,6 +186,10 @@ const { values: o, positionals } = parseArgs({
     functions: { type: 'string' }, role: { type: 'string' }, audience: { type: 'string' }, revision: { type: 'string' },
     skill: { type: 'string' }, evidence: { type: 'string' },
     unread: { type: 'boolean' }, 'mark-read': { type: 'boolean' }, 'no-hooks': { type: 'boolean' },
+    space: { type: 'string' }, 'read-when': { type: 'string' }, body: { type: 'string' }, 'body-file': { type: 'string' }, folder: { type: 'string' },
+    issue: { type: 'string', multiple: true }, owner: { type: 'string' }, 'owner-function': { type: 'string' }, source: { type: 'string' },
+    archive: { type: 'boolean' }, restore: { type: 'boolean' }, checked: { type: 'boolean' }, proposal: { type: 'string' }, kinds: { type: 'string' },
+    reviewed: { type: 'boolean' }, unreviewed: { type: 'boolean' }, revisions: { type: 'boolean' },
   },
 });
 const [cmd, a1, a2, a3] = positionals;
@@ -225,6 +240,45 @@ function profiles() {
   const store = loadProfiles();
   const list = Object.entries(store.profiles).map(([name, p]) => ({ name, url: p.url, username: p.username, default: store.default === name }));
   console.log(JSON.stringify(list, null, 2));
+}
+
+/** dfly brain: the Brain (DF-55). */
+async function brainCommand(call: Caller): Promise<CallResult> {
+  const sub = a1 ?? 'list';
+  const text = () => (o['body-file'] ? readFileSync(o['body-file'], 'utf8') : o.body);
+  const fields = () =>
+    clean({
+      title: o.title, body: text(), read_when: o['read-when'], folder: o.folder, source: o.source, tags: o.tag, issues: o.issue,
+      owner_user: o.owner, owner_function: o['owner-function'], note: o.note,
+    });
+  switch (sub) {
+    case 'list':
+      return call('GET', `/api/v1/brain/entries${qs({ space: o.space, type: o.type, tag: o.tag?.[0], folder: o.folder, reviewed: o.reviewed ? true : o.unreviewed ? false : undefined, archived: o.archived, limit: o.limit })}`);
+    case 'overview':
+      return call('GET', `/api/v1/brain${qs({ space: o.space })}`);
+    case 'search':
+      return call('GET', `/api/v1/brain/search${qs({ q: need(a2, 'words to search for'), space: o.space, kinds: o.kinds, limit: o.limit })}`);
+    case 'show':
+    case 'get':
+      return call('GET', `/api/v1/brain/entries/${enc(need(a2, 'entry id'))}${o.revisions ? '/revisions' : ''}`);
+    case 'save':
+      return call('POST', '/api/v1/brain/entries', { space: need(o.space, '--space (company or a project key)'), type: need(o.type, '--type'), ...fields(), body: text() ?? '' }, o.key ? { 'idempotency-key': o.key } : undefined);
+    case 'edit': {
+      if (o.archive && o.restore) throw new Error('give --archive or --restore, not both');
+      return call('PATCH', `/api/v1/brain/entries/${enc(need(a2, 'entry id'))}`,
+        clean({ ...fields(), archived: o.archive ? true : o.restore ? false : undefined, checked: o.checked, expected_revision: num(o.revision) }));
+    }
+    case 'proposals':
+      return call('GET', `/api/v1/brain/proposals${qs({ space: o.space, state: o.state, limit: o.limit })}`);
+    case 'approve':
+      return call('POST', `/api/v1/brain/entries/${enc(need(a2, 'entry id'))}/approve`, clean({ proposal: num(o.proposal), note: o.note }));
+    case 'reject':
+      return call('POST', `/api/v1/brain/proposals/${enc(need(a2, 'proposal id'))}/reject`, { reason: need(o.reason, '--reason') });
+    case 'withdraw':
+      return call('POST', `/api/v1/brain/proposals/${enc(need(a2, 'proposal id'))}/withdraw`, clean({ reason: o.reason }));
+    default:
+      throw new Error(`unknown brain command "${sub}": use list, overview, search, show, save, edit, proposals, approve, reject or withdraw\n\n${USAGE}`);
+  }
 }
 
 /** What dfly sync needs from the server: the working agreement and the skills that apply to you in the project. */
@@ -579,6 +633,7 @@ async function main() {
       /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(a1 ?? '')
         ? call('GET', `/api/v1/issues/${enc(a1!)}/recall${qs({ limit: o.limit })}`)
         : call('GET', `/api/v1/recall${qs({ project: need(o.project, '--project'), text: need(a1, 'a ticket key or some words'), limit: o.limit })}`),
+    brain: () => brainCommand(call),
     timeline: () => call('GET', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/timeline${qs({ limit: o.limit, cursor: o.cursor, order: o.desc ? 'desc' : undefined })}`),
     thread: async () => {
       const t = await call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/thread${qs({ limit: o.limit })}`);

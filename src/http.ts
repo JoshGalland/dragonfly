@@ -20,6 +20,7 @@ import { FactoryService } from './factory.js';
 import * as G from './git/schemas.js';
 import * as R from './runs/schemas.js';
 import * as P from './proposal-schemas.js';
+import * as B from './brain-schemas.js';
 import type { GitOptions } from './git/service.js';
 import { GitHub, githubFromEnv } from './github.js';
 import { OidcVerifier, oidcConfigFromEnv, type OidcConfig } from './oidc.js';
@@ -50,8 +51,8 @@ interface Route {
   run: (svc: Service, c: Ctx) => unknown;
 }
 
-const LIST_KEYS = new Set(['status', 'exclude_tags', 'type']);
-const BOOL_KEYS = new Set(['live', 'open', 'claimed', 'include_subprojects', 'blocked', 'ready', 'all', 'archived', 'include_body', 'raw', 'include_archived', 'refresh', 'preview', 'track']);
+const LIST_KEYS = new Set(['status', 'exclude_tags', 'type', 'kinds']);
+const BOOL_KEYS = new Set(['live', 'open', 'claimed', 'include_subprojects', 'blocked', 'ready', 'all', 'archived', 'include_body', 'raw', 'include_archived', 'refresh', 'preview', 'track', 'reviewed']);
 const NUM_KEYS = new Set(['limit', 'offset', 'after', 'before', 'days', 'revision']);
 
 /** Turn query-string values into the types the shared schemas expect. */
@@ -151,6 +152,18 @@ export const ROUTES: Route[] = [
   { method: 'POST', url: '/skills/proposals/:id/approve', tag: 'skills', summary: 'Approve a proposal (people who may write the skills; never agents): applies it as a new revision by you, optionally with your edits', body: P.ApproveProposal, run: (s, c) => s.proposals.approve(c.actor, c.params.id!, c.body) },
   { method: 'POST', url: '/skills/proposals/:id/reject', tag: 'skills', summary: 'Reject a proposal with a reason (people who may write the skills; never agents)', body: P.RejectProposal, run: (s, c) => s.proposals.reject(c.actor, c.params.id!, c.body) },
   { method: 'POST', url: '/skills/proposals/:id/withdraw', tag: 'skills', summary: 'Withdraw your own open proposal', body: P.WithdrawProposal, run: (s, c) => s.proposals.withdraw(c.actor, c.params.id!, c.body ?? {}) },
+  // the Brain (DF-55): entries in the Company space or a project's space, their review, and one search over everything
+  { method: 'GET', url: '/brain', tag: 'brain', summary: 'The Brain at a glance: every space you can read (company, then projects) with entry counts by type, ticket lessons, unreviewed entries, open proposals, and whether you may write or review there', query: B.BrainOverviewQuery, run: (s, c) => s.brain.overview(c.actor, c.query) },
+  { method: 'GET', url: '/brain/search', tag: 'brain', summary: 'One search over everything you can read: Brain entries, skills, working agreements, asks and their answers, tickets, notes (private ones only for developers and their author) and chat. Each hit names its kind, its source (a link) and its trust: reviewed, unreviewed, curated or record', query: B.BrainSearchQuery, run: (s, c) => s.brain.search(c.actor, c.query) },
+  { method: 'GET', url: '/brain/entries', tag: 'brain', summary: 'Brain entries you can read (?space=company|KEY, type, folder, tag, reviewed, issue); with type=lesson, also the lesson notes on tickets (ticket_lessons)', query: B.EntriesQuery, run: (s, c) => s.brain.list(c.actor, c.query) },
+  { method: 'POST', url: '/brain/entries', tag: 'brain', summary: "Save a Brain entry (page, decision, lesson or finding) in the Company space or a project's space (developers; Company: a developer on any project). Entries by anyone but a reviewer start unreviewed. Honours Idempotency-Key.", body: B.CreateEntry, status: 201, run: (s, c) => s.brain.create(c.actor, c.body, c.idem) },
+  { method: 'GET', url: '/brain/entries/:id', tag: 'brain', summary: 'A Brain entry with its body, linked tickets and open proposals', run: (s, c) => s.brain.get(c.actor, Number(c.params.id)) },
+  { method: 'PATCH', url: '/brain/entries/:id', tag: 'brain', summary: "Edit, archive or mark checked a Brain entry. A reviewer's edit applies at once; anyone else's edit to a reviewed entry waits as a proposal (applied: false) and the entry keeps its reviewed text", body: B.UpdateEntry, run: (s, c) => s.brain.update(c.actor, Number(c.params.id), c.body) },
+  { method: 'GET', url: '/brain/entries/:id/revisions', tag: 'brain', summary: "A Brain entry's revisions, newest first", run: (s, c) => s.brain.revisions(c.actor, Number(c.params.id)) },
+  { method: 'POST', url: '/brain/entries/:id/approve', tag: 'brain', summary: 'Approve a Brain entry as it is, or one of its proposals (applied as a new revision). Reviewers only: people who manage the project, or administrators for the Company space; never agents', body: B.ApproveEntry, run: (s, c) => s.brain.approve(c.actor, Number(c.params.id), c.body ?? {}) },
+  { method: 'GET', url: '/brain/proposals', tag: 'brain', summary: 'Proposed edits to Brain entries you can see (default: open ones), each with what it changes and whether you may decide it', query: B.BrainProposalsQuery, run: (s, c) => s.brain.proposals(c.actor, c.query) },
+  { method: 'POST', url: '/brain/proposals/:id/reject', tag: 'brain', summary: 'Reject a proposed edit with a reason (reviewers only)', body: B.RejectProposal, run: (s, c) => s.brain.reject(c.actor, Number(c.params.id), c.body) },
+  { method: 'POST', url: '/brain/proposals/:id/withdraw', tag: 'brain', summary: 'Withdraw your own open proposal', body: B.WithdrawProposal, run: (s, c) => s.brain.withdraw(c.actor, Number(c.params.id), c.body ?? {}) },
   // chat (live updates: GET /api/v1/chat/stream, Server-Sent Events)
   { method: 'GET', url: '/chat/channels', tag: 'chat', summary: 'Channels and DMs you have joined (?all=true adds visible channels you have not; ?archived=true includes archived)', query: S.ChatChannelsQuery, run: (s, c) => s.chat.listChannels(c.actor, c.query) },
   { method: 'POST', url: '/chat/channels', tag: 'chat', summary: 'Create a channel (workspace: any user; project channel: developer or higher)', body: S.CreateChannel, status: 201, run: (s, c) => s.chat.createChannel(c.actor, c.body) },

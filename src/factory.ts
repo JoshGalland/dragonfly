@@ -401,10 +401,31 @@ export class FactoryService {
          WHERE i.project_id = ? AND n.kind = 'lesson' AND (n.visibility = 'public' OR ? OR n.author_id = ?)`,
       )
       .get(since, p.id, privateOk ? 1 : 0, actor.id) as Row;
+    // The Brain (DF-55): entries in this project's space and the Company space. Lesson entries count as lessons too.
+    const brain = this.svc.brain.countsFor(p.id);
+    const brainLessonRow = db
+      .prepare(
+        `SELECT count(*) AS n, sum(CASE WHEN updated_at >= ? THEN 1 ELSE 0 END) AS recent, max(updated_at) AS last FROM brain_entries
+         WHERE type = 'lesson' AND archived_at IS NULL AND (project_id = ? OR project_id IS NULL)`,
+      )
+      .get(since, p.id) as Row;
+    const lastLesson = [lessonRow.last, brainLessonRow.last].filter(Boolean).sort().pop() ?? null;
     const learn = {
       ...live,
-      /** Lesson notes: what agents wrote down for whoever works on something similar next; recall hands them back on related tickets. */
-      lessons: { ...live, count: lessonRow.n as number, recent: (lessonRow.recent ?? 0) as number, last_at: (lessonRow.last ?? null) as string | null },
+      /**
+       * Lessons: lesson notes on tickets plus lesson entries in the Brain (this project's space and the Company space).
+       * Recall hands both back on related tickets.
+       */
+      lessons: {
+        ...live,
+        count: (lessonRow.n as number) + (brainLessonRow.n as number),
+        recent: ((lessonRow.recent ?? 0) as number) + ((brainLessonRow.recent ?? 0) as number),
+        last_at: lastLesson as string | null,
+        notes: lessonRow.n as number,
+        entries: brainLessonRow.n as number,
+      },
+      /** Brain entries in this project's space (and the Company space's under company), for the tile's links into the Brain. */
+      brain,
       notes: { analysis: nc('analysis').n as number, fix: nc('fix').n as number, recent: ((nc('analysis').recent ?? 0) + (nc('fix').recent ?? 0)) as number },
       skills: { count: project.skills.length, last_updated_at: (skillRow.last ?? null) as string | null },
       working_agreement_updated_at: wa.updated_at,

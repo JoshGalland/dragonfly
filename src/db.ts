@@ -1044,6 +1044,130 @@ const MIGRATIONS: string[] = [
   CREATE UNIQUE INDEX failure_reports_key ON failure_reports (project_id, occurrence_key) WHERE occurrence_key IS NOT NULL;
   CREATE INDEX failure_reports_issue ON failure_reports (issue_id);
   CREATE INDEX failure_reports_project ON failure_reports (project_id, reported_at);
+  `,  // 29: the Brain (DF-55). Entries (pages, decisions, lessons, findings) in the Company space (project_id NULL) or a
+  // project's space, each revision kept in brain_revisions. An edit by someone who can't review it, to an entry a
+  // reviewer has approved, waits in brain_proposals until a reviewer decides. Full-text indexes for the entries and
+  // for what had none (skills, working agreements, asks), so one search covers everything in the app.
+  `
+  CREATE TABLE brain_entries (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER REFERENCES projects(id),
+    type TEXT NOT NULL CHECK (type IN ('page','decision','lesson','finding')),
+    title TEXT NOT NULL,
+    folder TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL DEFAULT '',
+    read_when TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '[]',
+    owner_user_id INTEGER REFERENCES users(id),
+    owner_function TEXT,
+    revision INTEGER NOT NULL DEFAULT 1,
+    reviewed INTEGER NOT NULL DEFAULT 0,
+    reviewed_by INTEGER REFERENCES users(id),
+    reviewed_at TEXT,
+    checked_by INTEGER NOT NULL REFERENCES users(id),
+    checked_at TEXT NOT NULL,
+    archived_at TEXT,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    updated_by INTEGER NOT NULL REFERENCES users(id),
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX brain_entries_space ON brain_entries (COALESCE(project_id, 0), type, archived_at);
+  CREATE TABLE brain_entry_issues (
+    entry_id INTEGER NOT NULL REFERENCES brain_entries(id),
+    issue_id INTEGER NOT NULL REFERENCES issues(id),
+    PRIMARY KEY (entry_id, issue_id)
+  ) WITHOUT ROWID;
+  CREATE INDEX brain_entry_issues_issue ON brain_entry_issues (issue_id);
+  CREATE TABLE brain_proposals (
+    id INTEGER PRIMARY KEY,
+    entry_id INTEGER NOT NULL REFERENCES brain_entries(id),
+    base_revision INTEGER NOT NULL,
+    changes TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','approved','rejected','withdrawn','superseded')),
+    proposed_by INTEGER NOT NULL REFERENCES users(id),
+    proposed_at TEXT NOT NULL,
+    decided_by INTEGER REFERENCES users(id),
+    decided_at TEXT,
+    decision_note TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX brain_proposals_entry ON brain_proposals (entry_id, state);
+  CREATE INDEX brain_proposals_state ON brain_proposals (state, proposed_at);
+  CREATE TABLE brain_revisions (
+    id INTEGER PRIMARY KEY,
+    entry_id INTEGER NOT NULL REFERENCES brain_entries(id),
+    revision INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    folder TEXT NOT NULL,
+    body TEXT NOT NULL,
+    read_when TEXT NOT NULL,
+    source TEXT NOT NULL,
+    tags TEXT NOT NULL,
+    issues TEXT NOT NULL,
+    owner_user_id INTEGER REFERENCES users(id),
+    owner_function TEXT,
+    archived INTEGER NOT NULL DEFAULT 0,
+    reviewed INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    edited_by INTEGER NOT NULL REFERENCES users(id),
+    edited_at TEXT NOT NULL,
+    proposal_id INTEGER REFERENCES brain_proposals(id)
+  );
+  CREATE UNIQUE INDEX brain_revisions_entry ON brain_revisions (entry_id, revision);
+
+  CREATE VIRTUAL TABLE brain_fts USING fts5(title, read_when, body, tags, content = 'brain_entries', content_rowid = 'id', tokenize = 'unicode61 remove_diacritics 2');
+  CREATE TRIGGER brain_fts_ai AFTER INSERT ON brain_entries BEGIN
+    INSERT INTO brain_fts (rowid, title, read_when, body, tags) VALUES (new.id, new.title, new.read_when, new.body, new.tags);
+  END;
+  CREATE TRIGGER brain_fts_au AFTER UPDATE OF title, read_when, body, tags ON brain_entries BEGIN
+    INSERT INTO brain_fts (brain_fts, rowid, title, read_when, body, tags) VALUES ('delete', old.id, old.title, old.read_when, old.body, old.tags);
+    INSERT INTO brain_fts (rowid, title, read_when, body, tags) VALUES (new.id, new.title, new.read_when, new.body, new.tags);
+  END;
+  CREATE TRIGGER brain_fts_ad AFTER DELETE ON brain_entries BEGIN
+    INSERT INTO brain_fts (brain_fts, rowid, title, read_when, body, tags) VALUES ('delete', old.id, old.title, old.read_when, old.body, old.tags);
+  END;
+
+  CREATE VIRTUAL TABLE skill_fts USING fts5(name, description, body, content = 'skills', content_rowid = 'id', tokenize = 'unicode61 remove_diacritics 2');
+  CREATE TRIGGER skill_fts_ai AFTER INSERT ON skills BEGIN
+    INSERT INTO skill_fts (rowid, name, description, body) VALUES (new.id, new.name, new.description, new.body);
+  END;
+  CREATE TRIGGER skill_fts_au AFTER UPDATE OF name, description, body ON skills BEGIN
+    INSERT INTO skill_fts (skill_fts, rowid, name, description, body) VALUES ('delete', old.id, old.name, old.description, old.body);
+    INSERT INTO skill_fts (rowid, name, description, body) VALUES (new.id, new.name, new.description, new.body);
+  END;
+  CREATE TRIGGER skill_fts_ad AFTER DELETE ON skills BEGIN
+    INSERT INTO skill_fts (skill_fts, rowid, name, description, body) VALUES ('delete', old.id, old.name, old.description, old.body);
+  END;
+
+  CREATE VIRTUAL TABLE ask_fts USING fts5(question, answer, content = 'asks', content_rowid = 'id', tokenize = 'unicode61 remove_diacritics 2');
+  CREATE TRIGGER ask_fts_ai AFTER INSERT ON asks BEGIN
+    INSERT INTO ask_fts (rowid, question, answer) VALUES (new.id, new.question, new.answer);
+  END;
+  CREATE TRIGGER ask_fts_au AFTER UPDATE OF question, answer ON asks BEGIN
+    INSERT INTO ask_fts (ask_fts, rowid, question, answer) VALUES ('delete', old.id, old.question, old.answer);
+    INSERT INTO ask_fts (rowid, question, answer) VALUES (new.id, new.question, new.answer);
+  END;
+  CREATE TRIGGER ask_fts_ad AFTER DELETE ON asks BEGIN
+    INSERT INTO ask_fts (ask_fts, rowid, question, answer) VALUES ('delete', old.id, old.question, old.answer);
+  END;
+
+  CREATE VIRTUAL TABLE agreement_fts USING fts5(instructions, definition_of_done, no_go_areas, content = 'projects', content_rowid = 'id', tokenize = 'unicode61 remove_diacritics 2');
+  CREATE TRIGGER agreement_fts_ai AFTER INSERT ON projects BEGIN
+    INSERT INTO agreement_fts (rowid, instructions, definition_of_done, no_go_areas) VALUES (new.id, new.instructions, new.definition_of_done, new.no_go_areas);
+  END;
+  CREATE TRIGGER agreement_fts_au AFTER UPDATE OF instructions, definition_of_done, no_go_areas ON projects BEGIN
+    INSERT INTO agreement_fts (agreement_fts, rowid, instructions, definition_of_done, no_go_areas) VALUES ('delete', old.id, old.instructions, old.definition_of_done, old.no_go_areas);
+    INSERT INTO agreement_fts (rowid, instructions, definition_of_done, no_go_areas) VALUES (new.id, new.instructions, new.definition_of_done, new.no_go_areas);
+  END;
+  CREATE TRIGGER agreement_fts_ad AFTER DELETE ON projects BEGIN
+    INSERT INTO agreement_fts (agreement_fts, rowid, instructions, definition_of_done, no_go_areas) VALUES ('delete', old.id, old.instructions, old.definition_of_done, old.no_go_areas);
+  END;
+
+  INSERT INTO skill_fts (skill_fts) VALUES ('rebuild');
+  INSERT INTO ask_fts (ask_fts) VALUES ('rebuild');
+  INSERT INTO agreement_fts (agreement_fts) VALUES ('rebuild');
   `,
 ];
 

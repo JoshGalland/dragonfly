@@ -40,8 +40,17 @@ export async function setup(opts: Partial<AppOptions> = {}) {
   return { app, db, clock, svc, admin, asAdmin, client, member, filesDir };
 }
 
-/** SQL that undoes the DF-15 migration (failure reports). */
+/** SQL that undoes the DF-55 migration (the Brain: entries, revisions, proposals, and the new full-text indexes). */
+export const UNDO_BRAIN =
+  ['brain_fts_ai', 'brain_fts_au', 'brain_fts_ad', 'skill_fts_ai', 'skill_fts_au', 'skill_fts_ad', 'ask_fts_ai', 'ask_fts_au', 'ask_fts_ad', 'agreement_fts_ai', 'agreement_fts_au', 'agreement_fts_ad']
+    .map((t) => `DROP TRIGGER ${t}; `)
+    .join('') +
+  'DROP TABLE brain_fts; DROP TABLE skill_fts; DROP TABLE ask_fts; DROP TABLE agreement_fts; ' +
+  'DROP TABLE brain_revisions; DROP TABLE brain_proposals; DROP TABLE brain_entry_issues; DROP TABLE brain_entries; ';
+
+/** SQL that undoes the DF-15 migration (failure reports), and the later ones. */
 export const UNDO_FAILURES =
+  UNDO_BRAIN +
   'DROP INDEX failure_reports_project; DROP INDEX failure_reports_issue; DROP INDEX failure_reports_key; DROP TABLE failure_reports; ALTER TABLE issues DROP COLUMN failures; ';
 
 /** SQL that undoes the DF-45 migration (skill change proposals), and the later ones. */

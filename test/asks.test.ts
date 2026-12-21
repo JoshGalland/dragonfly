@@ -403,7 +403,7 @@ describe('migration 24', () => {
 
     db.exec(UNDO_0170 + 'PRAGMA user_version = 25;');
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(28);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(29);
 
     const asks = db
       .prepare(

@@ -48,10 +48,10 @@ async function world(opts: { settings?: Record<string, unknown>; limits?: Record
 describe('migration 22', () => {
   it('adds runners, runs, run tokens and runner settings to an existing database', async () => {
     const { db, asAdmin } = await setup();
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(28);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(29);
     db.exec(UNDO_0150 + 'PRAGMA user_version = 21;');
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(28);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(29);
     expect(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name IN ('runners','runs','runs_one_live','runs_one_dispatch')").get()).toEqual({ n: 4 });
     expect(db.prepare("SELECT value FROM settings WHERE key = 'runner_paused'").get()).toEqual({ value: '0' });
     const r = await asAdmin('GET', '/projects/YT/runner');

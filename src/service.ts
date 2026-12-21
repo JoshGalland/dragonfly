@@ -25,6 +25,7 @@ import { RunService } from './runs/service.js';
 import { abilitiesOf } from './runs/jobs.js';
 import { SelfReporter } from './selfreport.js';
 import { RecallService } from './recall.js';
+import { BrainService } from './brain.js';
 import { compareVersions, failureSummary, insertFailure, isFailureReport, type FailureOutcome } from './failures.js';
 
 /** An Idempotency-Key bound to the request it came with. */
@@ -162,6 +163,8 @@ export class Service {
   readonly selfReport: SelfReporter;
   /** What the project already learned that bears on a ticket: related fixed tickets and lessons (src/recall.ts). */
   readonly recall: RecallService;
+  /** The Brain: pages, decisions, lessons and findings, their review, and one search over everything (src/brain.ts). */
+  readonly brain: BrainService;
 
   constructor(
     private db: DB,
@@ -178,6 +181,7 @@ export class Service {
     this.runs = new RunService(db, now, this);
     this.proposals = new ProposalService(db, now, this);
     this.selfReport = new SelfReporter(db, now, this);
+    this.brain = new BrainService(db, now, this);
     this.recall = new RecallService(db, this);
   }
 
@@ -2847,7 +2851,10 @@ export class Service {
       const out = this.getIssue(actor, String(row.id));
       // A fresh claim on work comes with what the project already learned about it (src/recall.ts), when there is any.
       const recalled = renew || review ? null : this.recall.forIssue(actor, String(row.id), 3);
-      const recall = recalled && (recalled.tickets.length || recalled.lessons.length) ? { tickets: recalled.tickets, lessons: recalled.lessons } : null;
+      const recall =
+        recalled && (recalled.tickets.length || recalled.lessons.length || recalled.brain_lessons.length)
+          ? { tickets: recalled.tickets, lessons: recalled.lessons, ...(recalled.brain_lessons.length ? { brain_lessons: recalled.brain_lessons } : {}) }
+          : null;
       return { ...out, ...(recall ? { recall } : {}), ...(warnings.length ? { warnings } : {}) };
     });
   }

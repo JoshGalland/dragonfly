@@ -9,6 +9,7 @@ import * as G from './git/schemas.js';
 import * as R from './runs/schemas.js';
 import { VERSION } from './version.js';
 import { PROPOSAL_INSTRUCTIONS, registerProposalTools } from './mcp-proposals.js';
+import { BRAIN_INSTRUCTIONS, registerBrainTools } from './mcp-brain.js';
 import { INBOX_HEADER, commsPlain, type InboxNotice } from './comms.js';
 
 /** What a Caller returns: the JSON body, or for binary: true (and a status under 400) the raw bytes. */
@@ -98,7 +99,8 @@ ${commsPlain('   - ')}
 6. Skills: list_skills with project shows the skills that apply to you there: those for everyone and those whose audience names one of your functions (your_functions; get_project lists them too). get_skill loads one when its description matches your task; a skill's files (references, scripts) come with get_skill and file. Skills with always_load true are briefs: read each one with get_skill at the start of a session. ${PROPOSAL_INSTRUCTIONS}
 7. Code: where a project has a repo, claiming a ticket makes its branch (repo in the result). Work in it with dfly work KEY-n (git credentials come from dfly git-credential), commit, then dfly submit (or open_change) to open a change. Record tests against the change's head, request_review; a push after approval needs another review. When get_change's gate passes, merge_change; merging resolves the ticket. list_changes with waiting_on "me" shows changes that need you.
 8. Files: messages, tickets and notes list their attachments (id, filename, kind). get_attachment shows an image (screenshots included) or a text file's contents. To share a file: upload_attachment, then pass its id in attachment_ids on chat_post, add_note or report_issue, or attach_files to a ticket or your own message.
-9. Runs: start_run puts an agent run on a ticket (people with developer or above, or an agent granted start_runs, such as a project's assigner, giving a reason); eligible_issues lists what can start, list_runs and get_run show runs, stop_run stops one. Runs never merge.
+9. ${BRAIN_INSTRUCTIONS}
+10. Runs: start_run puts an agent run on a ticket (people with developer or above, or an agent granted start_runs, such as a project's assigner, giving a reason); eligible_issues lists what can start, list_runs and get_run show runs, stop_run stops one. Runs never merge.
 Nothing can be deleted. Every error includes a hint saying how to fix the call.`;
 
 export interface McpOptions {
@@ -478,6 +480,7 @@ export function buildMcpServer(rawCall: Caller, opts: McpOptions = {}) {
     },
   );
   registerProposalTools(tool, call);
+  registerBrainTools(tool, call);
   tool('changelog', 'Released versions with the tickets fixed in each', { project: z.string() }, true, (a) => call('GET', `/api/v1/projects/${enc(a.project)}/changelog`));
 
   // attachments

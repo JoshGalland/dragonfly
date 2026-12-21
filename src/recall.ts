@@ -67,10 +67,27 @@ export interface RecallLesson {
   body: string;
 }
 
+/** A lesson entry from the Brain (DF-55): the project's space or the Company space. */
+export interface RecallBrainLesson {
+  id: number;
+  title: string;
+  read_when: string;
+  /** "company" or the project key. */
+  space: string;
+  /** Approved by a reviewer; unreviewed lessons are still returned, marked. */
+  reviewed: boolean;
+  author: string;
+  updated_at: string;
+  body: string;
+}
+
 export interface RecallResult {
   terms: string[];
   tickets: RecallTicket[];
+  /** Lesson notes on tickets (note kind lesson) not already listed under a ticket above. */
   lessons: RecallLesson[];
+  /** Lesson entries in the Brain: the project's space and the Company space. */
+  brain_lessons: RecallBrainLesson[];
 }
 
 export class RecallService {
@@ -95,7 +112,7 @@ export class RecallService {
 
   private find(actor: Actor, projectId: number, role: number, text: string, excludeId: number | null, limit: number): RecallResult {
     const terms = recallTerms(text);
-    if (!terms.length) return { terms, tickets: [], lessons: [] };
+    if (!terms.length) return { terms, tickets: [], lessons: [], brain_lessons: [] };
     const db = this.db;
     const q = (t: string) => `"${t.replace(/"/g, '""')}"*`;
     const any = terms.map(q).join(' OR ');
@@ -172,6 +189,16 @@ export class RecallService {
       lessons.push({ id: n.id, issue: `${n.project_key}-${n.number}`, author: n.author, created_at: n.created_at, body: excerpt(n.body, 500) });
       if (lessons.length >= limit) break;
     }
-    return { terms, tickets: top, lessons };
+
+    // Lesson entries in the Brain (the project's space and the Company space), held to the same bar as lesson notes.
+    const brainLessons: RecallBrainLesson[] = [];
+    for (const e of this.svc.brain.lessonCandidates(projectId, any, 20)) {
+      if (share(`${e.title} ${e.read_when}`, e.body as string) < RECALL_MIN_SHARE / 2) continue;
+      brainLessons.push({
+        id: e.id, title: e.title, read_when: e.read_when, space: e.key ?? 'company', reviewed: !!e.reviewed, author: e.author, updated_at: e.updated_at, body: excerpt(e.body, 500),
+      });
+      if (brainLessons.length >= limit) break;
+    }
+    return { terms, tickets: top, lessons, brain_lessons: brainLessons };
   }
 }

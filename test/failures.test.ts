@@ -33,7 +33,7 @@ describe('migration 28', () => {
     const t = await dev('POST', '/issues', { project: 'YT', summary: 'An older ticket', fingerprint: 'older-ticket' });
     db.exec(UNDO_FAILURES + 'PRAGMA user_version = 27;');
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(28);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(29);
     expect((await dev('GET', `/issues/${t.body.issue.key}`)).body).toMatchObject({ failures: 0, failure: null });
   });
 });

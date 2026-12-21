@@ -36,7 +36,11 @@ export const CreateToken = z.object({
 });
 
 export const CreateProject = z.object({
-  key: z.string().trim().regex(/^[A-Z][A-Z0-9]{1,9}$/, '2-10 capitals/digits, starting with a letter, e.g. YT'),
+  key: z
+    .string()
+    .trim()
+    .regex(/^[A-Z][A-Z0-9]{1,9}$/, '2-10 capitals/digits, starting with a letter, e.g. YT')
+    .refine((k) => k !== 'COMPANY', 'COMPANY is reserved: it names the Brain\'s Company space'),
   name,
   description: text(5000).default(''),
   parent: z.string().optional().describe('Parent project key'),
