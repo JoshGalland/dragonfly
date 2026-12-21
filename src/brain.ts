@@ -65,6 +65,8 @@ export interface EntryDto {
   updated_at: string;
   /** Whether your edits apply at once (false: they wait as a proposal for a reviewer). */
   can_edit: boolean;
+  /** Whether you may save to its space at all (an edit you make may still wait as a proposal: see can_edit). */
+  can_write: boolean;
   /** Whether you may approve it and decide proposals for it. */
   can_review: boolean;
   /** Open proposals (edits waiting for a reviewer). */
@@ -261,6 +263,7 @@ export class BrainService {
         updated_by: r.updated_by_name,
         updated_at: r.updated_at,
         can_edit: review || (!r.reviewed && this.canWrite(actor, r.project_id ?? null, roles)),
+        can_write: this.canWrite(actor, r.project_id ?? null, roles),
         can_review: review,
         open_proposals: open.get(r.id) ?? 0,
         ...(withBody ? { body: r.body } : {}),
