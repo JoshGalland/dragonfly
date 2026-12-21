@@ -11,7 +11,7 @@ import { can, now, store, toast } from '../lib/store';
 import { safe } from '../lib/resource';
 import { Markdown } from '../components/Markdown';
 import { ProposedChanges } from '../components/proposals/ProposalBits';
-import { Button, EmptyState, ErrorBox, Field, Group, Input, PageHeader, Segmented, Select, Skeleton, TextArea, cx } from '../components/ui';
+import { Button, EmptyState, ErrorBox, Field, Group, Input, PageHeader, Segmented, Select, SelectChip, Skeleton, TextArea, cx } from '../components/ui';
 
 /** Where I may create skills: "" for global (administrators), or project keys I manage. */
 function writableScopes(): { value: string; label: string }[] {
@@ -77,6 +77,8 @@ export function Skills() {
   const [res] = createResource(showArchived, (a) => api.get<{ skills: Skill[]; can_write_global: boolean }>('/skills', { audience: 'all', archived: a === 'archived' ? true : undefined }));
   const data = safe(res);
   const skills = () => (data()?.skills ?? []).filter((s) => (showArchived() === 'archived' ? s.archived : true));
+  const [params, setParams] = useSearchParams<{ project?: string }>();
+  /** One group per project that has skills, by key, then the skills not tied to a project (key ""). Briefs first. */
   const groups = createMemo(() => {
     const out = new Map<string, Skill[]>();
     for (const s of skills()) {
@@ -84,8 +86,19 @@ export function Skills() {
       if (!out.has(k)) out.set(k, []);
       out.get(k)!.push(s);
     }
-    return [...out.entries()].sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)));
+    for (const list of out.values()) list.sort((x, y) => Number(!!y.always_load) - Number(!!x.always_load) || x.name.localeCompare(y.name));
+    return [...out.entries()].sort(([x], [y]) => (x === '' ? 1 : y === '' ? -1 : x.localeCompare(y)));
   });
+  const projectName = (key: string) => (store.projects() ?? []).find((p) => p.key === key)?.name;
+  const groupTitle = (key: string) => (key ? (projectName(key) ? `${projectName(key)} · ${key}` : key) : 'Every project');
+  /** The picker's value for the group of skills not tied to a project. */
+  const SHARED = 'none';
+  const picked = () => params.project ?? '';
+  const shown = () => groups().filter(([k]) => !picked() || (picked() === SHARED ? k === '' : k === picked()));
+  const projectOpts = () => [
+    { value: '', label: 'All skills' },
+    ...groups().map(([k, list]) => ({ value: k || SHARED, label: `${k ? groupTitle(k) : 'Every project (no project)'} (${list.length})` })),
+  ];
   return (
     <div class="animate-page">
       <PageHeader
@@ -112,7 +125,7 @@ export function Skills() {
       </PageHeader>
       <div class="mt-5 flex flex-col gap-6">
         <p class="max-w-2xl px-1 text-[15px] leading-relaxed text-ink-2">
-          Agents load a skill when its description matches the task. Global skills apply to every project; a project skill with the same name replaces
+          Agents load a skill when its description matches the task. Skills are grouped by project. Skills under Every project apply everywhere; a project skill with the same name replaces
           the global one there. A skill is for everyone, or for members with one of its functions (lead, web...); always-load skills are briefs agents read at the
           start of every session. Agents get the skills for them over MCP, and <code class="font-mono text-[13px]">dfly sync</code> writes them into each agent's skill folder.
         </p>
@@ -133,13 +146,29 @@ export function Skills() {
               </Group>
             }
           >
-            <For each={groups()}>
+            <Show when={groups().length > 1 || picked()}>
+              <div class="-mb-2 flex flex-wrap items-center gap-2" data-testid="skill-filters">
+                <SelectChip label="Project" value={picked()} options={projectOpts()} onChange={(v) => setParams({ project: v || undefined })} />
+              </div>
+            </Show>
+            <For each={shown()}>
               {([key, list]) => (
-                <Group title={key ? `${key} skills` : 'Global skills'}>
-                  <For each={list}>{(s) => <SkillRow skill={s} />}</For>
-                </Group>
+                <div data-skill-group={key || 'none'}>
+                  <Group
+                    title={groupTitle(key)}
+                    action={<span class="text-[13px] text-ink-3">{plural(list.length, 'skill')}</span>}
+                    footer={key ? undefined : 'Not tied to one project: agents on every project get these, unless a project has a skill of the same name.'}
+                  >
+                    <For each={list}>{(s) => <SkillRow skill={s} />}</For>
+                  </Group>
+                </div>
               )}
             </For>
+            <Show when={picked() && !shown().length}>
+              <Group>
+                <EmptyState icon={<Sparkles class="size-7" aria-hidden="true" />} title="No skills here" body="Nothing in this group. Pick All skills to see the rest." />
+              </Group>
+            </Show>
           </Show>
         </Show>
       </div>

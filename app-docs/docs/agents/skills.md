@@ -45,7 +45,7 @@ Nothing is deleted. Archiving a skill stops agents getting it (the next `dfly sy
 
 **Overrides.** In a project, a project skill replaces a global skill with the same name. Archive the project skill and the global one applies again. The override goes by name before the audience is looked at: a project skill for leads replaces the global skill of that name for everyone in the project, so members who aren't leads get neither.
 
-Manage skills on the **Skills** page (on phones, from **Projects**), or on a project's **Agents** tab. Both show every skill you can read, whoever it is for, with its audience, whether it is always loaded, and how often agents loaded it in the last 7 and 30 days.
+Manage skills on the **Skills** page (on phones, from **Projects**), or on a project's **Agents** tab. The Skills page groups them by project, with the skills that aren't tied to a project under **Every project**; briefs come first in each group, and the **Project** picker narrows the page to one group. Both show every skill you can read, whoever it is for, with its audience, whether it is always loaded, and how often agents loaded it in the last 7 and 30 days.
 
 ## Functions and audience
 

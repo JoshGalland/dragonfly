@@ -210,3 +210,45 @@ test('skills by function: a manager sets a member\'s functions on the Setup tab,
   expect(problems).toEqual([]);
   await ctx.close();
 });
+
+test('DF-51 skills are grouped by project, with a group for skills not tied to one, and a picker narrows to a group', async ({ browser }) => {
+  const { ctx, page, problems } = await signedIn(browser, TOKEN, PHONE);
+  const stamp = Date.now().toString(36);
+  await page.goto('/');
+  await api(page, 'POST', '/skills', { name: `grp-all-${stamp}`, description: 'For every project', body: 'Body' });
+  await api(page, 'POST', '/skills', { name: `aa-skill-${stamp}`, description: 'A project skill', body: 'Body', project: 'YT' });
+  await api(page, 'POST', '/skills', { name: `zz-brief-${stamp}`, description: 'A project brief', body: 'Body', project: 'YT', always_load: true });
+
+  await page.goto('/skills');
+  const yt = page.locator('[data-skill-group="YT"]');
+  const shared = page.locator('[data-skill-group="none"]');
+  await expect(yt.getByRole('heading', { level: 2 })).toContainText('YT');
+  await expect(shared.getByRole('heading', { level: 2 })).toHaveText('Every project');
+  await expect(shared.getByRole('link', { name: new RegExp(`grp-all-${stamp}`) })).toBeVisible();
+  await expect(shared.getByRole('link', { name: new RegExp(`aa-skill-${stamp}`) })).toHaveCount(0);
+  // The project's group comes first; inside it the brief sits above the ordinary skill despite its name.
+  expect(await page.locator('[data-skill-group]').first().getAttribute('data-skill-group')).not.toBe('none');
+  const names = await yt.getByRole('link').allInnerTexts();
+  expect(names.findIndex((t) => t.includes(`zz-brief-${stamp}`))).toBeLessThan(names.findIndex((t) => t.includes(`aa-skill-${stamp}`)));
+  const n = await yt.getByRole('link').count();
+  await expect(yt.getByText(`${n} skills`, { exact: true })).toBeVisible();
+
+  const picker = page.getByTestId('skill-filters').getByRole('combobox');
+  await picker.selectOption('YT');
+  await expect(page).toHaveURL(/\/skills\?project=YT$/);
+  await expect(shared).toHaveCount(0);
+  await expect(yt.getByRole('link', { name: new RegExp(`aa-skill-${stamp}`) })).toBeVisible();
+  await picker.selectOption('none');
+  await expect(yt).toHaveCount(0);
+  await expect(shared.getByRole('link', { name: new RegExp(`grp-all-${stamp}`) })).toBeVisible();
+  await page.reload();
+  await expect(shared).toBeVisible();
+  await expect(yt).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByTestId('skill-filters').getByRole('combobox').selectOption('');
+  await expect(page).toHaveURL(/\/skills$/);
+  await expect(yt).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/skills-groups-390.png`, animations: 'disabled', fullPage: true });
+  expect(problems).toEqual([]);
+  await ctx.close();
+});
