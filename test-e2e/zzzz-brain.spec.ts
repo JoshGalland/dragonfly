@@ -96,7 +96,7 @@ test('Brain: page tree, Write and Preview, approving an agent lesson and an agen
   await expect(page.getByTestId('entry-status')).toContainText('Approved by brn-boss');
 
   // The agent edits the now-reviewed lesson: it waits as a proposal, and the entry keeps its text.
-  const prop = (await api(admin, 'PATCH', `/brain/entries/${lesson.id}`, { body: 'Builds broke when the toolchain moved. Pin it in the lockfile.', note: 'say how' }, bot)).body;
+  const prop = (await api(admin, 'PATCH', `/brain/entries/${lesson.id}`, { body: 'Builds broke when the toolchain moved. Pin it in the lockfile.', reason: 'say how', expected_revision: 1 }, bot)).body;
   expect(prop.applied).toBe(false);
   await page.reload();
   const card = page.locator(`[data-proposal="${prop.proposal.id}"]`);

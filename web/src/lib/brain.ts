@@ -1,7 +1,8 @@
 // The Brain (DF-55): types for /api/v1/brain and small helpers shared by its pages.
 import { api, enc } from './api';
+import type { KnowledgeEdits } from './knowledge';
 
-export const ENTRY_TYPES = ['page', 'decision', 'lesson', 'finding'] as const;
+export const ENTRY_TYPES = ['page', 'decision', 'lesson', 'finding', 'memory'] as const;
 export type EntryType = (typeof ENTRY_TYPES)[number];
 export const COMPANY = 'company';
 
@@ -10,7 +11,11 @@ export const TYPE_LABEL: Record<EntryType, { one: string; many: string; hint: st
   decision: { one: 'Decision', many: 'Decisions', hint: 'What was decided, by whom, and why' },
   lesson: { one: 'Lesson', many: 'Lessons', hint: 'What went wrong, and what to do now' },
   finding: { one: 'Finding', many: 'Findings', hint: 'Something discovered, and where it came from' },
+  memory: { one: 'Memory', many: 'Memories', hint: 'What one agent keeps for itself on this project' },
 };
+
+/** Types a person can write: a memory is an agent's own. */
+export const WRITTEN_TYPES: readonly EntryType[] = ENTRY_TYPES.filter((t) => t !== 'memory');
 
 /** A starting body for a new entry of each type: headings the type's shape calls for. */
 export const TEMPLATES: Record<EntryType, string> = {
@@ -18,6 +23,7 @@ export const TEMPLATES: Record<EntryType, string> = {
   decision: '## Context\n\n\n## Decision\n\n\n## Why\n\n',
   lesson: '## What happened\n\n\n## Why\n\n\n## Do this now\n\n',
   finding: '## Finding\n\n\n## How we know\n\n',
+  memory: '',
 };
 
 export interface BrainEntry {
@@ -30,12 +36,16 @@ export interface BrainEntry {
   read_when: string;
   source: string;
   tags: string[];
+  /** Member functions it is for; empty means everyone. */
+  audience: string[];
   owner: { user: string | null; function: string | null };
   issues: { key: string; summary: string; status: string }[];
   revision: number;
   reviewed: boolean;
   reviewed_by: string | null;
   reviewed_at: string | null;
+  /** The last revision a reviewer approved, kept when a later edit makes the entry unreviewed. */
+  last_reviewed: { revision: number; by: string | null; at: string | null } | null;
   checked_by: string;
   checked_at: string;
   archived: boolean;
@@ -104,6 +114,7 @@ export interface BrainSpace {
   open_proposals: number;
   can_write: boolean;
   can_review: boolean;
+  knowledge_edits: KnowledgeEdits;
 }
 
 export interface BrainRevision {
@@ -118,7 +129,9 @@ export interface BrainRevision {
   owner: { user: string | null; function: string | null };
   archived: boolean;
   reviewed: boolean;
-  note: string;
+  reason: string;
+  issue: string | null;
+  reverted_from: number | null;
   edited_by: string;
   edited_at: string;
   proposal: { id: number; proposed_by: string | null } | null;
@@ -160,5 +173,6 @@ export const brain = {
   reject: (proposal: number, reason: string) => api.post<BrainEntryDetail>(`/brain/proposals/${proposal}/reject`, { reason }),
   withdraw: (proposal: number) => api.post<BrainEntryDetail>(`/brain/proposals/${proposal}/withdraw`, {}),
   proposals: (space?: string) => api.get<{ proposals: BrainProposal[] }>('/brain/proposals', { space }),
-  search: (q: string, space?: string) => api.get<{ query: string; results: BrainHit[]; counts: Partial<Record<SearchKind, number>> }>('/brain/search', { q, space, limit: 40 }),
+  search: (q: string, space?: string, only: { tag?: string; function?: string } = {}) =>
+    api.get<{ query: string; results: BrainHit[]; counts: Partial<Record<SearchKind, number>> }>('/brain/search', { q, space, ...only, limit: 40 }),
 };

@@ -1,25 +1,36 @@
 // Skills: instructions agents load when a task matches the description. Global skills (administrators) and project
-// skills (that project's managers); `dfly sync` writes them into each agent's skill folder. A skill is for everyone or
+// skills (that project's managers, and its developers where edits are direct); `dfly sync` writes them into each agent's skill folder. A skill is for everyone or
 // for some functions (lead, web...); always-load skills (briefs) are read at session start. This page shows every skill
 // you can read, whoever it is for.
 import { For, Show, createMemo, createResource, createSignal } from 'solid-js';
 import { A, useNavigate, useParams, useSearchParams } from '@solidjs/router';
-import { Archive, ArchiveRestore, ChevronLeft, ChevronRight, FileText, History, Pencil, Plus, Sparkles } from 'lucide-solid';
+import { Archive, ArchiveRestore, ChevronLeft, ChevronRight, FileText, Pencil, Plus, Sparkles } from 'lucide-solid';
 import { ApiError, FUNCTION_NAME, SKILL_NAME, api, enc, type Skill, type SkillRevision } from '../lib/api';
+import { brain } from '../lib/brain';
 import { ago, dateTime, plural } from '../lib/format';
 import { can, now, store, toast } from '../lib/store';
 import { safe } from '../lib/resource';
 import { Markdown } from '../components/Markdown';
+import { RevisionHistory, TagField } from '../components/knowledge/KnowledgeBits';
 import { ProposedChanges } from '../components/proposals/ProposalBits';
 import { Button, EmptyState, ErrorBox, Field, Group, Input, PageHeader, Segmented, Select, SelectChip, Skeleton, TextArea, cx } from '../components/ui';
 
-/** Where I may create skills: "" for global (administrators), or project keys I manage. */
-function writableScopes(): { value: string; label: string }[] {
+/**
+ * Where I may create skills: "" for global (administrators), or project keys I manage, plus those whose edits are direct
+ * where I am a developer (from the Brain's overview).
+ */
+function writableScopes(direct: string[] = []): { value: string; label: string }[] {
   const me = store.me();
   const out: { value: string; label: string }[] = [];
   if (me?.is_admin && me.scopes.includes('admin') && me.scopes.includes('write')) out.push({ value: '', label: 'Global (every project)' });
-  for (const p of store.projects() ?? []) if (can(p.key, 'manager')) out.push({ value: p.key, label: `${p.key} · ${p.name}` });
+  for (const p of store.projects() ?? []) if (can(p.key, 'manager') || (direct.includes(p.key) && can(p.key, 'developer'))) out.push({ value: p.key, label: `${p.key} · ${p.name}` });
   return out;
+}
+
+/** Projects whose developers edit skills directly. */
+function directProjects() {
+  const [res] = createResource(() => brain.overview().then((o) => o.spaces.filter((s) => s.knowledge_edits === 'direct').map((s) => s.space)));
+  return safe(res);
 }
 
 const errText = (e: unknown) => (e instanceof ApiError ? `${e.message}${e.hint ? `. ${e.hint}` : ''}` : e instanceof Error ? e.message : String(e));
@@ -54,7 +65,10 @@ function SkillRow(props: { skill: Skill }) {
             <span class="rounded-full bg-fill px-2 py-0.5 text-xs text-ink-3">Archived</span>
           </Show>
         </span>
-        <span class="block truncate text-sm text-ink-3">{props.skill.description}</span>
+        <span class="block truncate text-sm text-ink-3">
+          {props.skill.description}
+          <For each={props.skill.tags ?? []}>{(t) => <span> #{t}</span>}</For>
+        </span>
       </span>
       <SkillAudience audience={props.skill.audience ?? []} alwaysLoad={!!props.skill.always_load} class="hidden sm:flex" />
       <span class="hidden w-44 shrink-0 text-right text-xs text-ink-3 sm:block">
@@ -76,8 +90,15 @@ export function Skills() {
   const [showArchived, setShowArchived] = createSignal<'active' | 'archived'>('active');
   const [res] = createResource(showArchived, (a) => api.get<{ skills: Skill[]; can_write_global: boolean }>('/skills', { audience: 'all', archived: a === 'archived' ? true : undefined }));
   const data = safe(res);
-  const skills = () => (data()?.skills ?? []).filter((s) => (showArchived() === 'archived' ? s.archived : true));
-  const [params, setParams] = useSearchParams<{ project?: string }>();
+  const [params, setParams] = useSearchParams<{ project?: string; tag?: string; for?: string }>();
+  const direct = directProjects();
+  const inView = () => (data()?.skills ?? []).filter((s) => (showArchived() === 'archived' ? s.archived : true));
+  const skills = () => inView().filter((s) => (!params.tag || s.tags?.includes(params.tag)) && (!params.for || !s.audience?.length || s.audience.includes(params.for)));
+  const filterOpts = (any: string, cur: string | undefined, all: string[], label: (v: string) => string) => [
+    { value: '', label: any }, ...[...new Set([...(cur ? [cur] : []), ...all])].sort().map((v) => ({ value: v, label: label(v) })),
+  ];
+  const tagOpts = () => filterOpts('Any tag', params.tag, inView().flatMap((s) => s.tags ?? []), (t) => `#${t}`);
+  const fnOpts = () => filterOpts('Any function', params.for, inView().flatMap((s) => s.audience ?? []), (f) => `For ${f}`);
   /** One group per project that has skills, by key, then the skills not tied to a project (key ""). Briefs first. */
   const groups = createMemo(() => {
     const out = new Map<string, Skill[]>();
@@ -105,7 +126,7 @@ export function Skills() {
         title="Skills"
         subtitle={data() ? plural(skills().length, showArchived() === 'archived' ? 'archived skill' : 'skill') : ' '}
         actions={
-          <Show when={writableScopes().length}>
+          <Show when={writableScopes(direct()).length}>
             <A href="/skills/new" class="inline-flex h-9 items-center gap-1.5 rounded-full bg-accent px-3.5 text-[15px] font-medium text-on-accent hover:bg-accent-hover">
               <Plus class="size-4" aria-hidden="true" /> New skill
             </A>
@@ -134,23 +155,31 @@ export function Skills() {
         </Show>
         <ProposedChanges />
         <Show when={data()} fallback={<Show when={!data.error}><Skeleton rows={3} /></Show>}>
+          <Show when={groups().length > 1 || picked() || tagOpts().length > 1 || fnOpts().length > 1}>
+            <div class="-mb-2 flex flex-wrap items-center gap-2" data-testid="skill-filters">
+              <Show when={groups().length > 1 || picked()}>
+                <SelectChip label="Project" value={picked()} options={projectOpts()} onChange={(v) => setParams({ project: v || undefined })} />
+              </Show>
+              <Show when={tagOpts().length > 1}>
+                <SelectChip label="Tag" value={params.tag ?? ''} options={tagOpts()} onChange={(v) => setParams({ tag: v || undefined })} />
+              </Show>
+              <Show when={fnOpts().length > 1}>
+                <SelectChip label="For" value={params.for ?? ''} options={fnOpts()} onChange={(v) => setParams({ for: v || undefined })} />
+              </Show>
+            </div>
+          </Show>
           <Show
             when={skills().length}
             fallback={
               <Group>
                 <EmptyState
                   icon={<Sparkles class="size-7" aria-hidden="true" />}
-                  title={showArchived() === 'archived' ? 'No archived skills' : 'No skills yet'}
-                  body={writableScopes().length ? 'Write down how your agents should do a recurring task, once, for every agent.' : 'Administrators and project managers can add skills.'}
+                  title={params.tag || params.for ? 'No skills match' : showArchived() === 'archived' ? 'No archived skills' : 'No skills yet'}
+                  body={params.tag || params.for ? 'Take a filter off to see more.' : writableScopes(direct()).length ? 'Write down how your agents should do a recurring task, once, for every agent.' : 'Administrators and project managers can add skills.'}
                 />
               </Group>
             }
           >
-            <Show when={groups().length > 1 || picked()}>
-              <div class="-mb-2 flex flex-wrap items-center gap-2" data-testid="skill-filters">
-                <SelectChip label="Project" value={picked()} options={projectOpts()} onChange={(v) => setParams({ project: v || undefined })} />
-              </div>
-            </Show>
             <For each={shown()}>
               {([key, list]) => (
                 <div data-skill-group={key || 'none'}>
@@ -177,13 +206,15 @@ export function Skills() {
 }
 
 /** Create or edit form. */
-function SkillForm(props: { skill?: Skill; project?: string; onSaved: (s: Skill) => void; onCancel: () => void }) {
-  const scopes = writableScopes();
+function SkillForm(props: { skill?: Skill; project?: string; direct?: string[]; onSaved: (s: Skill) => void; onCancel: () => void }) {
+  const scopes = writableScopes(props.direct);
   const [name, setName] = createSignal(props.skill?.name ?? '');
   const [scope, setScope] = createSignal(props.skill ? (props.skill.project ?? '') : scopes.some((s) => s.value === props.project) ? props.project! : (scopes[0]?.value ?? ''));
   const [description, setDescription] = createSignal(props.skill?.description ?? '');
   const [body, setBody] = createSignal(props.skill?.body ?? '');
   const [audience, setAudience] = createSignal((props.skill?.audience ?? []).join(', '));
+  const [tags, setTags] = createSignal((props.skill?.tags ?? []).join(', '));
+  const [reason, setReason] = createSignal('');
   const [alwaysLoad, setAlwaysLoad] = createSignal(!!props.skill?.always_load);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
@@ -198,8 +229,8 @@ function SkillForm(props: { skill?: Skill; project?: string; onSaved: (s: Skill)
     setError(null);
     try {
       const s = props.skill
-        ? await api.patch<Skill>(`/skills/${props.skill.id}`, { description: description().trim(), body: body(), audience: splitFunctions(audience()), always_load: alwaysLoad(), expected_revision: props.skill.revision })
-        : await api.post<Skill>('/skills', { name: name().trim(), description: description().trim(), body: body(), project: scope() || undefined, audience: splitFunctions(audience()), always_load: alwaysLoad() });
+        ? await api.patch<Skill>(`/skills/${props.skill.id}`, { description: description().trim(), body: body(), audience: splitFunctions(audience()), always_load: alwaysLoad(), tags: splitFunctions(tags()), reason: reason().trim() || undefined, expected_revision: props.skill.revision })
+        : await api.post<Skill>('/skills', { name: name().trim(), description: description().trim(), body: body(), project: scope() || undefined, audience: splitFunctions(audience()), always_load: alwaysLoad(), tags: splitFunctions(tags()) });
       toast(props.skill ? `Saved ${s.name} (revision ${s.revision})` : `Created ${s.name}`);
       props.onSaved(s);
     } catch (err) {
@@ -238,9 +269,15 @@ function SkillForm(props: { skill?: Skill; project?: string; onSaved: (s: Skill)
           </span>
         </label>
       </div>
+      <TagField id="sk-tags" value={tags()} onInput={setTags} />
       <Field label="Instructions (Markdown)" id="sk-body">
         <TextArea id="sk-body" value={body()} onInput={(e) => setBody(e.currentTarget.value)} class="min-h-72 font-mono text-[14px]" placeholder={'# Release checklist\n\n1. ...'} />
       </Field>
+      <Show when={props.skill}>
+        <Field label="Why" id="sk-reason" hint="What changed and why, kept with the revision">
+          <Input id="sk-reason" value={reason()} onInput={(e) => setReason(e.currentTarget.value)} maxLength={1000} autocomplete="off" />
+        </Field>
+      </Show>
       <div class="flex justify-end gap-2">
         <Button onClick={() => props.onCancel()}>Cancel</Button>
         <Button type="submit" variant="primary" busy={busy()} disabled={!description().trim() || !!audienceError() || (!props.skill && (!name() || !!nameError() || !scopes.length))}>
@@ -254,6 +291,7 @@ function SkillForm(props: { skill?: Skill; project?: string; onSaved: (s: Skill)
 export function SkillNew() {
   const [sp] = useSearchParams<{ project?: string }>();
   const navigate = useNavigate();
+  const direct = directProjects();
   return (
     <div class="animate-page">
       <PageHeader
@@ -265,9 +303,9 @@ export function SkillNew() {
         title="New skill"
       />
       <div class="mt-5 max-w-3xl">
-        <Show when={store.me() && store.projects()} fallback={<Skeleton rows={3} />}>
-          <Show when={writableScopes().length} fallback={<ErrorBox error={new Error('Only administrators and project managers can add skills.')} />}>
-            <SkillForm project={sp.project} onSaved={(s) => navigate(`/skills/${s.id}`, { replace: true })} onCancel={() => history.back()} />
+        <Show when={store.me() && store.projects() && (direct() || direct.error)} fallback={<Skeleton rows={3} />}>
+          <Show when={writableScopes(direct()).length} fallback={<ErrorBox error={new Error('Only administrators and project managers can add skills, and developers where the project takes direct edits.')} />}>
+            <SkillForm project={sp.project} direct={direct()} onSaved={(s) => navigate(`/skills/${s.id}`, { replace: true })} onCancel={() => history.back()} />
           </Show>
         </Show>
       </div>
@@ -374,6 +412,11 @@ export function SkillView() {
                     {s().always_load ? ' Read in full at the start of every session.' : ' Loaded when its description matches the task.'}
                   </span>
                 </div>
+                <Show when={s().tags?.length}>
+                  <p class="flex flex-wrap gap-1 px-4 pb-3" aria-label="Tags">
+                    <For each={s().tags}>{(t) => <A href={`/skills?tag=${enc(t)}`} class="rounded-full bg-fill px-2 py-0.5 text-xs text-ink-2 hover:bg-fill-strong">#{t}</A>}</For>
+                  </p>
+                </Show>
                 <Show when={s().usage}>
                   {(u) => (
                     <p class="px-4 pb-3 text-sm text-ink-3">
@@ -393,41 +436,34 @@ export function SkillView() {
                   <For each={s().files}>{(f) => <SkillFileRow skill={s()} path={f.path} size={f.size} />}</For>
                 </Group>
               </Show>
-              <Group
-                title="History"
-                action={
-                  <Button size="sm" variant="plain" icon={<History class="size-4" aria-hidden="true" />} onClick={() => setShowHistory(!showHistory())}>
-                    {showHistory() ? 'Hide' : `Show ${plural(s().revision, 'revision')}`}
-                  </Button>
-                }
-              >
-                <Show when={showHistory()} fallback={<p class="px-4 py-3 text-sm text-ink-3">Created by {s().created_by} on {dateTime(s().created_at)}. Every revision is kept.</p>}>
-                  <Show when={revisions()} fallback={<p class="px-4 py-3 text-sm text-ink-3">Loading…</p>}>
-                    <For each={revisions()!.revisions}>
-                      {(r) => (
-                        <details class="px-4 py-2.5">
-                          <summary class={cx('cursor-pointer text-[15px]', r.archived && 'text-ink-3')}>
-                            Revision {r.revision} · {r.edited_by} · {dateTime(r.edited_at)}
-                            {r.archived ? ' · archived' : ''}
-                            {r.always_load ? ' · always load' : ''}
-                            {r.audience?.length ? ` · for ${r.audience.join(', ')}` : ''}
-                            {r.files?.length ? ` · ${plural(r.files.length, 'file')}` : ''}
-                            <Show when={r.proposal}>
-                              {' · '}
-                              <A href={`/skills/proposals/${r.proposal!.id}`} class="text-accent-text hover:underline">
-                                from proposal #{r.proposal!.id}
-                                {r.proposal!.proposed_by ? ` by ${r.proposal!.proposed_by}` : ''}
-                              </A>
-                            </Show>
-                          </summary>
-                          <p class="mt-2 text-sm text-ink-2">{r.description}</p>
-                          <pre class="mt-2 max-h-80 overflow-auto rounded-xl bg-fill p-3 text-[13px] whitespace-pre-wrap">{r.body}</pre>
-                        </details>
-                      )}
-                    </For>
-                  </Show>
-                </Show>
-              </Group>
+              <RevisionHistory
+                kind="skill"
+                id={s().id}
+                title={s().name}
+                current={s().revision}
+                revisions={revisions()?.revisions.map((r) => ({
+                  ...r,
+                  extra: (
+                    <>
+                      {r.always_load ? ' · always load' : ''}
+                      {r.audience?.length ? ` · for ${r.audience.join(', ')}` : ''}
+                      {r.files?.length ? ` · ${plural(r.files.length, 'file')}` : ''}
+                      <Show when={r.proposal}>
+                        {' · '}
+                        <A href={`/skills/proposals/${r.proposal!.id}`} class="text-accent-text hover:underline">
+                          from proposal #{r.proposal!.id}
+                          {r.proposal!.proposed_by ? ` by ${r.proposal!.proposed_by}` : ''}
+                        </A>
+                      </Show>
+                    </>
+                  ),
+                }))}
+                open={showHistory()}
+                onToggle={() => setShowHistory(!showHistory())}
+                created={`Created by ${s().created_by} on ${dateTime(s().created_at)}. Every revision is kept.`}
+                canRevert={s().can_edit}
+                onReverted={() => void refetch()}
+              />
             </Show>
           )}
         </Show>

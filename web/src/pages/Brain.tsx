@@ -4,25 +4,29 @@
 import { For, Match, Show, Switch, createMemo, createResource, createSignal, onCleanup, type JSX } from 'solid-js';
 import { A, useNavigate, useParams, useSearchParams } from '@solidjs/router';
 import {
-  Archive, ArchiveRestore, BadgeCheck, Brain as BrainIcon, ChevronLeft, ChevronRight, CircleDashed, FileText, Folder, Handshake, History, Lightbulb, Pencil, Plus, Scale, Search,
+  Archive, ArchiveRestore, BadgeCheck, Brain as BrainIcon, ChevronLeft, ChevronRight, CircleDashed, FileText, Folder, GitCompareArrows, Handshake, NotebookPen, Lightbulb, Pencil, Plus, Scale, Search,
   Sparkles, Telescope, X,
 } from 'lucide-solid';
 import { ApiError, api, enc, type Project, type Skill } from '../lib/api';
 import {
-  COMPANY, ENTRY_TYPES, KIND_LABEL, TEMPLATES, TYPE_LABEL, brain, spaceLabel, type BrainEntry, type BrainEntryDetail, type BrainHit, type BrainProposal, type BrainSpace, type EntryType,
+  COMPANY, ENTRY_TYPES, KIND_LABEL, TEMPLATES, TYPE_LABEL, WRITTEN_TYPES, brain, spaceLabel, type BrainEntry, type BrainEntryDetail, type BrainHit, type BrainProposal, type BrainSpace, type EntryType,
 } from '../lib/brain';
 import { ago, dateTime, plural } from '../lib/format';
-import { now, store, toast } from '../lib/store';
+import { can, now, store, toast } from '../lib/store';
 import { safe } from '../lib/resource';
 import { Markdown } from '../components/Markdown';
 import { MarkdownEditor } from '../components/MarkdownEditor';
 import { Highlighted } from '../components/Highlight';
 import { DiffFile } from '../components/git/GitBits';
+import { Changes, EditsSetting, RevisionHistory, TagField } from '../components/knowledge/KnowledgeBits';
+import { SkillAudience } from './Skills';
+import { knowledge } from '../lib/knowledge';
 import { Button, EmptyState, ErrorBox, Field, Group, Input, PageHeader, Segmented, Select, SelectChip, Skeleton, TextArea, cx } from '../components/ui';
 
-type Section = 'pages' | 'decisions' | 'lessons' | 'findings' | 'skills' | 'agreement' | 'review';
-const TYPE_OF: Partial<Record<Section, EntryType>> = { pages: 'page', decisions: 'decision', lessons: 'lesson', findings: 'finding' };
-const SECTION_OF: Record<EntryType, Section> = { page: 'pages', decision: 'decisions', lesson: 'lessons', finding: 'findings' };
+const SECTIONS = ['pages', 'decisions', 'lessons', 'findings', 'memories', 'skills', 'agreement', 'changes', 'review'] as const;
+type Section = (typeof SECTIONS)[number];
+const TYPE_OF: Partial<Record<Section, EntryType>> = { pages: 'page', decisions: 'decision', lessons: 'lesson', findings: 'finding', memories: 'memory' };
+const SECTION_OF: Record<EntryType, Section> = { page: 'pages', decision: 'decisions', lesson: 'lessons', finding: 'findings', memory: 'memories' };
 const errText = (e: unknown) => (e instanceof ApiError ? `${e.message}${e.hint ? `. ${e.hint}` : ''}` : e instanceof Error ? e.message : String(e));
 
 const TYPE_ICON: Record<EntryType, (p: { class?: string }) => JSX.Element> = {
@@ -30,6 +34,7 @@ const TYPE_ICON: Record<EntryType, (p: { class?: string }) => JSX.Element> = {
   decision: (p) => <Scale class={p.class} aria-hidden="true" />,
   lesson: (p) => <Lightbulb class={p.class} aria-hidden="true" />,
   finding: (p) => <Telescope class={p.class} aria-hidden="true" />,
+  memory: (p) => <NotebookPen class={p.class} aria-hidden="true" />,
 };
 
 /** Reviewed (approved by a reviewer) or not yet. */
@@ -65,7 +70,7 @@ function EntryRow(props: { entry: BrainEntry; indent?: number; showSpace?: boole
       <span class="min-w-0 flex-1">
         <span class="flex items-center gap-2">
           <span class="truncate text-[15px] font-medium">{e().title}</span>
-          <Show when={!e().reviewed}>
+          <Show when={!e().reviewed && e().type !== 'memory'}>
             <ReviewBadge reviewed={false} />
           </Show>
           <Show when={e().open_proposals}>
@@ -172,13 +177,36 @@ const trustHint: Record<BrainHit['trust'], string> = {
 };
 
 export function Brain() {
-  const [params, setParams] = useSearchParams<{ space?: string; section?: string; q?: string }>();
+  const [params, setParams] = useSearchParams<{ space?: string; section?: string; q?: string; tag?: string; for?: string; by?: string; kind?: string; all?: string }>();
   const [ovRes, { refetch: refetchOv }] = createResource(() => brain.overview());
   const ov = safe(ovRes);
   const space = () => params.space || COMPANY;
   const here = createMemo<BrainSpace | undefined>(() => ov()?.spaces.find((s) => s.space.toLowerCase() === space().toLowerCase()));
-  const section = (): Section => (['pages', 'decisions', 'lessons', 'findings', 'skills', 'agreement', 'review'].includes(params.section ?? '') ? (params.section as Section) : 'pages');
+  const section = (): Section => (SECTIONS.includes(params.section as Section) ? (params.section as Section) : 'pages');
   const type = () => TYPE_OF[section()];
+  // Filters shared by the lists and the search: a tag, and who it is for (a member function).
+  const [tagRes] = createResource(space, (s) => knowledge.tags(s));
+  const tags = safe(tagRes);
+  const withCurrent = (cur: string | undefined, all: string[]) => (cur && !all.includes(cur) ? [cur, ...all] : all);
+  const tagOpts = () => [{ value: '', label: 'Any tag' }, ...withCurrent(params.tag, (tags()?.tags ?? []).filter((t) => t.entries + t.skills > 0).map((t) => t.tag)).map((t) => ({ value: t, label: `#${t}` }))];
+  const [fnRes] = createResource(
+    () => (space() === COMPANY ? null : space()),
+    async (s) => [...new Set((await api.get<Project>(`/projects/${enc(s)}`)).members.flatMap((m) => m.functions ?? []))].sort(),
+  );
+  const fns = safe(fnRes);
+  const fnOpts = () => [{ value: '', label: 'Any function' }, ...withCurrent(params.for, fns() ?? []).map((f) => ({ value: f, label: `For ${f}` }))];
+  const Filters = () => (
+    <Show when={tagOpts().length > 1 || fnOpts().length > 1}>
+      <div class="-mb-2 flex flex-wrap items-center gap-2" data-testid="brain-filters">
+        <Show when={tagOpts().length > 1}>
+          <SelectChip label="Tag" value={params.tag ?? ''} options={tagOpts()} onChange={(v) => setParams({ tag: v || undefined })} />
+        </Show>
+        <Show when={fnOpts().length > 1}>
+          <SelectChip label="For" value={params.for ?? ''} options={fnOpts()} onChange={(v) => setParams({ for: v || undefined })} />
+        </Show>
+      </div>
+    </Show>
+  );
 
   // Search box: debounced into the URL, like the ticket list.
   const [text, setText] = createSignal(params.q ?? '');
@@ -191,14 +219,14 @@ export function Brain() {
   onCleanup(() => clearTimeout(timer));
   const [searchAll, setSearchAll] = createSignal(true);
   const [hitsRes] = createResource(
-    () => (params.q ? { q: params.q, space: searchAll() ? undefined : space() } : null),
-    (k) => brain.search(k.q, k.space),
+    () => (params.q ? { q: params.q, space: searchAll() ? undefined : space(), tag: params.tag, function: params.for } : null),
+    (k) => brain.search(k.q, k.space, { tag: k.tag, function: k.function }),
   );
   const hits = safe(hitsRes);
 
   const [listRes] = createResource(
-    () => (type() && !params.q ? { space: space(), type: type()! } : null),
-    (k) => brain.list({ space: k.space, type: k.type, limit: 500 }),
+    () => (type() && !params.q ? { space: space(), type: type()!, tag: params.tag, function: params.for } : null),
+    (k) => brain.list({ ...k, limit: 500 }),
   );
   const list = safe(listRes);
   const tree = createMemo(() => (section() === 'pages' ? pageTree(list()?.entries ?? []) : null));
@@ -212,13 +240,13 @@ export function Brain() {
     return undefined;
   };
   const sections = createMemo(() => {
-    const out: { value: Section; label: string }[] = ENTRY_TYPES.map((t) => ({ value: SECTION_OF[t], label: TYPE_LABEL[t].many }));
-    out.push({ value: 'skills', label: 'Skills' }, { value: 'agreement', label: space() === COMPANY ? 'Agreements' : 'Agreement' });
+    const out: { value: Section; label: string }[] = ENTRY_TYPES.filter((t) => t !== 'memory' || space() !== COMPANY).map((t) => ({ value: SECTION_OF[t], label: TYPE_LABEL[t].many }));
+    out.push({ value: 'changes', label: 'Changes' }, { value: 'skills', label: 'Skills' }, { value: 'agreement', label: space() === COMPANY ? 'Agreements' : 'Agreement' });
     if (here()?.can_review || (sectionCount('review') ?? 0) > 0) out.push({ value: 'review', label: 'Needs review' });
     return out;
   });
   const spaceOpts = () => (ov()?.spaces ?? []).map((s) => ({ value: s.space, label: spaceLabel(s.space, s.name) }));
-  const newHref = () => `/brain/new?space=${enc(space())}&type=${type() ?? 'page'}`;
+  const newHref = () => `/brain/new?space=${enc(space())}&type=${type() && type() !== 'memory' ? type() : 'page'}`;
 
   return (
     <div class="animate-page">
@@ -300,6 +328,7 @@ export function Brain() {
                   <X class="size-4" aria-hidden="true" /> Clear search
                 </button>
               </div>
+              <Filters />
               <Show when={hits.error}>
                 <ErrorBox error={hits.error} />
               </Show>
@@ -323,6 +352,7 @@ export function Brain() {
           <Switch>
             <Match when={type()}>
               <p class="max-w-2xl px-1 text-[15px] leading-relaxed text-ink-2">{intro(type()!, space())}</p>
+              <Filters />
               <Show when={list.error}>
                 <ErrorBox error={list.error} />
               </Show>
@@ -334,10 +364,10 @@ export function Brain() {
                       <Group>
                         <EmptyState
                           icon={TYPE_ICON[type()!]({ class: 'size-7' })}
-                          title={`No ${TYPE_LABEL[type()!].many.toLowerCase()} yet`}
-                          body={here()?.can_write ? TYPE_LABEL[type()!].hint + '. People write them here; agents save them with brain_save.' : 'Members with the developer role save entries here; agents save them with brain_save.'}
+                          title={params.tag || params.for ? 'Nothing here matches' : `No ${TYPE_LABEL[type()!].many.toLowerCase()} yet`}
+                          body={params.tag || params.for ? 'Take a filter off to see more.' : type() === 'memory' ? 'An agent saves what it wants to remember with brain_save, and gets it back at its next check_in.' : here()?.can_write ? TYPE_LABEL[type()!].hint + '. People write them here; agents save them with brain_save.' : 'Members with the developer role save entries here; agents save them with brain_save.'}
                           action={
-                            <Show when={here()?.can_write}>
+                            <Show when={here()?.can_write && type() !== 'memory' && !params.tag && !params.for}>
                               <A href={newHref()} class="inline-flex h-9 items-center gap-1.5 rounded-full bg-accent px-3.5 text-[15px] font-medium text-on-accent hover:bg-accent-hover">
                                 <Plus class="size-4" aria-hidden="true" /> New {TYPE_LABEL[type()!].one.toLowerCase()}
                               </A>
@@ -348,7 +378,7 @@ export function Brain() {
                     </Show>
                   }
                 >
-                  <Show when={section() === 'pages'} fallback={<Group title={TYPE_LABEL[type()!].many}><For each={list()!.entries}>{(e) => <EntryRow entry={e} />}</For></Group>}>
+                  <Show when={section() === 'pages'} fallback={<Show when={type() === 'memory'} fallback={<Group title={TYPE_LABEL[type()!].many}><For each={list()!.entries}>{(e) => <EntryRow entry={e} />}</For></Group>}><MemoryGroups entries={list()!.entries} /></Show>}>
                     <Group title="Page tree" action={<span class="text-[13px] text-ink-3">{plural(list()!.entries.length, 'page')}</span>}>
                       <TreeRows node={tree()!} depth={0} />
                     </Group>
@@ -377,6 +407,16 @@ export function Brain() {
                 </Show>
               </Show>
             </Match>
+            <Match when={section() === 'changes'}>
+              <Changes
+                space={space()}
+                filters={{ by: params.by, kind: params.kind, tag: params.tag, all: params.all }}
+                onFilter={(f) => setParams(f)}
+                canRevert={(c) => (c.kind === 'entry' ? !!ov()?.spaces.find((s) => s.space === c.space)?.can_write : canEditSkills(c.space, ov()?.spaces.find((s) => s.space === c.space)))}
+                setting={<Show when={here()}>{(h) => <EditsSetting space={h().space} value={h().knowledge_edits} canSet={h().can_review} onChange={() => void refetchOv()} />}</Show>}
+                onReverted={() => void refetchOv()}
+              />
+            </Match>
             <Match when={section() === 'skills'}>
               <SpaceSkills space={space()} />
             </Match>
@@ -393,6 +433,30 @@ export function Brain() {
   );
 }
 
+/** Whether I may write skills in a space (a skill for some functions may still refuse: the server says why). */
+function canEditSkills(space: string, s: BrainSpace | undefined) {
+  if (space === COMPANY) return !!s?.can_review;
+  return can(space, 'manager') || (s?.knowledge_edits === 'direct' && can(space, 'developer'));
+}
+
+/** Memories by the agent they belong to. */
+function MemoryGroups(props: { entries: BrainEntry[] }) {
+  const groups = createMemo(() => {
+    const out = new Map<string, BrainEntry[]>();
+    for (const e of props.entries) out.set(e.owner.user ?? '?', [...(out.get(e.owner.user ?? '?') ?? []), e]);
+    return [...out].sort(([a], [b]) => a.localeCompare(b));
+  });
+  return (
+    <For each={groups()}>
+      {([who, list]) => (
+        <Group title={who} action={<span class="text-[13px] text-ink-3">{plural(list.length, 'memory', 'memories')}</span>}>
+          <For each={list}>{(e) => <EntryRow entry={e} />}</For>
+        </Group>
+      )}
+    </For>
+  );
+}
+
 function intro(t: EntryType, space: string) {
   const where = space === COMPANY ? 'everywhere' : `in ${space}`;
   return {
@@ -400,6 +464,7 @@ function intro(t: EntryType, space: string) {
     decision: `What was decided ${where}, by whom and why, with the ticket or ask it came from.`,
     lesson: `What went wrong ${where} and what to do now. A lesson is done when it has been turned into a skill, a page, a working-agreement line or a test.`,
     finding: `What was discovered ${where}: facts about the outside world, research, quirks, each with where it came from.`,
+    memory: `What each agent keeps for itself in ${space}: it gets its own back at every check-in, and nobody else is handed them. Everyone on the project can read them; only the agent, or a person who manages the project, changes one.`,
   }[t];
 }
 
@@ -523,7 +588,7 @@ function ReviewQueue(props: { space: string; onChange: () => void }) {
   return (
     <>
       <p class="max-w-2xl px-1 text-[15px] leading-relaxed text-ink-2">
-        Entries saved by agents (and by people who don't review this space) start unreviewed; an edit to a reviewed entry waits here as a proposal. {props.space === COMPANY ? 'Administrators' : 'Project managers'} approve them.
+        Entries saved or edited by agents (and by people who don't review this space) are unreviewed. Agents can use them meanwhile; {props.space === COMPANY ? 'administrators' : 'project managers'} approve them here, along with any proposed edits.
       </p>
       <Show when={entries.error || proposals.error}>
         <ErrorBox error={entries.error ?? proposals.error} />
@@ -568,7 +633,7 @@ function ReviewQueue(props: { space: string; onChange: () => void }) {
 }
 
 const FIELD_LABEL: Record<string, string> = {
-  title: 'title', body: 'text', folder: 'folder', read_when: 'read when', source: 'source', tags: 'tags', issues: 'tickets', owner_user: 'owner', owner_function: 'owner', archived: 'archive',
+  title: 'title', body: 'text', folder: 'folder', read_when: 'read when', source: 'source', tags: 'tags', audience: 'who it is for', issues: 'tickets', owner_user: 'owner', owner_function: 'owner', archived: 'archive',
 };
 const changedList = (p: BrainProposal) => [...new Set([...Object.keys(p.changes), ...(p.body ? ['body'] : [])].map((k) => FIELD_LABEL[k] ?? k))].join(', ');
 
@@ -587,6 +652,9 @@ export function BrainEntryView() {
   );
   const revisions = safe(revRes);
   const me = () => store.me()?.username;
+  const [compareFrom, setCompareFrom] = createSignal<number | null>(null);
+  /** Edited since a reviewer last approved it: which revision that was. */
+  const reviewedBefore = () => (entry() && !entry()!.reviewed ? entry()!.last_reviewed : null);
 
   const act = async (fn: () => Promise<unknown>, done: string) => {
     setBusy(true);
@@ -661,14 +729,31 @@ export function BrainEntryView() {
               }
             >
               <div class="flex flex-wrap items-center gap-2" data-testid="entry-status">
-                <ReviewBadge reviewed={e().reviewed} />
+                <Show when={e().type !== 'memory'} fallback={<span class="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent-text">{e().owner.user}'s memory</span>}>
+                  <ReviewBadge reviewed={e().reviewed} />
+                </Show>
                 <Show when={e().archived}>
                   <span class="rounded-full bg-fill px-2 py-0.5 text-xs text-ink-3">Archived</span>
                 </Show>
                 <span class="text-sm text-ink-3">
                   {e().reviewed && e().reviewed_by ? `Approved by ${e().reviewed_by} ${ago(e().reviewed_at!, now())}. ` : ''}
-                  {!e().reviewed ? `Saved by ${e().created_by}; agents can use it, and a ${e().space === COMPANY ? 'administrator' : 'project manager'} approves it.` : ''}
+                  {e().type === 'memory' ? 'Only that agent, or a person who manages the project, changes it. It comes back at its every check-in.' : reviewedBefore() ? `Changed since ${reviewedBefore()!.by ?? 'a reviewer'} approved revision ${reviewedBefore()!.revision}.` : !e().reviewed ? `Saved by ${e().created_by}; agents can use it, and a ${e().space === COMPANY ? 'administrator' : 'project manager'} approves it.` : ''}
                 </span>
+                <Show when={reviewedBefore()}>
+                  <Button
+                    size="sm"
+                    variant="plain"
+                    icon={<GitCompareArrows class="size-4" aria-hidden="true" />}
+                    onClick={() => {
+                      setShowHistory(true);
+                      setCompareFrom(null);
+                      setCompareFrom(reviewedBefore()!.revision);
+                      requestAnimationFrame(() => document.getElementById('history')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+                    }}
+                  >
+                    See what changed
+                  </Button>
+                </Show>
               </div>
               <Show when={e().archived}>
                 <p class="rounded-2xl bg-fill px-4 py-3 text-[15px] text-ink-2">Archived: it no longer shows in lists or search. Nothing is deleted; it can be restored.</p>
@@ -679,6 +764,11 @@ export function BrainEntryView() {
               <Group title="About">
                 <dl class="divide-y divide-line">
                   <Meta label="Read when">{e().read_when || <span class="text-ink-3">Not set</span>}</Meta>
+                  <Show when={e().audience.length}>
+                    <Meta label="For">
+                      <SkillAudience audience={e().audience} alwaysLoad={false} />
+                    </Meta>
+                  </Show>
                   <Meta label="Owner">{e().owner.user ?? (e().owner.function ? `${e().owner.function} (function)` : <span class="text-ink-3">Nobody yet</span>)}</Meta>
                   <Meta label="Last checked">
                     <span class="flex flex-wrap items-center justify-end gap-2">
@@ -729,34 +819,21 @@ export function BrainEntryView() {
                   <Markdown text={e().body} class="px-4 py-4" />
                 </Show>
               </Group>
-              <Group
-                title="History"
-                action={
-                  <Button size="sm" variant="plain" icon={<History class="size-4" aria-hidden="true" />} onClick={() => setShowHistory(!showHistory())}>
-                    {showHistory() ? 'Hide' : `Show ${plural(e().revision, 'revision')}`}
-                  </Button>
-                }
-              >
-                <Show when={showHistory()} fallback={<p class="px-4 py-3 text-sm text-ink-3">Created by {e().created_by} on {dateTime(e().created_at)}. Every revision is kept.</p>}>
-                  <Show when={revisions()} fallback={<p class="px-4 py-3 text-sm text-ink-3">Loading…</p>}>
-                    <For each={revisions()!.revisions}>
-                      {(r) => (
-                        <details class="px-4 py-2.5" data-revision={r.revision}>
-                          <summary class={cx('cursor-pointer text-[15px]', r.archived && 'text-ink-3')}>
-                            Revision {r.revision} · {r.edited_by} · {dateTime(r.edited_at)}
-                            {r.reviewed ? ' · reviewed' : ''}
-                            {r.archived ? ' · archived' : ''}
-                            {r.proposal ? ` · from ${r.proposal.proposed_by ?? 'a'}'s proposal` : ''}
-                            {r.note ? ` · ${r.note}` : ''}
-                          </summary>
-                          <p class="mt-2 text-sm font-medium">{r.title}</p>
-                          <pre class="mt-2 max-h-80 overflow-auto rounded-xl bg-fill p-3 text-[13px] whitespace-pre-wrap">{r.body}</pre>
-                        </details>
-                      )}
-                    </For>
-                  </Show>
-                </Show>
-              </Group>
+              <div id="history" class="scroll-mt-28">
+                <RevisionHistory
+                  kind="entry"
+                  id={e().id}
+                  title={e().title}
+                  current={e().revision}
+                  revisions={revisions()?.revisions.map((r) => ({ ...r, extra: r.proposal ? ` · from ${r.proposal.proposed_by ?? 'a'}'s proposal` : undefined }))}
+                  open={showHistory()}
+                  onToggle={() => setShowHistory(!showHistory())}
+                  created={`Created by ${e().created_by} on ${dateTime(e().created_at)}. Every revision is kept.`}
+                  canRevert={e().can_write}
+                  compareFrom={compareFrom()}
+                  onReverted={() => void refetch()}
+                />
+              </div>
               <Show when={e().can_write}>
                 <div class="flex justify-end">
                   <Show
@@ -875,6 +952,7 @@ function EntryForm(props: { entry?: BrainEntryDetail; space?: string; type?: Ent
   const [readWhen, setReadWhen] = createSignal(e?.read_when ?? '');
   const [source, setSource] = createSignal(e?.source ?? '');
   const [tags, setTags] = createSignal((e?.tags ?? []).join(', '));
+  const [audience, setAudience] = createSignal((e?.audience ?? []).join(', '));
   const [issues, setIssues] = createSignal((e?.issues ?? []).map((i) => i.key).join(', '));
   const [owner, setOwner] = createSignal(e?.owner.user ?? '');
   const [ownerFn, setOwnerFn] = createSignal(e?.owner.function ?? '');
@@ -882,6 +960,7 @@ function EntryForm(props: { entry?: BrainEntryDetail; space?: string; type?: Ent
   const [note, setNote] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
+  const isMemory = e?.type === 'memory';
   const willPropose = () => !!e && !e.can_edit;
   const pickType = (t: EntryType) => {
     if (!e && (body() === TEMPLATES[type()] || !body().trim())) setBody(TEMPLATES[t]);
@@ -898,12 +977,13 @@ function EntryForm(props: { entry?: BrainEntryDetail; space?: string; type?: Ent
       read_when: readWhen().trim(),
       source: source().trim(),
       tags: splitList(tags().toLowerCase()),
+      ...(isMemory ? {} : { audience: splitList(audience().toLowerCase()) }),
       issues: splitList(issues().toUpperCase()),
-      ...(owner().trim() ? { owner_user: owner().trim() } : ownerFn().trim() ? { owner_function: ownerFn().trim().toLowerCase() } : e && (e.owner.user || e.owner.function) ? { owner_user: null, owner_function: null } : {}),
+      ...(isMemory ? {} : owner().trim() ? { owner_user: owner().trim() } : ownerFn().trim() ? { owner_function: ownerFn().trim().toLowerCase() } : e && (e.owner.user || e.owner.function) ? { owner_user: null, owner_function: null } : {}),
     };
     try {
       if (e) {
-        const r = await brain.update(e.id, { ...fields, note: note().trim() || undefined, expected_revision: e.revision });
+        const r = await brain.update(e.id, { ...fields, reason: note().trim() || undefined, expected_revision: e.revision });
         toast(r.applied ? `Saved (revision ${r.revision})` : 'Saved as a proposed edit: a reviewer approves it before it replaces the reviewed text');
         props.onSaved(r);
       } else {
@@ -934,7 +1014,7 @@ function EntryForm(props: { entry?: BrainEntryDetail; space?: string; type?: Ent
           </Field>
           <div class="flex flex-col gap-1.5">
             <span class="text-[13px] font-medium text-ink-2">Type</span>
-            <Segmented label="Type" options={ENTRY_TYPES.map((t) => ({ value: t, label: TYPE_LABEL[t].one }))} value={type()} onChange={pickType} />
+            <Segmented label="Type" options={WRITTEN_TYPES.map((t) => ({ value: t, label: TYPE_LABEL[t].one }))} value={type()} onChange={pickType} />
             <span class="text-xs text-ink-3">{TYPE_LABEL[type()].hint}</span>
           </div>
         </div>
@@ -951,15 +1031,18 @@ function EntryForm(props: { entry?: BrainEntryDetail; space?: string; type?: Ent
             <Input id="be-folder" value={folder()} onInput={(ev) => setFolder(ev.currentTarget.value)} maxLength={200} placeholder="Operations/Releases" autocomplete="off" />
           </Field>
         </Show>
-        <Field label="Owner" id="be-owner" hint="Who keeps it current: a username.">
-          <Input id="be-owner" value={owner()} onInput={(ev) => setOwner(ev.currentTarget.value)} placeholder="Username" autocomplete="off" list="be-users" />
-        </Field>
-        <Field label="Or owner function" id="be-ownerfn" hint="Or a member function, e.g. lead.">
-          <Input id="be-ownerfn" value={ownerFn()} onInput={(ev) => setOwnerFn(ev.currentTarget.value)} placeholder="lead" autocomplete="off" disabled={!!owner().trim()} />
-        </Field>
-        <Field label="Tags" id="be-tags" hint="Comma-separated">
-          <Input id="be-tags" value={tags()} onInput={(ev) => setTags(ev.currentTarget.value)} placeholder="release, android" autocomplete="off" />
-        </Field>
+        <Show when={!isMemory}>
+          <Field label="Owner" id="be-owner" hint="Who keeps it current: a username.">
+            <Input id="be-owner" value={owner()} onInput={(ev) => setOwner(ev.currentTarget.value)} placeholder="Username" autocomplete="off" list="be-users" />
+          </Field>
+          <Field label="Or owner function" id="be-ownerfn" hint="Or a member function, e.g. lead.">
+            <Input id="be-ownerfn" value={ownerFn()} onInput={(ev) => setOwnerFn(ev.currentTarget.value)} placeholder="lead" autocomplete="off" disabled={!!owner().trim()} />
+          </Field>
+          <Field label="For" id="be-audience" hint="Functions it is for, comma-separated (e.g. android). Empty: everyone. Agents get it on a ticket when it is for them.">
+            <Input id="be-audience" value={audience()} onInput={(ev) => setAudience(ev.currentTarget.value)} placeholder="Everyone" autocomplete="off" />
+          </Field>
+        </Show>
+        <TagField id="be-tags" value={tags()} onInput={setTags} />
         <Field label="Tickets" id="be-issues" hint="Ticket keys it is about or came from, comma-separated">
           <Input id="be-issues" value={issues()} onInput={(ev) => setIssues(ev.currentTarget.value)} placeholder="YT-12, DF-3" autocomplete="off" />
         </Field>
@@ -972,7 +1055,7 @@ function EntryForm(props: { entry?: BrainEntryDetail; space?: string; type?: Ent
       </datalist>
       <MarkdownEditor id="be-body" label="Text" value={body()} onInput={setBody} />
       <Show when={e}>
-        <Field label="What changed" id="be-note" hint="Kept with the revision (or the proposal)">
+        <Field label="Why" id="be-note" hint="What changed and why, kept with the revision (or the proposal)">
           <Input id="be-note" value={note()} onInput={(ev) => setNote(ev.currentTarget.value)} maxLength={1000} autocomplete="off" />
         </Field>
       </Show>
@@ -990,7 +1073,7 @@ export function BrainNew() {
   const [sp] = useSearchParams<{ space?: string; type?: string; folder?: string }>();
   const [ovRes] = createResource(() => brain.overview());
   const ov = safe(ovRes);
-  const t = () => (ENTRY_TYPES.includes(sp.type as EntryType) ? (sp.type as EntryType) : 'page');
+  const t = () => (WRITTEN_TYPES.includes(sp.type as EntryType) ? (sp.type as EntryType) : 'page');
   const back = () => `/brain?${sp.space && sp.space !== COMPANY ? `space=${enc(sp.space)}&` : ''}section=${SECTION_OF[t()]}`;
   return (
     <div class="animate-page">

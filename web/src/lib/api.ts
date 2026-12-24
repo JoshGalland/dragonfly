@@ -414,6 +414,8 @@ export interface Project {
   done: { mode: DoneMode; rules: Record<DoneRule, { enabled: boolean; tags: string[]; categories: string[] }> };
   /** Issues with these tags or categories need a person's sign-off; approvers are the people who can give it. */
   signoff: { tags: string[]; categories: string[]; approvers: string[] };
+  /** direct: developers, agents included, change skills and Brain entries at once; review: managers do, and edits to reviewed entries wait. */
+  knowledge_edits: 'direct' | 'review';
   /** The GitHub repository the Factory view reads (read-only). */
   github?: { repo: string | null; default_branch: string | null };
 }
@@ -450,6 +452,7 @@ export interface Skill {
   audience: string[];
   /** A brief: agents read it in full at session start. */
   always_load: boolean;
+  tags: string[];
   files: SkillFileInfo[];
   usage?: SkillUsage;
   body?: string;
@@ -474,6 +477,10 @@ export interface SkillRevision {
   archived: boolean;
   audience: string[];
   always_load: boolean;
+  tags: string[];
+  reason: string;
+  issue: string | null;
+  reverted_from: number | null;
   files: SkillFileInfo[];
   edited_by: string;
   edited_at: string;

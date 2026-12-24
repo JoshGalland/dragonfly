@@ -13,6 +13,7 @@ import { can, isAgent, store, toast } from '../lib/store';
 import { Avatar, Button, EmptyState, ErrorBox, Field, Group, Input, PageHeader, Row, Segmented, Select, Skeleton, StatusPill, TextArea, TypeIcon, cx, opts, statusDot } from '../components/ui';
 import { Markdown } from '../components/Markdown';
 import { SkillAudience } from './Skills';
+import { EditsSetting } from '../components/knowledge/KnowledgeBits';
 import { safe } from '../lib/resource';
 
 type Tab = 'overview' | 'roadmap' | 'changelog' | 'agents' | 'team';
@@ -752,10 +753,17 @@ function Agents(props: { project: Project; onChange: (p: Partial<Project>) => vo
       </Group>
 
       <div class="flex flex-col gap-6">
+        <Group title="Skills and Brain entries">
+          <EditsSetting space={props.project.key} value={props.project.knowledge_edits} canSet={manager() && store.me()?.kind === 'human'} onChange={(v) => props.onChange({ knowledge_edits: v })} />
+          <A href={`/brain?space=${enc(props.project.key)}&section=changes`} class="flex min-h-11 items-center justify-between gap-2 px-4 py-2.5 text-[15px] hover:bg-fill/60">
+            Recent changes
+            <ChevronRight class="size-4 text-ink-3" aria-hidden="true" />
+          </A>
+        </Group>
         <Group
           title={`${props.project.key} skills`}
           action={
-            <Show when={manager()}>
+            <Show when={manager() || (props.project.knowledge_edits === 'direct' && can(props.project.key, 'developer'))}>
               <A href={`/skills/new?project=${enc(props.project.key)}`} class="inline-flex h-8 items-center gap-1 rounded-full px-3 text-[13px] font-medium text-accent-text hover:bg-accent-soft">
                 <Plus class="size-4" aria-hidden="true" /> New skill
               </A>

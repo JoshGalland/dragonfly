@@ -233,7 +233,7 @@ test('DF-51 skills are grouped by project, with a group for skills not tied to o
   const n = await yt.getByRole('link').count();
   await expect(yt.getByText(`${n} skills`, { exact: true })).toBeVisible();
 
-  const picker = page.getByTestId('skill-filters').getByRole('combobox');
+  const picker = page.getByTestId('skill-filters').getByLabel('Project');
   await picker.selectOption('YT');
   await expect(page).toHaveURL(/\/skills\?project=YT$/);
   await expect(shared).toHaveCount(0);
