@@ -94,6 +94,40 @@ describe('failure reports', () => {
     expect(back.body.issue.status).toBe('confirmed');
   });
 
+  it('keeps a fixed ticket fixed when the crash happened before the fix was resolved, whatever the versions', async () => {
+    const { member, asAdmin, clock } = await setup();
+    const dev = await member('dev', 'developer');
+    await asAdmin('POST', '/projects/YT/versions', { name: 'J' });
+    const before = new Date(clock.t - 3600_000).toISOString();
+    const first = await dev('POST', '/issues', crash({ app_version: '0.1.0 (1)' }));
+    const key = first.body.issue.key;
+    await dev('POST', `/issues/${key}/transition`, { status: 'resolved', resolution: 'fixed', fixed_version: 'J' });
+    clock.t += 86_400_000;
+    await dev('POST', `/issues/${key}/transition`, { status: 'closed' });
+
+    // A log exported late: the crash is from before the fix. Milestone "J" and build "0.1.0 (1)" don't compare.
+    const late = await dev('POST', '/issues', crash({ app_version: '0.1.0 (1)', occurred_at: before, occurrence_key: 'late-report-1' }));
+    expect(late.body).toMatchObject({ deduplicated: true, regression: false, older_version: false, before_fix: true });
+    expect(late.body.issue.status).toBe('closed');
+    const after = await dev('GET', `/issues/${key}`);
+    expect(after.body.failures).toBe(2);
+    expect(after.body.failure.last_outcome).toBe('older_version');
+    expect(after.body.notes.at(-1).body).toMatch(/happened before the fix was resolved .*: not reopened/);
+
+    // The same build crashing after the fix (here between resolving and closing) is a regression.
+    const again = await dev('POST', '/issues', crash({ app_version: '0.1.0 (1)', occurred_at: new Date(clock.t - 3600_000).toISOString(), occurrence_key: 'late-report-2' }));
+    expect(again.body).toMatchObject({ regression: true, before_fix: false });
+    expect(again.body.issue.status).toBe('confirmed');
+
+    // Fixed a second time: a crash from between the two fixes predates this fix too.
+    await dev('POST', `/issues/${key}/transition`, { status: 'resolved', resolution: 'fixed' });
+    const between = await dev('POST', '/issues', crash({ app_version: '0.1.0 (1)', occurred_at: before, occurrence_key: 'late-report-3' }));
+    expect(between.body).toMatchObject({ regression: false, before_fix: true });
+    // With no time given, it reopens as before.
+    const untimed = await dev('POST', '/issues', crash({ app_version: '0.1.0 (1)', occurrence_key: 'late-report-4' }));
+    expect(untimed.body).toMatchObject({ regression: true, before_fix: false });
+  });
+
   it('reopens when the version is unknown, as before', async () => {
     const { member, asAdmin } = await setup();
     const dev = await member('dev', 'developer');

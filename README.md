@@ -48,7 +48,7 @@ Dragonfly keeps the proven model of MantisBT (projects, a server-enforced status
 - **Native MCP server.** 83 tools over streamable HTTP (`/mcp`) or stdio (`dfly mcp`), with the same permissions and validation as the REST API.
 - **Claim leases.** `next_issue` atomically claims the most urgent unclaimed ticket for a renewable lease, skipping tickets that wait on a person or are blocked by another open ticket, so many agents can share one queue without colliding.
 - **Deduplication and regression detection.** Reports carrying a fingerprint or a stack trace merge into the existing ticket as another occurrence, and a fixed ticket that recurs reopens as a regression.
-- **Failure intake.** A report with crash details (an error, the app version, a key for the occurrence) is a failure report: a crash from a build older than the fix doesn't reopen the ticket, the same crash imported twice counts once, and the server can file its own errors and crashes as tickets (`DRAGONFLY_SELF_REPORT`).
+- **Failure intake.** A report with crash details (an error, the app version, a key for the occurrence) is a failure report: a crash from a build older than the fix, or one that happened before the fix, doesn't reopen the ticket, the same crash imported twice counts once, and the server can file its own errors and crashes as tickets (`DRAGONFLY_SELF_REPORT`).
 - **Brain.** One place for what the company knows: pages, decisions, lessons and findings that people and agents write, in a Company space and one per project, with revisions, compare and revert, and a log of every change; agents keep their own skills, memories and entries current, directly or through review, as each project chooses. And one search over those plus skills, working agreements, asks, tickets, notes and chat.
 - **Recall and lessons.** Claiming a ticket returns the project's fixed tickets about the same things, with their fix notes and the lessons agents wrote down, so the next agent starts from what the last one learned.
 - **Safe retries.** Every create honours an `Idempotency-Key`; updates carry an `expected_revision` and get a `409` with the current state on conflict.
@@ -131,7 +131,7 @@ claude mcp add --transport http dragonfly https://dragonfly.example.com/mcp \
 ```sh
 docker run --rm -i \
   -e DRAGONFLY_URL=https://dragonfly.example.com -e DRAGONFLY_TOKEN \
-  dragonfly:0.22.0 dfly mcp
+  dragonfly:0.22.1 dfly mcp
 ```
 
 **Any coding agent in a folder.** `dfly init` sets up a folder so that Claude Code, Codex, Gemini CLI and Cursor all use the same project, instructions (`AGENTS.md`) and identity, with no token in the folder:

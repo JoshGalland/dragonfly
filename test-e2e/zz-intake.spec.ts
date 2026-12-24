@@ -71,7 +71,7 @@ test('crash reports, the older-version rule, lessons and recall', async ({ brows
   await page.goto('/factory?project=INT');
   const intake = page.locator('[data-part="intake"]');
   await expect(intake).toContainText(/failure reports? in 30 days/);
-  await expect(intake).toContainText('from versions older than the fix');
+  await expect(intake).toContainText('from before the fix');
   await expect(page.locator('[data-part="lessons"]')).toContainText(/lessons?/);
   await expect(page.locator('[data-part-status="not_built"]')).toHaveCount(1); // deploy records
   await page.screenshot({ path: `${SHOTS}/intake-factory-1440.png`, fullPage: true });
