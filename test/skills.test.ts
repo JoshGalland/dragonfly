@@ -190,7 +190,7 @@ describe('skills over MCP', () => {
     expect(byName.list_skills?.annotations?.readOnlyHint).toBe(true);
     expect(byName.get_skill?.annotations?.readOnlyHint).toBe(true);
     expect(byName.save_skill?.annotations?.readOnlyHint).toBe(false);
-    expect(tools).toHaveLength(82); // the README's tool count
+    expect(tools).toHaveLength(83); // the README's tool count
     // update_project takes the flow settings and the working agreement in one call.
     const up = parse(await c.callTool({ name: 'update_project', arguments: { project: 'YT', require_ready: true, working_agreement: { no_go_areas: 'No force pushes.' } } }));
     expect(up.flow.require_ready).toBe(true);

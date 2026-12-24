@@ -202,10 +202,11 @@ fields call tickets issues (\`next_issue\`, \`report_issue\`); they are the same
   \`expires_at\`. If a column's WIP limit is reached, finish or review work in progress instead of starting more.
 - **Finishing:** \`record_test\` with the commit that proves the fix, \`add_doc\` for docs you changed, then check the
   ticket's \`done\`: the project's Definition of Done as the server checks it (tests verified, commit recorded, reviewed,
-  docs linked). Where the project enforces it, resolving as fixed is refused (\`DONE_RULES_FAILING\`) until every rule
-  passes. Then \`request_review\` with a note on what changed and how it was tested (someone else approves it; you
-  never review your own work), or \`transition_issue\` to \`resolved\` where the project doesn't review. If you stop
-  early, \`release_claim\` with a handoff note.
+  docs linked, a lesson on a bug). Where the project enforces it, resolving as fixed is refused
+  (\`DONE_RULES_FAILING\`) until every rule passes. Then \`request_review\` with a note on what changed and how it was
+  tested, and a \`lesson\`: what the next agent on something similar should know, or \`none: <why>\` (someone else
+  approves it; you never review your own work), or \`transition_issue\` to \`resolved\` where the project doesn't
+  review. If you stop early, \`release_claim\` with a handoff note.
 - **Sign-off:** when a ticket's \`signoff.required\` is true (tags or categories such as release, migration, security),
   a person must approve before you resolve or close it: \`request_signoff\` with a note on what to check, then move on
   until \`signoff.state\` is \`approved\`. You can never sign off or override the Definition of Done yourself.
