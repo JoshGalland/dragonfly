@@ -305,6 +305,25 @@ describe('deciding', () => {
     expect((await w.boss('GET', `/skills/${keep.id}?track=false`)).body).toMatchObject({ archived: false, body: '# Release\n\nTag, changelog, release.\n' });
   });
 
+  it('approving a merge asks for the current revision of a skill it archives that changed since', async () => {
+    const w = await world();
+    const keep = await w.skill('release-checklist');
+    const gone = await w.skill('tagging');
+    const a = await w.resolved('One');
+    const p = (await w.dev('POST', '/skills/proposals', { kind: 'merge', skill: keep.id, merge_from: [gone.id], body: 'Merged.', reason: 'x', evidence: [a] })).body;
+    expect(p.merge_from[0].body).toBeUndefined();
+    await w.boss('PATCH', `/skills/${gone.id}`, { body: 'Never tag on a Friday.' });
+    expect((await w.boss('GET', `/skills/proposals/${p.id}`)).body).toMatchObject({ stale: true, merge_from: [{ revision: 1, current_revision: 2, body: 'Never tag on a Friday.' }] });
+    for (const body of [{}, { current_revision: 1 }, { merge_revisions: { [gone.id]: 1 } }]) {
+      const no = await w.boss('POST', `/skills/proposals/${p.id}/approve`, body);
+      expect(no.status).toBe(409);
+      expect(no.body.error).toMatchObject({ code: 'SKILL_CHANGED', details: { skill: 'tagging', base_revision: 1, current_revision: 2, current: { body: 'Never tag on a Friday.' } } });
+    }
+    expect((await w.boss('GET', `/skills/${gone.id}?track=false`)).body.archived).toBe(false);
+    expect((await w.boss('GET', `/skills/${keep.id}?track=false`)).body.revision).toBe(1);
+    expect((await w.boss('POST', `/skills/proposals/${p.id}/approve`, { merge_revisions: { [gone.id]: 2 } })).body.applied).toHaveLength(2);
+  });
+
   it('approving is one transaction: a failure part-way changes nothing and leaves the proposal open', async () => {
     const w = await world();
     const keep = await w.skill('release-checklist');

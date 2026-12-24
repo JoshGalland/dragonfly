@@ -258,7 +258,7 @@ export class RunService {
       pool: people(s.pool),
       start_runs: people(s.start_runs),
       today: this.todayCount(p.id),
-      can_edit: !actor.run && (actor.isAdmin || role >= ROLES.manager),
+      can_edit: !actor.run && (actor.isAdmin || role >= ROLES.manager) && !(actor.kind === 'agent' && this.svc.knowledge.directBelow(p.id)),
       can_start: this.mayStart(actor, p, s).ok,
       warnings: this.settingsWarnings(p, s),
     };
@@ -289,6 +289,7 @@ export class RunService {
     this.svc.refuseRunToken(actor, 'change runner settings');
     const p = this.svc.projectFor(actor, key);
     if (!actor.isAdmin && this.svc.roleLevel(actor, p.id) < ROLES.manager) throw forbidden(`You need the manager role on ${p.key} to change its runner settings`);
+    this.svc.knowledge.requirePersonWhereDirect(actor, p, 'the runner settings');
     const before = this.settingsOf(p);
     const stored = JSON.parse(p.runner_settings || '{}') as Row;
     const next: Row = { ...stored };

@@ -204,7 +204,7 @@ const { values: o, positionals } = parseArgs({
     to: { type: 'string' }, option: { type: 'string', multiple: true }, recommended: { type: 'string' }, choice: { type: 'string' }, until: { type: 'string' }, asked: { type: 'boolean' },
     file: { type: 'string', multiple: true }, cursor: { type: 'string' }, desc: { type: 'boolean' }, channel: { type: 'string' }, newest: { type: 'boolean' }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
     functions: { type: 'string' }, role: { type: 'string' }, audience: { type: 'string' }, revision: { type: 'string' },
-    current: { type: 'string' }, lesson: { type: 'string' }, helped: { type: 'string' }, wrong: { type: 'string', multiple: true }, replaces: { type: 'string' }, full: { type: 'boolean' }, memories: { type: 'boolean' },
+    current: { type: 'string' }, merged: { type: 'string' }, lesson: { type: 'string' }, helped: { type: 'string' }, wrong: { type: 'string', multiple: true }, replaces: { type: 'string' }, full: { type: 'boolean' }, memories: { type: 'boolean' },
     from: { type: 'string' }, for: { type: 'string' }, function: { type: 'string' }, diff: { type: 'boolean' }, 'always-load': { type: 'boolean' }, 'on-demand': { type: 'boolean' },
     skill: { type: 'string' }, evidence: { type: 'string' },
     unread: { type: 'boolean' }, 'mark-read': { type: 'boolean' }, 'no-hooks': { type: 'boolean' },

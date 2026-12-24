@@ -60,8 +60,10 @@ export interface SkillDto {
   created_at: string;
   updated_by: string;
   updated_at: string;
-  /** Whether you may edit or archive it. */
+  /** Whether you may edit it. */
   can_edit: boolean;
+  /** Whether you may archive or restore it: under direct edits, that takes every function it is for. */
+  can_archive: boolean;
   /** The skill's extra files at this revision (get one with GET /skills/:id?file=PATH). */
   files: SkillFileInfo[];
   usage: SkillUsage;
@@ -170,9 +172,11 @@ export class SkillService {
   /**
    * Refuse unless the actor may write a skill, and take its audience from `from` (null: a new skill) to `to`. Under
    * `direct` they add and remove only functions they hold themselves, and only a manager narrows a skill that was for
-   * everyone: nobody hands their text to another function, or takes a skill away from one.
+   * everyone: nobody hands their text to another function, or takes a skill away from one. Archiving or restoring
+   * (`moves`) takes it from, or gives it to, everyone it is for, so it asks for all of their functions. And nobody drops
+   * their own function from a skill shared with others: what they wrote would stay with those others alone.
    */
-  private requireWrite(actor: Actor, projectId: number | null, projectKey: string | null, from: string[] | null, to: string[]) {
+  private requireWrite(actor: Actor, projectId: number | null, projectKey: string | null, from: string[] | null, to: string[], moves = false) {
     this.svc.need(actor, 'write');
     if (this.writesAll(actor, projectId)) return;
     const suggest = 'Suggest it with propose_skill_change; a person who manages the project decides.';
@@ -181,6 +185,11 @@ export class SkillService {
     const yours = mine.length ? `your functions there are ${mine.join(', ')}` : 'you have no functions there';
     if (from && !this.mayWrite(actor, projectId, from)) throw forbidden(`This skill is for ${from.join(', ')} on ${projectKey}, and ${yours}`, `You change skills for everyone or for one of your own functions. ${suggest}`);
     if (from && !from.length && to.length && !this.canEdit(actor, projectId)) throw forbidden(`This skill is for everyone on ${projectKey}; only a manager narrows who gets it`, `Make a new skill for your function instead. ${suggest}`);
+    if (from && moves && !from.length && !this.canEdit(actor, projectId)) throw forbidden(`This skill is for everyone on ${projectKey}; only a manager archives or restores it`, suggest);
+    const others = (from ?? []).filter((f) => !mine.includes(f));
+    if (others.length && moves) throw forbidden(`This skill is also for ${others.join(', ')} on ${projectKey}, and ${yours}`, `You archive or restore a skill when you hold every function it is for. ${suggest}`);
+    if (others.length && from!.some((f) => !to.includes(f) && mine.includes(f)))
+      throw forbidden(`This skill is shared with ${others.join(', ')} on ${projectKey}: your function stays on it`, `Edit its text for all of them, or make a new skill for your function. ${suggest}`);
     const moved = [...to.filter((f) => !(from ?? []).includes(f)), ...(from ?? []).filter((f) => !to.includes(f))].filter((f) => !mine.includes(f));
     if (moved.length)
       throw forbidden(`This would ${from ? 'change who gets the skill for' : 'make a skill for'} ${[...new Set(moved)].join(', ')} on ${projectKey}, and ${yours}`, `You add and remove only functions you hold. ${suggest}`);
@@ -338,13 +347,16 @@ export class SkillService {
   // ---- reading ---------------------------------------------------------------------------------------------------
 
   private dto(r: Row, actor: Actor, roles: Map<number, number>, withBody: boolean, files: SkillFileInfo[], usage: SkillUsage): SkillDto {
+    const audience = parseList(r.audience);
+    const canEdit = this.mayWrite(actor, r.project_id, audience, roles) && (r.project_id === null || this.canEdit(actor, r.project_id, roles) || !this.overridesGlobal(r.name));
+    const holdsAll = () => (audience.length ? audience.every((f) => this.functionsOn(actor.id, r.project_id).includes(f)) : this.canEdit(actor, r.project_id, roles));
     return {
       id: r.id,
       name: r.name,
       description: r.description,
       scope: r.project_id === null ? 'global' : 'project',
       project: r.project_key ?? null,
-      audience: parseList(r.audience),
+      audience,
       always_load: !!r.always_load,
       tags: parseList(r.tags),
       revision: r.revision,
@@ -354,7 +366,8 @@ export class SkillService {
       created_at: r.created_at,
       updated_by: r.updated_by_name,
       updated_at: r.updated_at,
-      can_edit: this.mayWrite(actor, r.project_id, parseList(r.audience), roles) && (r.project_id === null || this.canEdit(actor, r.project_id, roles) || !this.overridesGlobal(r.name)),
+      can_edit: canEdit,
+      can_archive: canEdit && (this.writesAll(actor, r.project_id, roles) || holdsAll()),
       files,
       usage,
       ...(withBody ? { body: r.body } : {}),
@@ -612,7 +625,7 @@ export class SkillService {
 
   update(actor: Actor, id: number, input: In<typeof S.UpdateSkill>, o: { revertedFrom?: number } = {}) {
     const r = this.readable(actor, id);
-    this.requireWrite(actor, r.project_id, r.project_key ?? null, parseList(r.audience), input.audience ?? parseList(r.audience));
+    this.requireWrite(actor, r.project_id, r.project_key ?? null, parseList(r.audience), input.audience ?? parseList(r.audience), input.archived !== undefined && input.archived !== !!r.archived_at);
     this.refuseOverride(actor, r.project_id, r.name);
     this.svc.knowledge.requireEdit(actor, input, 'get_skill');
     if (input.expected_revision !== undefined && input.expected_revision !== r.revision)

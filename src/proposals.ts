@@ -277,7 +277,9 @@ export class ProposalService {
     const sched = r.schedule_id ? (this.db.prepare('SELECT id, name FROM run_schedules WHERE id = ?').get(r.schedule_id) as Row | undefined) : undefined;
     const mergeFrom = parse<{ id: number; revision: number }[]>(r.merge_from, []).map((m) => {
       const s = this.skillRow(m.id);
-      return { id: m.id, name: (s?.name ?? '?') as string, revision: m.revision, current_revision: (s?.revision ?? m.revision) as number, archived: !!s?.archived_at, description: (s?.description ?? '') as string };
+      return { id: m.id, name: (s?.name ?? '?') as string, revision: m.revision, current_revision: (s?.revision ?? m.revision) as number, archived: !!s?.archived_at, description: (s?.description ?? '') as string,
+        // Changed since the proposal: its text now, to read before it is archived.
+        ...(s && s.revision !== m.revision && !s.archived_at ? { body: s.body as string } : {}) };
     });
     const open = r.state === 'open';
     return {
@@ -403,7 +405,7 @@ export class ProposalService {
     return tx(this.db, () => {
       const r = this.openRow(actor, id);
       this.requireDecide(actor, r);
-      const { note, current_revision, ...over } = input;
+      const { note, current_revision, merge_revisions, ...over } = input;
       const o = pick(over);
       if (r.kind === 'archive' && hasFields(o)) throw invalid('body', 'An archive proposal takes no edits', 'Approve it as it is, or reject it with a reason.');
       const f: Fields = { ...parse<Fields>(r.changes, {}), ...o };
@@ -433,6 +435,18 @@ export class ProposalService {
             { base_revision: r.base_revision, current_revision: target.revision, current: { description: target.description, body: target.body, audience: list(target.audience), always_load: !!target.always_load } },
           );
         if (target.archived_at && r.kind !== 'archive') throw conflict('SKILL_ARCHIVED', `Skill ${target.name} was archived since this was proposed`, 'Restore it first if the change is still wanted, or reject the proposal.');
+        // What a merge archives must read as it did when the proposal was made, too: its text goes with it.
+        if (r.kind === 'merge')
+          for (const m of parse<{ id: number; revision: number }[]>(r.merge_from, [])) {
+            const s = this.skillRow(m.id)!;
+            if (s.archived_at || s.revision === m.revision || merge_revisions?.[String(m.id)] === s.revision) continue;
+            throw conflict(
+              'SKILL_CHANGED',
+              `Skill ${s.name}, which this archives, changed since this was proposed: it was at revision ${m.revision}, it is at ${s.revision} now`,
+              `Read it (GET /api/v1/skills/${s.id}): what changed is lost to agents unless the merged text says it. Then approve with merge_revisions: {"${s.id}": ${s.revision}}, or reject the proposal.`,
+              { skill: s.name, base_revision: m.revision, current_revision: s.revision, current: { description: s.description, body: s.body, audience: list(s.audience), always_load: !!s.always_load } },
+            );
+          }
         if (r.kind === 'archive') mark(this.svc.skills.update(actor, target.id, { archived: true, expected_revision: target.revision, reason: why }), target.revision);
         else {
           if (hasFields(f)) mark(this.svc.skills.update(actor, target.id, { ...f, expected_revision: target.revision, reason: why }), target.revision);

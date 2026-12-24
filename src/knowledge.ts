@@ -174,15 +174,28 @@ export class KnowledgeService {
 
   /**
    * Where agents edit knowledge directly, the rules they work under are a person's: the working agreement, the Definition
-   * of Done, sign-off, and members' roles and functions (which decide whose skills an agent may edit). A manager agent
-   * keeps those rights in projects on review, as before.
+   * of Done, sign-off, members' roles and functions (which decide whose skills an agent may edit), and what runs may do
+   * and when (runner settings, schedules). A manager agent keeps those rights in projects on review, as before. Membership
+   * of a project holds in those below it, so what is set there counts for them too.
    */
   requirePersonWhereDirect(actor: Actor, project: Row, what: string) {
-    if (actor.kind === 'agent' && this.mode(project.id) === 'direct')
+    const direct = actor.kind === 'agent' ? this.directBelow(project.id) : null;
+    if (direct)
       throw forbidden(
-        `In ${project.key} agents edit knowledge directly (knowledge_edits: direct), so only a person changes ${what}`,
+        `In ${direct} agents edit knowledge directly (knowledge_edits: direct), so only a person changes ${what}`,
         `Ask a person who manages ${project.key} (ask_person), or suggest it on a ticket.`,
       );
+  }
+
+  /** The key of this project, or of one below it at any depth, where agents edit knowledge directly (null: none). */
+  directBelow(projectId: number): string | null {
+    const r = this.db
+      .prepare(
+        `WITH RECURSIVE below(id, depth) AS (SELECT ?, 0 UNION SELECT p.id, b.depth + 1 FROM projects p JOIN below b ON p.parent_id = b.id WHERE b.depth < 50)
+         SELECT p.key FROM below b JOIN projects p ON p.id = b.id WHERE p.knowledge_edits = 'direct' ORDER BY b.depth, p.key LIMIT 1`,
+      )
+      .get(projectId) as Row | undefined;
+    return (r?.key ?? null) as string | null;
   }
 
   /** PATCH /brain/settings: the Company space's knowledge_edits (administrators). */

@@ -10,8 +10,9 @@ export const PROPOSALS_USAGE = `  dfly skills proposals [--project YT] [--state 
               proposes a skill change for a person to approve: a JSON file is the request body; a Markdown file is the
               body (front matter "key: value" lines may give kind, name, skill, project, description, reason, evidence,
               audience, always_load, base_revision); flags win over the file
-  dfly skills approve ID [--note ..] [--revision CURRENT] | reject ID --reason ".." | withdraw ID [--note ..]
-              (approve and reject: people who may write the skills)`;
+  dfly skills approve ID [--note ..] [--revision CURRENT] [--merged ID=REVISION,..] | reject ID --reason ".." | withdraw ID [--note ..]
+              (approve and reject: people who may write the skills; --revision and --merged when the skill,
+              or one a merge archives, changed since: the current revision you read)`;
 
 type Opts = Record<string, any>;
 const enc = encodeURIComponent;
@@ -67,7 +68,10 @@ export async function proposalsCommand(call: Caller, sub: string, id: string | u
       return call('POST', '/api/v1/skills/proposals', body);
     }
     case 'approve':
-      return call('POST', `/api/v1/skills/proposals/${pid()}/approve`, { ...(o.note ? { note: o.note } : {}), ...(o.revision ? { current_revision: Number(o.revision) } : {}) });
+      return call('POST', `/api/v1/skills/proposals/${pid()}/approve`, {
+        ...(o.note ? { note: o.note } : {}), ...(o.revision ? { current_revision: Number(o.revision) } : {}),
+        ...(o.merged ? { merge_revisions: Object.fromEntries(csv(o.merged).map((x) => [x.split('=')[0], Number(x.split('=')[1])])) } : {}),
+      });
     case 'reject':
       return call('POST', `/api/v1/skills/proposals/${pid()}/reject`, { reason: need(o.reason, '--reason (why it is rejected)') });
     case 'withdraw':

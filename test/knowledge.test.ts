@@ -97,11 +97,14 @@ describe('direct edits to skills', () => {
     expect(made.body).toMatchObject({ audience: ['web'], tags: ['web'], can_edit: true, always_load: true });
     const ed = await w.web('PATCH', `/skills/${s.id}`, { body: 'Step one.\nStep two.\n', for_issue: key, ...why(1, 'step two was missing') });
     expect(ed.body).toMatchObject({ revision: 2, updated_by: 'web-bot', can_edit: true });
-    expect((await w.web('PATCH', `/skills/${s.id}`, { archived: true, ...why(2) })).body.archived).toBe(true);
+    expect((await w.web('PATCH', `/skills/${s.id}`, { description: 'Use to release', ...why(2) })).body.revision).toBe(3);
     const revs = (await w.web('GET', `/skills/${s.id}/revisions`)).body.revisions;
     expect(revs.map((r: any) => [r.revision, r.edited_by, r.reason, r.issue])).toEqual([[3, 'web-bot', 'it was out of date', null], [2, 'web-bot', 'step two was missing', key], [1, 'sam', '', null]]);
     // A human developer may too; they needn't give a reason.
-    expect((await w.dee('PATCH', `/skills/${s.id}`, { archived: false })).body.archived).toBe(false);
+    expect((await w.dee('PATCH', `/skills/${s.id}`, { tags: ['ship'] })).body.revision).toBe(4);
+    // Its own function's skill, it archives and restores.
+    expect((await w.web('PATCH', `/skills/${made.body.id}`, { archived: true, ...why(1) })).body.archived).toBe(true);
+    expect((await w.web('PATCH', `/skills/${made.body.id}`, { archived: false, ...why(2) })).body.archived).toBe(false);
     // Someone with several functions named on a skill needs only one of them.
     const both = await w.skill('mobile-web', { audience: ['ios', 'web'] });
     expect((await w.web('PATCH', `/skills/${both.id}`, { body: 'y', ...why(1) })).status).toBe(200);

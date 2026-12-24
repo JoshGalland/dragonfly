@@ -58,13 +58,18 @@ export function SkillProposalView() {
     toast(text);
     void waiting.refresh();
   };
+  /** The skill itself changed since this was proposed; and those a merge archives that did. */
+  const moved = (d: SkillProposalDetail) => d.stale && !!d.current && d.current.revision !== d.base_revision;
+  const mergedMoved = (d: SkillProposalDetail) => (d.state === 'open' ? d.merge_from.filter((m) => m.body !== undefined) : []);
   const approve = async (edited: boolean) => {
     const d = p()!;
     setBusy(edited ? 'edit' : 'approve');
     setError(null);
     try {
       const input: ApproveInput = { ...(note().trim() ? { note: note().trim() } : {}) };
-      if (d.stale && d.current) input.current_revision = d.current.revision;
+      if (moved(d)) input.current_revision = d.current!.revision;
+      const merged = mergedMoved(d);
+      if (merged.length) input.merge_revisions = Object.fromEntries(merged.map((m) => [m.id, m.current_revision]));
       if (edited) Object.assign(input, { description: desc().trim(), body: body(), audience: splitFunctions(audience()), always_load: alwaysLoad() });
       const out = await proposals.approve(d.id, input);
       done(out, out.applied?.length ? `Approved: ${out.applied.map((a) => `${a.name} revision ${a.revision}`).join(', ')}` : 'Approved (nothing needed changing)');
@@ -191,7 +196,22 @@ export function SkillProposalView() {
                 </div>
               </Group>
 
-              <Show when={d().stale && d().current}>
+              <For each={mergedMoved(d())}>
+                {(m) => (
+                  <div role="status" class="flex gap-3 rounded-2xl bg-amber-50 px-4 py-3 text-[15px] text-amber-900 dark:bg-amber-400/15 dark:text-amber-200" data-testid="merged-moved">
+                    <TriangleAlert class="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+                    <div class="min-w-0 flex-1">
+                      <p class="font-medium">{m.name}, which this archives, changed since this was proposed</p>
+                      <p class="mt-0.5 text-sm">
+                        It was at revision {m.revision} and is at revision {m.current_revision} now. Agents stop getting its text, so check that the merged text says what they still need.
+                      </p>
+                      <p class="mt-2 text-sm">{m.description}</p>
+                      <pre class="mt-2 max-h-80 overflow-auto rounded-xl bg-surface/70 p-3 text-[13px] whitespace-pre-wrap text-ink">{m.body}</pre>
+                    </div>
+                  </div>
+                )}
+              </For>
+              <Show when={moved(d())}>
                 <div role="status" class="flex gap-3 rounded-2xl bg-amber-50 px-4 py-3 text-[15px] text-amber-900 dark:bg-amber-400/15 dark:text-amber-200">
                   <TriangleAlert class="mt-0.5 size-5 shrink-0" aria-hidden="true" />
                   <div class="min-w-0 flex-1">

@@ -223,7 +223,7 @@ export class ScheduleService {
   }
 
   private canEdit(actor: Actor, projectId: number) {
-    return !actor.run && actor.scopes.includes('write') && (actor.isAdmin || this.svc.roleLevel(actor, projectId) >= ROLES.manager);
+    return !actor.run && actor.scopes.includes('write') && (actor.isAdmin || this.svc.roleLevel(actor, projectId) >= ROLES.manager) && !(actor.kind === 'agent' && this.svc.knowledge.directBelow(projectId));
   }
 
   private slotDto(s: Row) {
@@ -308,6 +308,7 @@ export class ScheduleService {
     this.svc.need(actor, 'write');
     this.svc.refuseRunToken(actor, 'change schedules');
     if (!actor.isAdmin && this.svc.roleLevel(actor, p.id) < ROLES.manager) throw forbidden(`You need the manager role on ${p.key} to change its schedules`);
+    this.svc.knowledge.requirePersonWhereDirect(actor, p, 'the schedules');
   }
 
   private check(p: Row, v: { kind: string; prompt: string; time_zone: string; agent: string | null; adapter: string | null; max_minutes: number | null; options?: Row }) {

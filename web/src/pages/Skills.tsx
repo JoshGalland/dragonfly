@@ -359,10 +359,13 @@ export function SkillView() {
           )
         }
         actions={
+          <>
           <Show when={skill()?.can_edit && !editing()}>
             <Button size="sm" icon={<Pencil class="size-4" aria-hidden="true" />} onClick={() => setEditing(true)}>
               Edit
             </Button>
+          </Show>
+          <Show when={skill()?.can_archive && !editing()}>
             <Show
               when={skill()!.archived}
               fallback={
@@ -376,6 +379,7 @@ export function SkillView() {
               </Button>
             </Show>
           </Show>
+          </>
         }
       />
       <div class="mt-5 flex max-w-3xl flex-col gap-6">

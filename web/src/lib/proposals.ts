@@ -21,7 +21,7 @@ export interface SkillProposal {
   skill: { id: number; name: string; revision: number; archived: boolean } | null;
   base_revision: number | null;
   changes: { description?: string; body?: string; audience?: string[]; always_load?: boolean; files?: { path: string; size: number | null }[] };
-  merge_from: { id: number; name: string; revision: number; current_revision: number; archived: boolean; description: string }[];
+  merge_from: { id: number; name: string; revision: number; current_revision: number; archived: boolean; description: string; /** Its text now, when it changed since the proposal. */ body?: string }[];
   reason: string;
   evidence: string[];
   state: ProposalState;
@@ -61,6 +61,8 @@ export interface SkillProposalDetail extends SkillProposal {
 export interface ApproveInput {
   note?: string;
   current_revision?: number;
+  /** merge: skills it archives that changed since, by id, at the revision read. */
+  merge_revisions?: Record<string, number>;
   description?: string;
   body?: string;
   audience?: string[];

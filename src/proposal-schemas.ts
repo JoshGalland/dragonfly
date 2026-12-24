@@ -56,6 +56,10 @@ export const ApproveProposal = z
       .min(1)
       .optional()
       .describe('The skill moved on since the proposal: pass its current revision to apply the change over it anyway (you have read what changed)'),
+    merge_revisions: z
+      .record(z.string().regex(/^\d+$/, 'a skill id'), z.number().int().min(1))
+      .optional()
+      .describe('merge: skills it archives that moved on since the proposal, by id, each with the current revision you read, e.g. {"12": 4}'),
     ...fields,
   })
   .strict()

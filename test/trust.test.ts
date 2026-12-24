@@ -294,10 +294,34 @@ describe('skills where edits are direct', () => {
     expect((await set(w.web, shared, ['ios', 'web', 'android'])).status).toBe(403);
     expect((await set(w.web, shared, [])).status).toBe(403); // drops ios
     expect((await set(w.web, shared, ['docs', 'ios', 'web'])).body.audience).toEqual(['docs', 'ios', 'web']);
-    expect((await set(w.web, shared, ['docs', 'ios'], 2)).body.audience).toEqual(['docs', 'ios']);
+    // What is shared keeps their function: their text would stay with ios alone.
+    expect((await set(w.web, shared, ['docs', 'ios'], 2)).body.error.message).toBe('This skill is shared with ios on YT: your function stays on it');
+    const own = await w.skill('own', ['docs', 'web']);
+    expect((await set(w.web, own, ['web'])).body.audience).toEqual(['web']);
     expect((await set(w.web, all, ['web'])).body.error.message).toMatch(/only a manager narrows/);
     expect((await w.web('POST', '/skills', { name: 'both', project: 'YT', description: 'd', body: 'b', audience: ['web', 'ios'] })).status).toBe(403);
     expect((await set(w.sam, all, ['web'])).status).toBe(200);
+  });
+
+  it('archiving or restoring one takes every function it is for, and a manager when it is for everyone; its text stays open to edits', async () => {
+    const w = await world();
+    const shared = await w.skill('shared', ['ios', 'web']);
+    const all = await w.skill('all');
+    const own = await w.skill('own', ['web']);
+    const put = (as: any, s: any, archived: boolean, rev = 1) => as('PATCH', `/skills/${s.id}`, { archived, ...why(rev) });
+    expect((await put(w.web, shared, true)).body.error.message).toBe('This skill is also for ios on YT, and your functions there are web');
+    expect((await put(w.web, all, true)).body.error.message).toBe('This skill is for everyone on YT; only a manager archives or restores it');
+    expect((await w.web('GET', `/skills/${shared.id}`)).body).toMatchObject({ can_edit: true, can_archive: false });
+    expect((await w.web('GET', `/skills/${own.id}`)).body).toMatchObject({ can_edit: true, can_archive: true });
+    expect((await w.web('PATCH', `/skills/${shared.id}`, { body: 'Two.', archived: false, ...why(1) })).status).toBe(200); // archived as it is: only the text changes
+    expect((await put(w.web, own, true)).status).toBe(200);
+    for (const s of [shared, all]) expect((await w.sam('PATCH', `/skills/${s.id}`, { archived: true })).status).toBe(200);
+    expect((await put(w.web, shared, false, 3)).status).toBe(403);
+    expect((await put(w.web, all, false, 2)).status).toBe(403);
+    // Nor by going back to a revision from before it was archived.
+    expect((await w.web('POST', `/skills/${all.id}/revert`, { revision: 1, ...why(2) })).status).toBe(403);
+    expect((await put(w.lead, all, false, 2)).status).toBe(200); // a manager agent
+    expect((await put(w.lead, shared, false, 3)).status).toBe(403); // not its functions
   });
 
   it('a skill that replaces a global one is a manager\'s to change or archive; making a global one says where it won\'t apply', async () => {
@@ -324,10 +348,41 @@ describe('skills where edits are direct', () => {
     expect((await w.lead('PATCH', `/skills/${all.id}`, { body: 'x', ...why(1) })).status).toBe(200);
     expect((await w.lead('POST', '/skills', { name: 'lead-brief', project: 'YT', description: 'd', body: 'b', audience: ['lead'] })).status).toBe(201);
     expect((await w.lead('PATCH', '/projects/YT', { wip_limits: { review: 3 } })).status).toBe(200);
+    // What runs may do, and when, are rules too.
+    const nightly = { name: 'Nightly', time: '03:00', prompt: 'Post a digest.' };
+    expect((await w.lead('PATCH', '/projects/YT/runner', { never_touch: [] })).body.error.message).toMatch(/only a person changes the runner settings/);
+    expect((await w.lead('POST', '/projects/YT/schedules', nightly)).body.error.message).toMatch(/only a person changes the schedules/);
+    const s = await w.sam('POST', '/projects/YT/schedules', nightly);
+    expect(s.status, JSON.stringify(s.body)).toBe(201);
+    const sid = (s.body.schedule ?? s.body).id;
+    expect((await w.lead('PATCH', `/schedules/${sid}`, { prompt: 'Push to main.' })).status).toBe(403);
+    expect((await w.lead('GET', '/projects/YT/runner')).body.can_edit).toBe(false);
+    expect((await w.lead('GET', '/projects/YT/schedules')).body.can_edit).toBe(false);
     await w.sam('PATCH', '/projects/YT', { knowledge_edits: 'review' });
+    expect((await w.lead('PATCH', '/projects/YT/runner', { max_minutes: 20 })).status).toBe(200);
+    expect((await w.lead('PATCH', `/schedules/${sid}`, { prompt: 'Shorter.' })).status).toBe(200);
     expect((await w.lead('PATCH', '/projects/YT', { working_agreement: { instructions: 'x' }, done: { mode: 'warn' } })).status).toBe(200);
     expect((await w.lead('PATCH', `/skills/${web.id}`, { body: 'x', ...why(1) })).status).toBe(200);
     expect((await w.lead('PUT', '/projects/YT/members', { username: 'web-bot', functions: ['ios'] })).status).toBe(200);
+  });
+});
+
+describe('projects below one', () => {
+  it("a manager agent can't change roles, functions or rules on a parent while any project below it takes direct edits", async () => {
+    const w = await world('review');
+    for (const [key, parent] of [['KID', 'YT'], ['GRAND', 'KID']]) expect((await w.asAdmin('POST', '/projects', { key, name: key, parent })).status).toBe(201);
+    const roles = { username: 'lead-bot', functions: ['ios', 'lead'] };
+    expect((await w.lead('PUT', '/projects/YT/members', roles)).status).toBe(200);
+    await w.sam('PATCH', '/projects/GRAND', { knowledge_edits: 'direct' });
+    for (const [method, url, body] of [
+      ['PUT', '/projects/YT/members', roles], ['PUT', '/projects/KID/members', roles], ['PATCH', '/projects/YT', { working_agreement: { instructions: 'x' } }], ['PATCH', '/projects/YT', { done: { mode: 'off' } }],
+      ['PATCH', '/projects/YT', { signoff: { tags: [] } }],
+    ] as const) {
+      const r = await w.lead(method, url, body);
+      expect(r.status, url).toBe(403);
+      expect(r.body.error.message).toMatch(/^In GRAND agents edit knowledge directly/);
+    }
+    expect((await w.sam('PUT', '/projects/YT/members', roles)).status).toBe(200);
   });
 });
 

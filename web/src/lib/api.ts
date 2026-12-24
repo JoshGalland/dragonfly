@@ -453,6 +453,7 @@ export interface Skill {
   updated_by: string;
   updated_at: string;
   can_edit: boolean;
+  can_archive: boolean;
   /** Functions it is for; empty means everyone. */
   audience: string[];
   /** A brief: agents read it in full at session start. */
