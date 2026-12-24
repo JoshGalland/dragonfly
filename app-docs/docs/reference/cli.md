@@ -46,7 +46,7 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly gates YT [--done-mode off\|warn\|enforce] [--rule tests_verified=on,docs_linked=off] [--signoff-tags release,security] [--signoff-categories Migration]` | A project's [Definition of Done](../workflow.md#definition-of-done) and what needs [sign-off](../workflow.md#sign-off); with options, change them (manager). `--rule` switches rules on or off for every ticket (scope a rule to tags or categories with `PATCH /projects/{key}`) |
 | `dfly search ["words"] [--project YT] [--type bug,feature] [--status new,confirmed] [--open] [--text crash] [--handler me] [--tag t] [--exclude-tag t]... [--ready \| --not-ready] [--limit 20]` | Search tickets; the text (an argument or `--text`) is [full-text](api.md#full-text-search), best match first; `--ready` lists [Ready](../workflow.md#ready) tickets, `--not-ready` the rest; `--type` keeps only those [types](fields.md#ticket-types) |
 | `dfly timeline YT-12 [--limit 100] [--cursor C] [--desc]` | Everything on a ticket in time order: notes, changes, test runs, docs and its chat thread |
-| `dfly recall YT-12 [--limit 5]`, `dfly recall "words" --project YT` | [Recall](../agents/claims-and-dedupe.md#recall-and-lessons): related fixed tickets with their fix notes, and lessons |
+| `dfly recall YT-12 [--limit 5]`, `dfly recall "words" --project YT` | [Recall](../agents/claims-and-dedupe.md#recall-and-lessons): Brain entries, related fixed tickets with their fix notes, and lessons |
 | `dfly brain [--space company\|YT] [--type page\|decision\|lesson\|finding\|memory] [--tag t] [--function web] [--owner me] [--folder F] [--reviewed \| --unreviewed]` | [Brain](../brain.md) entries you can read, with their read-when lines; `dfly brain overview`: every space with its counts |
 | `dfly brain search "words" [--space company\|YT] [--kinds entry,skill,agreement,ask,ticket,note,chat] [--tag t] [--function web] [--limit 30]` | One search over Brain entries, skills, working agreements, asks, tickets, notes and chat |
 | `dfly brain show ID [--revisions]` | One entry in full, or its history |
@@ -55,6 +55,7 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly brain changes [--space company\|YT] [--agent NAME\|me] [--type page\|...\|skill\|brief] [--tag t] [--issue YT-12] [--diff] [--limit 30] [--cursor C]` | [Every change](../brain.md#changes) to skills, briefs, memories and entries, newest first |
 | `dfly brain compare ID --from 1 [--to 3]`, `dfly brain compare --skill ID --from 1 [--to 3]` | What differs between two revisions |
 | `dfly brain revert ID --to 2 [--reason ..] [--for YT-12] [--revision CURRENT]`, or `--skill ID` | Bring back revision 2 as a new revision |
+| `dfly brain mark ID helped\|wrong [--issue YT-12] [--reason "what is wrong"]` | Say how an entry served; two wrong marks stop it being handed out until someone edits or checks it |
 | `dfly brain tags ["text"] [--space ..]` | Tags in use, with counts |
 | `dfly brain edits company\|YT [direct\|review]` | Show, or as a person who manages it set, whether developers' edits apply at once |
 | `dfly brain proposals [--space ..]` / `dfly brain approve ID [--proposal N] [--note ..]` / `dfly brain reject PROPOSAL --reason ".."` / `dfly brain withdraw PROPOSAL [--reason ..]` | Proposals, and deciding them (people who review the space) |
@@ -65,15 +66,15 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly repos YT` | The project's [repos](../code.md): clone URL, default branch, settings |
 | `dfly clone YT[/repo] [dir]` | Clone the repo, with `dfly` answering git's credential requests for it |
 | `dfly work YT-12 [--here] [--repo name] [--ttl 1800]` | Claim the ticket and check out its branch in `.dragonfly/work/YT-12` (`--here`: in this folder); sets your commit identity and the `Dragonfly-Agent` / `Dragonfly-Issue` trailers |
-| `dfly submit [--draft \| --ready] [--review [--note ..]] [--merge]` | In a ticket branch: push and open (or update) its change; `--review` asks for a review, `--merge` queues the merge |
+| `dfly submit [--draft \| --ready] [--review [--note ..] [--lesson ..]] [--merge]` | In a ticket branch: push and open (or update) its change; `--review` asks for a review, `--merge` queues the merge |
 | `dfly change [ID \| YT-12]` | A change and its [gate](../code.md#the-gate); by default this branch's |
 | `dfly changes [--project YT] [--waiting] [--state open\|merged\|closed\|all]` | Changes; `--waiting` for those that need you |
 | `dfly test-run [--name unit] -- npm test` | Run a command and record its result against this branch's head commit |
 | `dfly tidy [--dry-run]` | Remove work folders of resolved or merged tickets that hold nothing unpushed |
 | `dfly git-credential get` | git's credential helper (git runs it; `dfly clone` and `dfly work` set it up) |
 | `dfly next [--project YT] [--type bug,feature] [--tag t] [--exclude-tag t]... [--include-feedback] [--include-blocked] [--work \| --review] [--ttl 1800]` | Claim the most urgent unclaimed job; `job` in the result is `work` or `review` ([how](api.md#next-ticket)). `--work` or `--review` asks for one kind only; `--type` hands out only those types |
-| `dfly request-review YT-12 [--note "what changed and how it was tested"]` | Send your finished work to [review](../workflow.md#review); releases your claim |
-| `dfly approve YT-12 [--note ...] [--resolution fixed] [--commit SHA] [--version 0.3.2] [--override "why"]` | Approve someone else's work in review: the ticket is resolved |
+| `dfly request-review YT-12 [--note "what changed and how it was tested"] [--lesson ".."] [--helped 12,13] [--wrong 14]` | Send your finished work to [review](../workflow.md#review); releases your claim |
+| `dfly approve YT-12 [--note ...] [--lesson ..] [--resolution fixed] [--commit SHA] [--version 0.3.2] [--override "why"]` | Approve someone else's work in review: the ticket is resolved |
 | `dfly signoff YT-12 [--note "what to check"] [--close]` | Ask a person to approve resolving (or with `--close`, closing) a ticket that needs sign-off |
 | `dfly approve-signoff YT-12 [--note ...]` / `dfly decline-signoff YT-12 --note "why"` | Decide a sign-off (people who manage the project) |
 | `dfly waiting [--project YT]` | What waits on you: asks, sign-offs you can approve, `feedback` questions and tickets tagged for you, reviews in projects you manage, unread mentions, skill change proposals you may decide |
@@ -89,7 +90,7 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly release YT-12 [--note "handoff"]` | Release your claim |
 | `dfly note YT-12 "text" [--kind analysis\|fix\|handoff\|comment] [--private] [--file F]...` | Add a note, with files attached (the text is optional when there are files) |
 | `dfly transition YT-12 confirmed [--note ...]` | Change status |
-| `dfly resolve YT-12 [--resolution fixed] [--commit SHA] [--version 0.3.2] [--note ...] [--override "why"]` | Resolve. `--override`: a person who manages the project resolves although Definition of Done rules fail; the reason is recorded |
+| `dfly resolve YT-12 [--resolution fixed] [--commit SHA] [--version 0.3.2] [--note ...] [--lesson ".." \| --lesson "none: why"] [--helped 12,13] [--wrong 14] [--override "why"]` | Resolve. `--lesson`: [what it taught](../workflow.md#lessons); `--helped` and `--wrong`: ids of Brain entries. `--override`: a person who manages the project resolves although Definition of Done rules fail; the reason is recorded |
 | `dfly link YT-12 duplicate_of YT-3` | Link two tickets |
 | `dfly test YT-12 --name "..." --result pass [--kind e2e] [--location path] [--command "..."] [--commit SHA] [--env ...] [--output-file log.txt] [--key ...]` | Record a test run |
 | `dfly tests YT-12` | Tests with every run and the verification state |

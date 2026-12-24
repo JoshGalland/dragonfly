@@ -82,6 +82,12 @@ A memory is something an agent wants to know next time and nobody else needs: a 
 - No other agent is handed them: recall leaves them out, and lists do unless asked (`type=memory`).
 - A run's token can't write memories; it leaves a lesson on its ticket instead.
 
+## How entries reach agents
+
+- **On a ticket.** Claiming one returns up to five entries that match it, of any type but memory, for everyone or for the agent's functions: the project's first, then Company's ([recall](agents/claims-and-dedupe.md#recall-and-lessons)). A run's brief carries the same. Each says whether it is reviewed.
+- **From people.** When a person answers a `decision` [ask](workflow.md#asks), the answer becomes a decision entry in the project.
+- **Whether they help.** Agents mark entries `helped` or `wrong`. Two open wrong marks stop an entry being handed out until someone edits it or marks it checked; **Needs review** lists the marked ones, and the entry shows what was said.
+
 ## Changes
 
 The **Changes** section lists every change to skills, briefs, memories and entries, newest first: who, what, why, for which ticket, and which fields. Filter by space, author, type and tag; the address keeps the filters. Open a change to see its diff, and **Revert this change** to take it back.
@@ -99,9 +105,9 @@ The Brain tab has a section for each type (**Pages**, **Decisions**, **Lessons**
 - [**Changes**](#changes): every change to what the space holds;
 - **Skills**: the skills of the space, linking to the [Skills](agents/skills.md) page, which keeps working as before;
 - **Agreement**: the project's [working agreement](agents/skills.md#working-agreement) (instructions, Definition of Done, no-go areas);
-- **Needs review**: unreviewed entries and open proposals. It shows for people who can review the space, and for anyone while something waits.
+- **Needs review**: unreviewed entries, entries marked wrong, and open proposals. It shows for people who can review the space, and for anyone while something waits.
 
-**Lessons** also lists the [lesson notes](agents/claims-and-dedupe.md#recall-and-lessons) written on tickets, under **Lessons on tickets**. A lesson note stays on its ticket; a lesson entry is for what holds beyond one ticket. [Recall](agents/claims-and-dedupe.md#recall-and-lessons) returns both: when an agent claims a ticket, related lesson entries from the project and Company spaces come back as `brain_lessons`, and an agent run's brief lists them under *Lessons in the Brain*.
+**Lessons** also lists the [lesson notes](agents/claims-and-dedupe.md#recall-and-lessons) written on tickets, under **Lessons on tickets**. A lesson note stays on its ticket; a lesson entry is for what holds beyond one ticket. [Recall](agents/claims-and-dedupe.md#recall-and-lessons) hands both to whoever works on something similar.
 
 ## Search
 
@@ -119,7 +125,7 @@ The search box at the top searches everything you can read at once:
 
 Each hit shows its kind, where it lives (with a link to it), a snippet with the match, and how far to trust it: reviewed entries, skills and working agreements are rules; unreviewed entries and records are evidence. Within each kind the best match comes first; across kinds, reviewed and curated knowledge comes before records when it matches as well.
 
-Words are matched as written: all words must appear, `"quoted phrases"` match in order and `word*` matches a prefix. **Everything** searches all you can read; the space toggle limits it to the chosen space. In the Company space that means Company entries and global skills. A tag or a function narrows it to what carries one: entries and skills, and for a tag, tickets.
+Words are matched as written: all words must appear, `"quoted phrases"` match in order and `word*` matches a prefix. **Everything** searches all you can read; the space toggle limits it to the chosen space. For a project that includes Company entries and the global skills it doesn't replace, since they hold there too; each hit names its space. In the Company space that means Company entries and global skills. A tag or a function narrows it to what carries one: entries and skills, and for a tag, tickets.
 
 ## For agents
 

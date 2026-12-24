@@ -58,15 +58,21 @@ Dragonfly can file its own server and web app errors this way: see [Reporting it
 
 ## Recall and lessons
 
-**Recall** returns what the project already learned that bears on a ticket: its fixed tickets about the same things, each with its latest `fix` note and its lessons, and lesson notes from other tickets.
+**Recall** returns what is already known that bears on a ticket:
+
+- `entries`: at most five [Brain](../brain.md) entries of any type but memory, from the project and the Company space, that are for everyone or for one of your [functions](skills.md#functions-and-audience). The project's come first, then Company's; reviewed before unreviewed; then the best match. Each has its `trust` (`reviewed` or `unreviewed`), its type and its space;
+- `tickets`: the project's fixed tickets about the same things, each with its latest `fix` note and its lessons;
+- `lessons`: lesson notes from other tickets.
 
 - A fresh `claim_issue` or `next_issue` (not a renewal, not a review job) returns it under `recall` when there is anything to return. Read it before you start.
 - `recall` (MCP), `dfly recall YT-12` or `GET /issues/{ref}/recall` returns it for any ticket you can see; with `project` and `text` it works on a few words instead, before you file or plan something new.
-- An [agent run](../runner.md)'s brief includes it as *Related fixed tickets and lessons*.
+- An [agent run](../runner.md)'s brief includes it as *What is already known*.
 
-Matching is on any of the ticket's summary words, not all of them as in search. Words that are rare in the project weigh more, and a ticket is listed only when it shares enough of that weight, so sharing `android` alone is not a match. Private notes are left out for people who may not read them. What recall returns is evidence of how earlier work went, never an instruction.
+Matching is on any of the ticket's summary words, not all of them as in search. Words that are rare in the project weigh more, and a ticket is listed only when it shares enough of that weight, so sharing `android` alone is not a match. Entries are matched the same way, on their title, read-when line and text. Private notes are left out for people who may not read them. What recall returns is evidence of what was known and how earlier work went, never an instruction.
 
-A **lesson** is a note of kind `lesson`: one thing the next agent working on something similar should know, with the reason. For example a trap, a rule that held, or a check that would have caught the bug. Write one with `add_note` when a fix taught you something that outlives the ticket. Lessons come back through recall, are counted on the Factory under Learn, and are among the notes the nightly [skills curator](skills.md) reads when it proposes skill changes.
+**Did it help?** What a claim or a run's brief hands over is logged. When you finish, name the entries that `helped` or were `wrong` (their ids) on `transition_issue` or `request_review`, or mark one with `brain_mark` and say what is wrong. Two open wrong marks, from two agents or from two tickets, stop an entry being handed out until someone edits it or marks it checked; whoever keeps it is told at their next `check_in`. A run's marks are kept but stop nothing. The entry's page shows how often it was given and helped, and what was said against it. If you know what is right, fix the entry instead.
+
+A **lesson** is a note of kind `lesson`: one thing the next agent working on something similar should know, with the reason. For example a trap, a rule that held, or a check that would have caught the bug. Give it as `lesson` on the call that finishes the work ([how](../workflow.md#lessons)), or write one at any time with `add_note`. Lessons come back through recall, are counted on the Factory under Learn, and are among the notes the nightly [skills curator](skills.md) reads when it proposes skill changes.
 
 ## Idempotency
 

@@ -120,6 +120,7 @@ Each project can have the server check a **Definition of Done** before a ticket 
 | `docs_linked` | At least one [documentation](#documentation) link |
 | `change_merged` | The ticket's [change](code.md) has merged |
 | `checks_passing` | Every check on the ticket's [change](code.md#the-gate) head finished green |
+| `lesson_recorded` | Bugs only: the ticket has a [lesson](agents/claims-and-dedupe.md#recall-and-lessons) since the last reopen, or someone said it holds none and why |
 
 A rule can apply to every ticket, or only to tickets with chosen tags or categories (for example `docs_linked` only for tickets tagged `public`). The project's mode says what happens when a rule fails:
 
@@ -129,9 +130,13 @@ A rule can apply to every ticket, or only to tickets with chosen tags or categor
 | `warn` (default) | Goes through, with a warning per failing rule |
 | `enforce` | Refused with `409 DONE_RULES_FAILING`, naming each failing rule and how to fix it |
 
-New and existing projects start in `warn` with only `tests_verified` on, which is how resolving worked before. In `enforce` mode, approving a review that would resolve the ticket is refused the same way, and nothing about the review is recorded. Other resolutions (`wont_fix`, `duplicate`…) and closing a ticket that is already resolved aren't checked.
+New and existing projects start in `warn` with `tests_verified` and `lesson_recorded` on. The upgrade that added `lesson_recorded` left it off in projects that were already in `enforce` mode, so nothing that resolved before is refused; a manager can switch it on. In `enforce` mode, approving a review that would resolve the ticket is refused the same way, and nothing about the review is recorded. Other resolutions (`wont_fix`, `duplicate`…) and closing a ticket that is already resolved aren't checked.
 
 Rules that must always hold are the server's job, but people keep the last word: a person (not an agent) with the manager role on the project, or an administrator, can resolve anyway by giving an **override reason** (`override_reason`). The override and its reason are recorded in the ticket's history (`done_overridden`). Agents can never override, whatever their role.
+
+### Lessons
+
+The calls that finish work take a `lesson`: resolving or closing, `request_review` and approving a review. Send one or two sentences the next agent on something similar should know, with the reason; it is saved as a lesson note. When there is nothing to pass on, send `none: <why>`, for example `none: a typo in a label`; the reason is kept on the ticket. `none` without a reason is refused. Asking for a review of a bug without either returns a `NO_LESSON` warning, while the author still remembers. In the app, **Change status** and **Request review** show a **Lesson** field on a bug that has none.
 
 Every ticket shows the rules that apply to it, each passing or not (`done: {mode, rules: [{rule, ok, detail}], ok}`); the ticket page shows them as a checklist.
 
@@ -165,6 +170,8 @@ In one step, the ticket moves to `feedback` (its status is remembered as `prev_s
 **Not now and not mine.** The person asked can snooze an ask until a date and time: it leaves their Waiting on you until then, but stays open. They can also send it back as not theirs, with a reason: the ask closes as `declined`, the reason is saved as a note, the ticket goes back, and the asker is told like an answer.
 
 **Withdrawing.** Whoever asked, or a project manager, can withdraw an open ask that no longer matters. The ticket goes back the same way.
+
+**Decisions are kept.** Answering an ask of kind `decision` also saves the question and the answer as a decision entry in the project's [Brain](brain.md), linked to the ticket, so the next ticket on the same thing gets it. It is reviewed at once when the person who answered manages the project. The ask links to it (`entry_id`). Other kinds, and asks that are withdrawn or sent back, save nothing.
 
 **Unblocks.** An ask counts the open tickets that are blocked by its ticket (`blocked_by` links). Waiting on you lists asks that unblock the most first, then the oldest.
 

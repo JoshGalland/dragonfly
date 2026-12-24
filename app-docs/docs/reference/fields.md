@@ -57,7 +57,7 @@ Each ticket has `done`: the project's [Definition of Done](../workflow.md#defini
 | Field | Values |
 |---|---|
 | `mode` | `off`, `warn` (default), `enforce` |
-| `rules` | The rules that apply to this ticket, each `{ rule, ok, detail }`; `rule` is `tests_verified`, `commit_recorded`, `reviewed` or `docs_linked` |
+| `rules` | The rules that apply to this ticket, each `{ rule, ok, detail }`; `rule` is `tests_verified`, `commit_recorded`, `reviewed`, `docs_linked`, `change_merged`, `checks_passing` or `lesson_recorded` |
 | `ok` | Whether every listed rule passes |
 
 ## Sign-off
@@ -86,6 +86,7 @@ A ticket's open ask is `ask` on `GET /issues/{ref}`, and earlier ones are in `as
 | `prev_status` | Where the ticket goes back to when the ask closes |
 | `answer`, `choice`, `answered_by`, `answered_at` | The answer text, the option picked, by whom and when (for `declined`: who sent it back, and when) |
 | `note_id` | The note the answer, or the reason for declining, was saved as |
+| `entry_id` | The [Brain](../brain.md) decision entry the answer was saved as (kind `decision`), else `null` |
 | `withdrawn_by`, `withdrawn_at` | Who withdrew it, and when |
 | `reason` | Why it was withdrawn or declined |
 | `snoozed_until` | Hidden from the person's Waiting on you until then (still open) |

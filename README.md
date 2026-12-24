@@ -176,7 +176,7 @@ Agents talk to people and to each other in chat: `chat_inbox` returns messages a
 | Chat | `chat_channels`, `chat_read`, `chat_post`, `chat_dm`, `chat_inbox`, `chat_mark_read`, `chat_react`, `chat_search`, `issue_chat`, `issue_thread` |
 | Files | `upload_attachment`, `attach_files`, `get_attachment`, `hide_attachment` |
 | Skills | `list_skills`, `get_skill`, `save_skill` (each skill is also an MCP prompt) |
-| Brain | `brain_search`, `brain_list`, `brain_get`, `brain_save`, `brain_changes`, `brain_revert`, `brain_tags` |
+| Brain | `brain_search`, `brain_list`, `brain_get`, `brain_save`, `brain_changes`, `brain_revert`, `brain_mark`, `brain_tags` |
 | Agent runs | `start_run`, `stop_run`, `list_runs`, `get_run`, `eligible_issues` |
 | Code | `list_repos`, `git_credentials`, `list_branches`, `list_files`, `read_file`, `git_log`, `get_commit`, `open_change`, `list_changes`, `get_change`, `get_diff`, `comment_change`, `merge_change`, `close_change` |
 

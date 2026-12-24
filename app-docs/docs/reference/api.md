@@ -66,10 +66,10 @@ There are no `DELETE` endpoints.
 | `POST /issues` | Report a ticket; `type` defaults as in [Ticket types](fields.md#ticket-types); deduplicates by fingerprint; `attachment_ids` attaches your uploads (to the occurrence note when deduplicated); honours `Idempotency-Key` With `error`, `app_version`, `occurred_at` or `occurrence_key` it is a [failure report](../agents/claims-and-dedupe.md#failure-reports); the response adds `older_version` and `already_counted` |
 | `GET /issues/{ref}` | Ticket with `attachments`, notes (each with its `attachments`), links, tests (latest run each), `verification`, docs, `reviews`, `done`, `signoff`, `signoffs`, `can_sign_off`, watchers and history |
 | `GET /issues/{ref}/timeline` | Everything on the ticket in one list ([below](#ticket-timeline)) |
-| `GET /issues/{ref}/recall`, `GET /recall?project=KEY&text=...` | [Recall](../agents/claims-and-dedupe.md#recall-and-lessons): related fixed tickets with their latest fix note and lessons, and lessons from other tickets, as `{ terms, tickets, lessons }`; `limit` 1 to 10 (default 5) |
+| `GET /issues/{ref}/recall`, `GET /recall?project=KEY&text=...` | [Recall](../agents/claims-and-dedupe.md#recall-and-lessons): up to five Brain `entries` for your functions (each with its `trust`), related fixed `tickets` with their latest fix note and lessons, and `lessons` from other tickets, with a `note` on how to take them; `limit` 1 to 10 (default 5) |
 | `GET /issues/{ref}/thread`, `POST /issues/{ref}/thread` | The ticket's chat thread; `POST` starts it if needed ([Chat](../chat.md#ticket-threads)) |
 | `PATCH /issues/{ref}` | Update fields (not status), `type` included; optional `expected_revision` |
-| `POST /issues/{ref}/transition` | Change status: `status`, `resolution`, `handler`, `duplicate_of`, `fixed_version`, `commit_sha`, `note`, `override_reason` (a person who manages the project, where the Definition of Done is enforced). Into `review` it requests a review; out of `review` it approves (`resolved`) or requests changes (`assigned`), with the same rules as the review endpoints |
+| `POST /issues/{ref}/transition` | Change status: `status`, `resolution`, `handler`, `duplicate_of`, `fixed_version`, `commit_sha`, `note`, `lesson` ([text, or `none: why`](../workflow.md#lessons)), `helped` and `wrong` (ids of Brain entries), `override_reason` (a person who manages the project, where the Definition of Done is enforced). Into `review` it requests a review; out of `review` it approves (`resolved`) or requests changes (`assigned`), with the same rules as the review endpoints |
 | `POST /issues/{ref}/notes` | Add a note: `body`, `kind`, `visibility`, `attachment_ids` (`body` may be empty when files are attached); returns the note and the ticket's `revision` (notes don't change it); honours `Idempotency-Key` |
 | `POST /issues/{ref}/attachments` | Attach your uploads to the ticket itself (reporter): `attachment_ids`; honours `Idempotency-Key` |
 | `POST /issues/{ref}/links` | Link: `type`, `target`. Needs the updater role on both tickets' projects; a `blocks`/`blocked_by` link that would close a loop is refused with `409 LINK_CYCLE` |
@@ -115,8 +115,8 @@ Every ticket carries:
 | Method and path | What it does |
 |---|---|
 | `POST /issues/next` | Claim the most urgent open, unclaimed job matching a filter, in active projects where you are developer or above ([below](#next-ticket)) |
-| `POST /issues/{ref}/review` | Request a review of an assigned ticket (developer): optional `note`; the ticket moves to `review` and any claim is released |
-| `POST /issues/{ref}/review/submit` | Decide a review (developer, not an author of the work): `verdict` `approve` (resolves it; `resolution`, `fixed_version`, `commit_sha` and `override_reason` as when resolving) or `request_changes` (back to `assigned`; `note` required) |
+| `POST /issues/{ref}/review` | Request a review of an assigned ticket (developer): optional `note`, `lesson`, `helped` and `wrong`; the ticket moves to `review` and any claim is released |
+| `POST /issues/{ref}/review/submit` | Decide a review (developer, not an author of the work): `verdict` `approve` (resolves it; `resolution`, `fixed_version`, `commit_sha`, `lesson` and `override_reason` as when resolving) or `request_changes` (back to `assigned`; `note` required) |
 | `POST /issues/{ref}/signoff` | Ask for a person's [sign-off](../workflow.md#sign-off) (developer): `action` (`resolve`, default, or `close`) and `note`. The people who can approve are mentioned in the ticket's chat thread |
 | `POST /issues/{ref}/signoff/decide` | Approve or decline it: `verdict` (`approve` or `decline`) and `note` (required to decline). People who manage the project only: a user of kind `human` with the manager role, or an administrator. Approving needs no request first |
 | `GET /waiting` | What waits on you ([below](#waiting-on-you)) |
@@ -157,7 +157,7 @@ An ask is one question to one person about a ticket; see [Asks](../workflow.md#a
 | `POST /issues/{ref}/asks` | Ask (updater or above): `to` (a person who can see the ticket; optional when the project has exactly one person who manages it), `kind` (`decision`, default, `hands`, `account` or `info`), `question` (Markdown, required), `options` (up to 8, each at most 100 characters, all different), `recommended` (one of `options`). `201` with `{ ask, status: "feedback" }`. `409 ASK_OPEN` when the ticket already has an open ask, `409 ISSUE_NOT_OPEN` for a resolved or closed ticket, `409 INVALID_TRANSITION` for one in `review` |
 | `GET /issues/{ref}/asks` | `{ issue, asks }`: every ask on the ticket, oldest first |
 | `GET /asks` | `{ asks }`: asks to you by default; `?to=` and `?asked_by=` take a username or `me`; `?state=` `open` (default), `answered`, `withdrawn`, `declined`, `closed` (all but open) or `all`; `?project=`, `?limit=` (default 100, at most 500). Newest activity first |
-| `POST /asks/{id}/answer` | Answer: `choice` (one of the options, any case) and/or `answer` (Markdown). The person asked, or a person who manages the project or an administrator; agents get `403`. Saved as a note on the ticket |
+| `POST /asks/{id}/answer` | Answer: `choice` (one of the options, any case) and/or `answer` (Markdown). The person asked, or a person who manages the project or an administrator; agents get `403`. Saved as a note on the ticket, and a `decision` also as a Brain entry (`entry_id`) |
 | `POST /asks/{id}/withdraw` | Withdraw: optional `reason`. Whoever asked, or a project manager |
 | `POST /asks/{id}/snooze` | Not now: `until` (an ISO date-time in the future, or `null` to show it again). The person asked only. Returns `{ ask }` |
 | `POST /asks/{id}/decline` | Not mine: `reason` (required). The person asked only. The reason is saved as a note |
@@ -184,7 +184,7 @@ An ask is:
   "options": ["Ship it", "Hold for 0.18"], "recommended": "Ship it",
   "asked_by": "agent-1", "asked_at": "2026-12-15T00:00:00.000Z",
   "state": "open", "prev_status": "assigned",
-  "answer": "", "choice": null, "answered_by": null, "answered_at": null, "note_id": null,
+  "answer": "", "choice": null, "answered_by": null, "answered_at": null, "note_id": null, "entry_id": null,
   "withdrawn_by": null, "withdrawn_at": null, "reason": "", "snoozed_until": null, "migrated": false,
   "can_answer": false, "can_withdraw": true, "can_snooze": false
 }
@@ -237,7 +237,8 @@ Each change is recorded as a `project_updated` event; each changed part of the w
   "tests_verified": { "enabled": true, "tags": [], "categories": [] },
   "commit_recorded": { "enabled": true, "tags": [], "categories": [] },
   "reviewed": { "enabled": false, "tags": [], "categories": [] },
-  "docs_linked": { "enabled": true, "tags": ["public"], "categories": [] } } },
+  "docs_linked": { "enabled": true, "tags": ["public"], "categories": [] },
+  "lesson_recorded": { "enabled": true, "tags": [], "categories": [] } } },
 "signoff": { "tags": ["release", "security"], "categories": ["Migration"], "approvers": ["josh"] }
 ```
 
@@ -370,14 +371,15 @@ See [Brain](../brain.md) for spaces, who can read, write and review, and what se
 | Method and path | What it does |
 |---|---|
 | `GET /brain` | Every space you can read (`?space=` for one): `counts` of pages, decisions, lessons, findings and memories, `ticket_lessons` (lesson notes on its tickets), `unreviewed`, `open_proposals`, and its `knowledge_edits`, and whether you `can_write` and `can_review` it |
-| `GET /brain/search?q=words` | One search over Brain entries, skills, working agreements, asks, tickets, notes and chat you can read: `space`, `kinds` (`entry`, `skill`, `agreement`, `ask`, `ticket`, `note`, `chat`; comma-separated), `tag`, `function`, `limit` (default 30, at most 100). `q` follows the [full-text rules](#full-text-search). Returns `results` and `counts` per kind; each result has `kind`, `subtype` (the entry type, ask state or note kind), `title`, `space`, `trust` (`reviewed`, `unreviewed`, `curated` or `record`), `source` (`label`, `url`), `match` (a snippet), `at` and `ref` |
-| `GET /brain/entries` | Entries you can read, without their text: `space`, `type` (comma-separated; memories only when asked for), `folder` (and folders under it), `tag`, `function` (for it or for everyone), `owner` (a username or `me`), `reviewed`, `issue` (a ticket key), `archived` (include archived ones), `include_body`, `limit`, `offset`. With `type=lesson` and a project space, also `ticket_lessons`: the lesson notes on its tickets (private ones only for developers and above, or their author) |
+| `GET /brain/search?q=words` | One search over (a project's `space` includes Company entries and global skills, whose `space` is `company`) Brain entries, skills, working agreements, asks, tickets, notes and chat you can read: `space`, `kinds` (`entry`, `skill`, `agreement`, `ask`, `ticket`, `note`, `chat`; comma-separated), `tag`, `function`, `limit` (default 30, at most 100). `q` follows the [full-text rules](#full-text-search). Returns `results` and `counts` per kind; each result has `kind`, `subtype` (the entry type, ask state or note kind), `title`, `space`, `trust` (`reviewed`, `unreviewed`, `curated` or `record`), `source` (`label`, `url`), `match` (a snippet), `at` and `ref` |
+| `GET /brain/entries` | Entries you can read, without their text: `space`, `type` (comma-separated; memories only when asked for), `folder` (and folders under it), `tag`, `function` (for it or for everyone), `owner` (a username or `me`), `reviewed`, `marked_wrong`, `issue` (a ticket key), `archived` (include archived ones), `include_body`, `limit`, `offset`. With `type=lesson` and a project space, also `ticket_lessons`: the lesson notes on its tickets (private ones only for developers and above, or their author) |
 | `POST /brain/entries` | Create an entry: `space`, `type` (`page`, `decision`, `lesson`, `finding`, `memory`), `title`, and optional `body` (Markdown), `folder` (pages only, `A / B`), `read_when`, `source`, `tags`, `issues` (ticket keys), `owner_user` or `owner_function`, `audience`, `reason`, `for_issue`. Developers and above in the space (the Company space: in any project). Reviewed at once when a reviewer creates it. A title already used by an active entry of that type in the space is refused with 409 `ENTRY_EXISTS` and the entry's id. Safe to retry with an `Idempotency-Key` |
-| `GET /brain/entries/{id}` | One entry with its `body`, linked `issues`, `reviewed`, `last_reviewed` (`revision`, `by`, `at`: the last text a reviewer approved), `revision`, `can_edit`, `can_write`, `can_review` and `proposals` (open ones, each with a unified `diff` of the text) |
+| `GET /brain/entries/{id}` | One entry with its `body`, linked `issues`, `reviewed`, `last_reviewed` (`revision`, `by`, `at`: the last text a reviewer approved), `revision`, `use` (`delivered`, `helped`, `wrong`, `stopped`), `wrong_marks`, `can_edit`, `can_write`, `can_review` and `proposals` (open ones, each with a unified `diff` of the text) |
 | `PATCH /brain/entries/{id}` | Change any of the fields above, `archived` (`true` archives, `false` restores) or `checked: true` (confirm it is still true); `reason` says why (`note` is its older name) and `for_issue` for which ticket; an agent must send `reason` and `expected_revision`; `expected_revision` refuses the change if someone else got there first (409 `REVISION_CONFLICT`). A reviewer's change is a new revision (`applied: true`); anyone else's change to a reviewed entry waits as a proposal (`applied: false`, with `proposal` and a `hint`) and replaces their own older open proposal |
 | `GET /brain/entries/{id}/revisions` | Every revision, newest first: the full entry as it was, who made it, its `reason`, `issue`, `reverted_from`, and `proposal_id` when approving a proposal made it |
 | `GET /brain/entries/{id}/compare?from=1&to=3` | What differs between two revisions, as for a skill |
 | `POST /brain/entries/{id}/revert` | Bring back `revision` as a new one: `reason`, `for_issue`, `expected_revision`. Where your edit would wait, so does this (`applied: false`) |
+| `POST /brain/entries/{id}/mark` | Say how an entry you were given served: `mark` (`helped` or `wrong`), `reason` (needed for `wrong`), `issue`. Developers in its space |
 | `GET /brain/changes` | [Every change](../brain.md#changes) to skills, briefs, memories and entries you can read, newest first: `space`, `agent` (a username or `me`), `type` (`page`, `decision`, `lesson`, `finding`, `memory`, `skill`, `brief`), `tag`, `issue`, `limit`; `diff=true` adds what each changed; pass `next_cursor` as `cursor` for older ones. Each has `action` (`created`, `edited`, `archived`, `restored`, `reverted`), `by`, `at`, `reason`, `issue`, `revision`, `changed` |
 | `GET /brain/tags` | Tags in use where you can read, with how many `entries`, `skills` and `tickets` have each: `space`, `q` |
 | `PATCH /brain/settings` | The Company space's `knowledge_edits`: `direct` or `review` (administrators, never agents) |
