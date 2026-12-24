@@ -1152,7 +1152,7 @@ function SelfHealing(props: { s: FactoryState }) {
           {': '}
           <span class="font-mono font-semibold text-ink tabular-nums">{h().intake.reports ?? 0}</span> failure {(h().intake.reports ?? 0) === 1 ? 'report' : 'reports'} in {props.s.days} days
           {` · ${plural(h().intake.new_tickets ?? 0, 'new ticket')}`}
-          <Show when={h().intake.older_version}>{` · ${h().intake.older_version} from versions older than the fix`}</Show>
+          <Show when={h().intake.older_version}>{` · ${h().intake.older_version} from before the fix`}</Show>
           <Show when={h().intake.last_report_at}>{` · latest ${ago(h().intake.last_report_at!, now())}`}</Show>
           <Show when={h().intake.self_report}>{' · this server reports its own errors here'}</Show>
         </p>

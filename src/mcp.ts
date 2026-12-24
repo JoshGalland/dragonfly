@@ -174,7 +174,7 @@ export function buildMcpServer(rawCall: Caller, opts: McpOptions = {}) {
   );
   tool(
     'report_issue',
-    'File a ticket: a bug, feature, suggestion, documentation or release (type; default from a type:<value> tag, else feature for severity feature, else bug). With a fingerprint or error stack, a repeat report adds an occurrence to the existing ticket (deduplicated: true) and reopens it if it was fixed (regression: true). For a crash or error from a running app, send error, app_version and, when you have one, occurrence_key: a report from a version older than the fix adds an occurrence without reopening (older_version: true), and an occurrence_key already seen is not counted again (already_counted: true).',
+    'File a ticket: a bug, feature, suggestion, documentation or release (type; default from a type:<value> tag, else feature for severity feature, else bug). With a fingerprint or error stack, a repeat report adds an occurrence to the existing ticket (deduplicated: true) and reopens it if it was fixed (regression: true). For a crash or error from a running app, send error, app_version, occurred_at and, when you have one, occurrence_key: a report from a version older than the fix (older_version: true), or of a failure that happened before the fix was resolved (before_fix: true), adds an occurrence without reopening, and an occurrence_key already seen is not counted again (already_counted: true).',
     { ...S.ReportIssue.shape, idempotency_key: idemKey },
     false,
     ({ idempotency_key, ...body }) => call('POST', '/api/v1/issues', body, idempotency_key ? { 'idempotency-key': idempotency_key } : undefined),

@@ -173,7 +173,7 @@ export const ReportIssue = z.object({
   fingerprint: z.string().trim().min(1).max(200).optional().describe('Stable identity of this defect; a repeat report adds an occurrence instead of a new ticket'),
   error: ErrorInfo.optional().describe('Crash details; used to derive a fingerprint when none is given'),
   app_version: z.string().trim().min(1).max(100).optional().describe('Version of the app that failed, e.g. "0.3.1 (42)". A repeat report from a version older than the ticket\'s fixed version adds an occurrence without reopening it'),
-  occurred_at: z.string().datetime({ offset: true }).optional().describe('When the failure happened, if known (the report time is recorded anyway)'),
+  occurred_at: z.string().datetime({ offset: true }).optional().describe('When the failure happened, if known (the report time is recorded anyway). A failure that happened before the ticket was resolved as fixed does not reopen it (before_fix: true)'),
   occurrence_key: z.string().trim().min(8).max(200).optional().describe('Identity of this one occurrence, e.g. a hash of the crash report. A report whose key the project has already seen is not counted again (already_counted: true)'),
   commit_sha: sha.optional(),
   branch: text(200).optional(),

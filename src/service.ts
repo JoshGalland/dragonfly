@@ -1546,6 +1546,22 @@ export class Service {
     return want.length !== have.length || want.some((n) => !have.includes(n));
   }
 
+  /**
+   * When a ticket that is done was resolved: the first move into resolved or closed since it was last open. Closing a
+   * resolved ticket later doesn't move this. Null when no such event exists (the status column is then the best guess).
+   */
+  private fixedSince(issueId: number): string | null {
+    const moves = this.db
+      .prepare("SELECT new_value, created_at FROM events WHERE issue_id = ? AND type = 'status_changed' ORDER BY id DESC")
+      .all(issueId) as Row[];
+    let at: string | null = null;
+    for (const m of moves) {
+      if (!DONE_STATUSES.includes(m.new_value as any)) break;
+      at = m.created_at as string;
+    }
+    return at ?? ((this.db.prepare('SELECT status_changed_at FROM issues WHERE id = ?').get(issueId) as Row | undefined)?.status_changed_at as string | null) ?? null;
+  }
+
   reportIssue(actor: Actor, input: In<typeof S.ReportIssue>, idempotencyKey?: IdemKey) {
     this.need(actor, 'write');
     return this.idempotent(actor, idempotencyKey, () =>
@@ -1569,7 +1585,7 @@ export class Service {
           const seen = this.db.prepare('SELECT issue_id FROM failure_reports WHERE project_id = ? AND occurrence_key = ?').get(p.id, input.occurrence_key) as Row | undefined;
           if (seen) {
             const { row, role } = this.issueRow(actor, String(seen.issue_id));
-            return { issue: this.issueDto(row, role), created: false, deduplicated: true, regression: false, older_version: false, already_counted: true };
+            return { issue: this.issueDto(row, role), created: false, deduplicated: true, regression: false, older_version: false, before_fix: false, already_counted: true };
           }
         }
 
@@ -1584,18 +1600,24 @@ export class Service {
               ? ((this.db.prepare('SELECT name FROM versions WHERE id = ?').get(dup.fixed_version_id) as Row | undefined)?.name as string | undefined) ?? null
               : null;
             const older = wasFixed && !!input.app_version && !!fixedIn && compareVersions(input.app_version, fixedIn) === -1;
-            const regression = wasFixed && !older;
+            // Nor does a failure that happened before the fix was resolved (DF-59): a log exported late, say. This
+            // needs no version, so it also holds where versions don't compare (milestone names, one build number).
+            const fixedAt = wasFixed && failure && occurredAt && !older ? this.fixedSince(dup.id as number) : null;
+            const beforeFix = !!fixedAt && occurredAt! < fixedAt;
+            const regression = wasFixed && !older && !beforeFix;
             this.db.prepare('UPDATE issues SET occurrences = occurrences + 1, last_seen_at = ? WHERE id = ?').run(now, dup.id);
             this.event(actor, p.id, dup.id, 'occurrence', 'occurrences', dup.occurrences, dup.occurrences + 1, {
-              commit_sha: input.commit_sha, environment: input.environment, app_version: input.app_version, ...(failure ? { failure: true } : {}), ...(older ? { older_version: true } : {}),
+              commit_sha: input.commit_sha, environment: input.environment, app_version: input.app_version, ...(failure ? { failure: true } : {}), ...(older ? { older_version: true } : {}), ...(beforeFix ? { before_fix: true } : {}),
             });
-            fail(dup.id, regression ? 'regression' : older ? 'older_version' : 'repeat');
+            fail(dup.id, regression ? 'regression' : older || beforeFix ? 'older_version' : 'repeat');
             const bits = [
               regression
                 ? `Regression: seen again after being ${dup.status} as fixed.`
                 : older
                   ? `Seen again on ${input.app_version}, which is older than the fix in ${fixedIn}: not reopened.`
-                  : 'Seen again.',
+                  : beforeFix
+                    ? `Reported now, but it happened before the fix was resolved (${fixedAt}): not reopened.`
+                    : 'Seen again.',
               input.app_version && !older ? `App version ${input.app_version}.` : '',
               occurredAt ? `Happened ${occurredAt}.` : '',
               input.commit_sha ? `Commit ${input.commit_sha}.` : '',
@@ -1616,7 +1638,7 @@ export class Service {
             if (regression) this.touch(dup.id);
             else this.touchUpdated(dup.id);
             const { row, role } = this.issueRow(actor, String(dup.id));
-            return { issue: this.issueDto(row, role), created: false, deduplicated: true, regression, older_version: older, already_counted: false };
+            return { issue: this.issueDto(row, role), created: false, deduplicated: true, regression, older_version: older, before_fix: beforeFix, already_counted: false };
           }
         }
 
@@ -1648,7 +1670,7 @@ export class Service {
         this.db.prepare('INSERT INTO monitors (issue_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING').run(id, actor.id);
         this.event(actor, p.id, id, 'created', null, null, null, { summary: input.summary, type, severity: input.severity });
         const { row, role } = this.issueRow(actor, String(id));
-        return { issue: this.issueDto(row, role), created: true, deduplicated: false, regression: false, older_version: false, already_counted: false };
+        return { issue: this.issueDto(row, role), created: true, deduplicated: false, regression: false, older_version: false, before_fix: false, already_counted: false };
       }),
     );
   }

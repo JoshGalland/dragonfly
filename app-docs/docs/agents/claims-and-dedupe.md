@@ -37,7 +37,7 @@ A **failure report** is a report about a crash or error in a running app. It is 
 |---|---|
 | `error` | `type`, and optionally `message` and `stack`. Without a `fingerprint`, one is derived from it (above) |
 | `app_version` | The version of the app that failed, for example `0.3.1 (42)`. Kept with the report and added to a new ticket's environment |
-| `occurred_at` | When it happened, if known |
+| `occurred_at` | When it happened, if known. Send it whenever you have it: it is how a late report is told from a regression |
 | `occurrence_key` | The identity of this one occurrence, for example a hash of the crash report line (8 to 200 characters). A key the project has already seen is not counted again: the response has `already_counted: true` and nothing is written. Use it when the same file may be imported twice |
 
 Send your own `fingerprint` when the stack is not symbolicated. The derived fingerprint removes memory addresses, so two different crashes whose frames are only `binary+0xoffset` would look the same. Build the fingerprint from what tells crashes apart: platform, kind, app version, signal or exception name, and the top frames with their offsets.
@@ -47,6 +47,7 @@ Send your own `fingerprint` when the stack is not symbolicated. The derived fing
 | The report's app version is | What happens | Response |
 |---|---|---|
 | older than the fixed version | Occurrence recorded; the ticket stays fixed. A crash from an old build, sent late, doesn't mean the fix failed | `deduplicated: true`, `older_version: true` |
+| any, and `occurred_at` is before the ticket was resolved as fixed | Occurrence recorded; the ticket stays fixed. A log exported a week after the crash doesn't mean the fix failed. This needs no version, so it works where versions don't compare (milestone names, or a build number that never changes) | `deduplicated: true`, `before_fix: true` |
 | the fixed version or newer | The ticket reopens as a regression | `deduplicated: true`, `regression: true` |
 | unknown, or the ticket has no fixed version | The ticket reopens as a regression | `deduplicated: true`, `regression: true` |
 

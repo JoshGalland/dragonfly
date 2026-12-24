@@ -102,7 +102,7 @@ Set `DRAGONFLY_SELF_REPORT` to a project key and Dragonfly files its own failure
 | The server process dies on an uncaught error | The error is written to `crash.json` beside the database before the process exits. The next start files *Server crashed: …* (severity crash, tagged `server-crash`) and removes the file |
 | An error in the web app, in a signed-in person's browser | *Web app error: …*, tagged `web-error`, with the page path and who saw it. Failed API calls are not sent |
 
-The same error is one ticket: repeats add occurrences, and an error that comes back after the ticket was fixed reopens it as a regression, unless it comes from a version older than the fix. The reports carry the server's version.
+The same error is one ticket: repeats add occurrences, and an error that comes back after the ticket was fixed reopens it as a regression, unless it comes from a version older than the fix or happened before the fix was resolved. The reports carry the server's version.
 
 Limits keep a failing server from flooding the project: the same error is filed at most once in ten minutes, the server files at most 20 reports an hour, and each person's browser sends at most five in ten minutes.
 
