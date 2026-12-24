@@ -167,13 +167,14 @@ describe('tests that verify a fix', () => {
     expect(bare.body.status).toBe('resolved');
     expect(bare.body.warnings).toEqual([
       { code: 'NO_TEST_RUN', message: expect.any(String), hint: 'Record the test that proves the fix with POST /api/v1/issues/YT-1/tests (name, result, commit_sha).' },
+      { code: 'NO_LESSON', message: expect.any(String), hint: expect.stringContaining('Pass lesson') },
     ]);
 
     await asAdmin('POST', '/issues/YT-2/tests', { name: 't', result: 'fail' });
     expect((await asAdmin('POST', '/issues/YT-2/transition', { status: 'resolved' })).body.warnings[0].code).toBe('TESTS_FAILING');
 
     await asAdmin('POST', '/issues/YT-3/tests', { name: 't', result: 'pass' });
-    const ok = await asAdmin('POST', '/issues/YT-3/transition', { status: 'resolved' });
+    const ok = await asAdmin('POST', '/issues/YT-3/transition', { status: 'resolved', lesson: 'none: a test ticket' });
     expect(ok.body.warnings).toBeUndefined();
     // Not for other resolutions or statuses.
     await asAdmin('POST', '/issues', { project: 'YT', summary: 'Fourth issue' });

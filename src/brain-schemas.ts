@@ -97,6 +97,7 @@ export const EntriesQuery = z.object({
   owner: z.string().trim().max(64).optional().describe('Only entries this user keeps ("me" for yours), e.g. with type memory'),
   reviewed: z.boolean().optional().describe('true: only reviewed entries; false: only unreviewed ones'),
   issue: z.string().trim().max(40).optional().describe('Only entries linked to this ticket'),
+  marked_wrong: z.boolean().optional().describe('true: only entries with an open "wrong" mark'),
   archived: z.boolean().optional().describe('Include archived entries'),
   include_body: z.boolean().optional().describe("Include each entry's body (otherwise only brain_get / GET /brain/entries/:id returns it)"),
   limit: z.number().int().min(1).max(500).default(200),
@@ -122,7 +123,7 @@ export const BrainSearchQuery = z.object({
     .min(1)
     .max(200)
     .describe('Words to find (all must match, any order, case-insensitive); "quoted phrases" match in order; word* matches a prefix (the last word always does)'),
-  space: space.optional().describe('"company" (Company entries and global skills) or a project key; omit to search everything you can read'),
+  space: space.optional().describe('"company" (Company entries and global skills), or a project key (its own, plus Company entries and the global skills it does not replace, labelled company); omit to search everything you can read'),
   kinds: z.array(z.enum(SEARCH_KINDS)).max(SEARCH_KINDS.length).optional().describe('Only these kinds: entry, skill, agreement, ask, ticket, note, chat (default: all)'),
   tag: z.string().trim().toLowerCase().max(50).optional().describe('Only entries, skills and tickets with this tag'),
   function: z.string().trim().toLowerCase().max(32).optional().describe('Only entries and skills for this member function (those for everyone included)'),
@@ -134,6 +135,15 @@ export const BrainOverviewQuery = z.object({ space: space.optional() });
 export const BrainSettings = z.object({
   knowledge_edits: z.enum(KNOWLEDGE_EDITS).describe('For Company entries: direct (developers, agents included, change them at once) or review (edits to reviewed entries wait for an administrator)'),
 });
+
+/** POST /brain/entries/:id/mark: how an entry served whoever was given it. */
+export const MarkEntry = z
+  .object({
+    mark: z.enum(['helped', 'wrong']).describe('helped: it was right and useful. wrong: it is not true (any more)'),
+    issue: changeIssue.optional().describe('The ticket you were working on (a key such as YT-12)'),
+    reason: z.string().trim().max(1000).optional().describe('What is wrong with it, or how it helped; needed for wrong'),
+  })
+  .refine((m) => m.mark !== 'wrong' || !!m.reason, { message: 'say what is wrong, for whoever fixes it', path: ['reason'] });
 
 export const TagsQuery = z.object({
   space: space.optional().describe('"company" or a project key; omit for every space you can read'),

@@ -1299,6 +1299,50 @@ const MIGRATIONS: string[] = [
     INSERT INTO brain_fts (brain_fts, rowid, title, read_when, body, tags) VALUES ('delete', old.id, old.title, old.read_when, old.body, old.tags);
   END;
   INSERT INTO brain_fts (brain_fts) VALUES ('rebuild');
+  `,  // 31: knowledge flow (DF-57). The Definition of Done rule lesson_recorded (bugs only) joins the rules of every project
+  // except those already enforcing theirs, where it would start refusing resolves nobody agreed to: their managers can
+  // switch it on. "No lesson, because ..." is kept per ticket. An answered decision ask names the decision entry it
+  // became (so it never becomes two). Deliveries: what recall handed to whom, on a claim or in a run's brief, one row per
+  // Brain entry or lesson note. Marks: an agent's word on an entry it was given, helped or wrong; editing, approving or
+  // checking the entry clears its open wrong marks.
+  `
+  UPDATE projects SET done_rules = json_set(done_rules, '$.lesson_recorded', json('{}')) WHERE done_mode <> 'enforce' AND json_valid(done_rules);
+  CREATE TABLE no_lessons (
+    id INTEGER PRIMARY KEY,
+    issue_id INTEGER NOT NULL REFERENCES issues(id),
+    reason TEXT NOT NULL,
+    stated_by INTEGER NOT NULL REFERENCES users(id),
+    stated_at TEXT NOT NULL
+  );
+  CREATE INDEX no_lessons_issue ON no_lessons (issue_id);
+  ALTER TABLE asks ADD COLUMN entry_id INTEGER REFERENCES brain_entries(id);
+  CREATE TABLE knowledge_deliveries (
+    id INTEGER PRIMARY KEY,
+    entry_id INTEGER REFERENCES brain_entries(id),
+    note_id INTEGER REFERENCES notes(id),
+    revision INTEGER,
+    issue_id INTEGER NOT NULL REFERENCES issues(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    run_id INTEGER REFERENCES runs(id),
+    via TEXT NOT NULL CHECK (via IN ('claim','run')),
+    delivered_at TEXT NOT NULL,
+    CHECK ((entry_id IS NULL) <> (note_id IS NULL))
+  );
+  CREATE INDEX knowledge_deliveries_entry ON knowledge_deliveries (entry_id);
+  CREATE INDEX knowledge_deliveries_issue ON knowledge_deliveries (issue_id);
+  CREATE TABLE brain_marks (
+    id INTEGER PRIMARY KEY,
+    entry_id INTEGER NOT NULL REFERENCES brain_entries(id),
+    revision INTEGER NOT NULL,
+    issue_id INTEGER REFERENCES issues(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    run_id INTEGER REFERENCES runs(id),
+    mark TEXT NOT NULL CHECK (mark IN ('helped','wrong')),
+    reason TEXT NOT NULL DEFAULT '',
+    marked_at TEXT NOT NULL,
+    cleared_at TEXT
+  );
+  CREATE INDEX brain_marks_entry ON brain_marks (entry_id, mark);
   `,
 ];
 

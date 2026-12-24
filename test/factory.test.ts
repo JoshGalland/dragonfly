@@ -299,11 +299,11 @@ describe('GET /factory', () => {
     expect(f.review.items[1]).toMatchObject({ reviewer: null });
     // Sign-off is built (0.12.0) but this project asks for none: offline, saying how to turn it on.
     expect(f.review.signoff).toMatchObject({ status: 'offline', reason: expect.stringContaining('no tags or categories'), pending: [], recent: [], approvers: ['kim'] });
-    // The default Definition of Done (warn, tests verified) on items in review and ready to push.
+    // The default Definition of Done (warn: tests verified, a lesson on a bug) on items in review and ready to push.
     expect(f.review.done_mode).toBe('warn');
-    expect(f.review.items[1]).toMatchObject({ signoff: null, done: { mode: 'warn', ok: false, rules: 1, failing: [{ rule: 'tests_verified' }] } });
+    expect(f.review.items[1]).toMatchObject({ signoff: null, done: { mode: 'warn', ok: false, rules: 2, failing: [{ rule: 'tests_verified' }, { rule: 'lesson_recorded' }] } });
     expect(f.review.ready_to_push).toBe(1);
-    expect(f.production.groups.ready_to_push[0].done).toMatchObject({ ok: false, failing: [{ rule: 'tests_verified' }] });
+    expect(f.production.groups.ready_to_push[0].done).toMatchObject({ ok: false, failing: [{ rule: 'tests_verified' }, { rule: 'lesson_recorded' }] });
 
     expect(f.production.status).toBe('live');
     expect(f.production.github).toMatchObject({ connected: true, repo: 'acme/app', default_branch: 'main', authenticated: true, latest_release: { tag: 'v1.0.0' } });
@@ -401,10 +401,10 @@ describe('GET /factory', () => {
       expect.objectContaining({ key: 'YT-6', outcome: 'declined', decided_by: 'kim', decision_note: 'Needs a migration note', requested_by: 'bot', implicit: false }),
     ]);
     const yt9 = f.review.items.find((i: any) => i.key === 'YT-9');
-    expect(yt9).toMatchObject({ signoff: 'pending', done: { mode: 'enforce', ok: false, rules: 2 } });
-    expect(yt9.done.failing.map((r: any) => r.rule)).toEqual(['tests_verified', 'commit_recorded']);
-    // The ready-to-push fix has its commit, so only its tests fail.
-    expect(f.production.groups.ready_to_push[0].done).toMatchObject({ ok: false, rules: 2, failing: [{ rule: 'tests_verified' }] });
+    expect(yt9).toMatchObject({ signoff: 'pending', done: { mode: 'enforce', ok: false, rules: 3 } });
+    expect(yt9.done.failing.map((r: any) => r.rule)).toEqual(['tests_verified', 'commit_recorded', 'lesson_recorded']);
+    // The ready-to-push fix has its commit, so only its tests and its lesson are missing.
+    expect(f.production.groups.ready_to_push[0].done).toMatchObject({ ok: false, rules: 3, failing: [{ rule: 'tests_verified' }, { rule: 'lesson_recorded' }] });
     // Agents see the same, but can't decide.
     expect((await bot('GET', '/factory?project=YT')).body.review.signoff).toMatchObject({ can_decide: false, pending: [expect.objectContaining({ key: 'YT-9' })] });
     // Definition of Done off: no checks on items.
@@ -449,10 +449,10 @@ describe('GET /factory', () => {
 describe('project GitHub setting', () => {
   it('the migration adds the columns to existing projects, empty', async () => {
     const { db, asAdmin } = await setup({ github: null });
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(30);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(31);
     db.exec(UNDO_0130 + 'PRAGMA user_version = 19;');
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(30);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(31);
     expect((await asAdmin('GET', '/projects/YT')).body.github).toEqual({ repo: null, default_branch: null });
   });
 

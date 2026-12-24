@@ -35,6 +35,8 @@ export interface AskDto {
   answered_at: string | null;
   /** The note the answer (or the "not mine" reason) was saved as. */
   note_id: number | null;
+  /** The Brain entry a decision's answer was saved as (DF-57). */
+  entry_id: number | null;
   withdrawn_by: string | null;
   withdrawn_at: string | null;
   /** Why it was withdrawn or declined. */
@@ -131,6 +133,7 @@ export class AskService {
       answered_by: r.answered_name ?? null,
       answered_at: r.answered_at ?? null,
       note_id: r.note_id ?? null,
+      entry_id: r.entry_id ?? null,
       withdrawn_by: r.withdrawn_name ?? null,
       withdrawn_at: r.withdrawn_at ?? null,
       reason: r.reason ?? '',
@@ -410,7 +413,11 @@ export class AskService {
       this.db
         .prepare("UPDATE asks SET state = 'answered', answer = ?, choice = ?, answered_by = ?, answered_at = ?, note_id = ? WHERE id = ?")
         .run(answer, choice, actor.id, now, noteId, id);
-      this.svc.runEvent(actor, r.project_id, r.issue_id, 'ask_answered', { ask_id: id, choice, note_id: noteId });
+      // A decision outlives its ticket: it becomes a decision entry in the project's Brain. An answered ask can't be
+      // answered again (ASK_CLOSED), so it becomes one entry, once.
+      const entryId = r.kind === 'decision' ? this.svc.brain.saveDecision(actor, { ...r, choice, answer }) : null;
+      if (entryId) this.db.prepare('UPDATE asks SET entry_id = ? WHERE id = ?').run(entryId, id);
+      this.svc.runEvent(actor, r.project_id, r.issue_id, 'ask_answered', { ask_id: id, choice, note_id: noteId, ...(entryId ? { entry_id: entryId } : {}) });
       const restored = this.restore(actor, r);
       if (r.asked_by !== actor.id)
         this.notice(actor, key, `@${r.by_name} ${actor.username} answered your question on ${key}: ${oneLine([choice, answer].filter(Boolean).join(': ') || '(no text)')}${restored.restored ? ` It is back in ${r.prev_status}.` : ''}`);

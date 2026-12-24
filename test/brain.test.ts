@@ -200,7 +200,9 @@ describe('brain search', () => {
     const kinds = new Set(r.body.results.map((h: any) => h.kind));
     for (const k of ['entry', 'skill', 'agreement', 'ask', 'ticket', 'note', 'chat']) expect(kinds).toContain(k);
     const by = (k: string) => r.body.results.find((h: any) => h.kind === k);
-    expect(by('entry')).toMatchObject({ trust: 'unreviewed', subtype: 'lesson', space: 'YT', source: { url: expect.stringMatching(/^\/brain\/entries\/\d+$/) } });
+    // The answered decision ask is an entry too (DF-57), reviewed since a manager answered.
+    expect(r.body.results.find((h: any) => h.subtype === 'decision')).toMatchObject({ trust: 'reviewed', title: 'Ship the zebrafish fix today?' });
+    expect(r.body.results.find((h: any) => h.kind === 'entry' && h.subtype === 'lesson')).toMatchObject({ trust: 'unreviewed', subtype: 'lesson', space: 'YT', source: { url: expect.stringMatching(/^\/brain\/entries\/\d+$/) } });
     expect(by('skill')).toMatchObject({ trust: 'curated', title: 'zebrafish-release', space: 'company', source: { label: 'Global skill' } });
     expect(by('agreement')).toMatchObject({ trust: 'curated', source: { url: '/projects/YT?tab=agents' }, subtype: 'instructions' });
     expect(by('ask')).toMatchObject({ trust: 'record', source: { url: `/issues/${t}` } });
@@ -257,19 +259,19 @@ describe('brain lessons with 0.21.0 lessons and recall', () => {
 
     const other = (await agent('POST', '/issues', { project: 'YT', summary: 'Bluetooth headset audio drops on route change' })).body.issue.key;
     const r = await agent('GET', `/issues/${other}/recall`);
-    expect(r.body.brain_lessons.map((l: any) => [l.title, l.space, l.reviewed])).toEqual(
+    expect(r.body.entries.map((l: any) => [l.title, l.space, l.trust === 'reviewed'])).toEqual(
       expect.arrayContaining([['Bluetooth headset routing', 'YT', false], ['Headset audio on every app', 'company', true]]),
     );
     // A fresh claim and a run brief carry them too.
     const claim = await agent('POST', `/issues/${other}/claim`, {});
-    expect(claim.body.recall.brain_lessons.length).toBe(2);
+    expect(claim.body.recall.entries.length).toBe(2);
     const pack = workPack({
       run: { id: 1, attempt: 1, minutes: 30, adapter: 'fake', agent: 'bot' },
       issue: { key: other, summary: 's', severity: 'minor', priority: 'normal', status: 'assigned', notes: [] },
       project: {}, neverTouch: [], earlierRuns: [], repo: null,
       recall: svc.recall.forIssue(svc.actorForUser(svc.userByName('bot')), other),
     });
-    expect(typeof pack === 'string' ? pack : JSON.stringify(pack)).toMatch(/Lessons in the Brain/);
+    expect(typeof pack === 'string' ? pack : JSON.stringify(pack)).toMatch(/From the Brain/);
   });
 
   it('counts Brain entries and lessons on the Factory tile', async () => {
@@ -328,7 +330,7 @@ describe('migration 29', () => {
     await dev('POST', `/issues/${t}/asks`, { to: 'sam', question: 'Which wombat first?' });
     db.exec(UNDO_BRAIN + 'PRAGMA user_version = 28;');
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(30);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(31);
     const r = await dev('GET', '/brain/search?q=wombat&kinds=skill,agreement,ask');
     expect(r.body.results.map((h: any) => h.kind).sort()).toEqual(['agreement', 'ask', 'skill']);
     expect((await dev('GET', '/brain')).body.spaces[0]).toMatchObject({ space: 'company', counts: { page: 0, decision: 0, lesson: 0, finding: 0 } });

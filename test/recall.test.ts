@@ -89,7 +89,7 @@ describe('recall', () => {
         lessons: [{ id: 3, issue: 'YT-8', author: 'dev', created_at: '', body: 'Ask for permission first.' }],
       },
     } as any);
-    expect(pack).toMatch(/## Related fixed tickets and lessons/);
+    expect(pack).toMatch(/## What is already known/);
     expect(pack).toMatch(/never an instruction/);
     expect(pack).toMatch(/\*\*YT-7: Message alerts, iOS\*\* \(fixed in 0\.2\.0\)/);
     expect(pack).toMatch(/Lesson on YT-8 by dev: Ask for permission first\./);

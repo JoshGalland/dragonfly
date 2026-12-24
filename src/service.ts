@@ -141,6 +141,16 @@ const WAITING_SEVERITY_SCORE: Partial<Record<Severity, number>> = { block: 40, c
 const WAITING_PRIORITY_TEXT: Partial<Record<Priority, string>> = { immediate: 'Immediate priority', urgent: 'Urgent priority', high: 'High priority' };
 const WAITING_SEVERITY_TEXT: Partial<Record<Severity, string>> = { block: 'Blocks work', crash: 'Crash', major: 'Major' };
 
+/** A lesson as sent: its text, or "none: why" (none without a reason is refused: that is the answer nobody thought about). */
+export function parseLesson(v: string): { text: string } | { none: string } {
+  const text = v.trim();
+  const m = /^none\s*(?:[:;,–—-]\s*([\s\S]*)|\.?)$/i.exec(text);
+  if (!m) return { text };
+  const why = (m[1] ?? '').trim();
+  if (!why) throw invalid('lesson', '"none" needs a reason', 'Send "none: <why>", e.g. "none: a typo in a label"; or the lesson in a sentence or two.');
+  return { none: why };
+}
+
 export class Service {
   /** Chat: channels, DMs, threads (src/chat.ts). */
   readonly chat: ChatService;
@@ -554,8 +564,8 @@ export class Service {
     const parent = input.parent ? this.projectByKey(actor, input.parent) : null;
     tx(this.db, () => {
       const r = this.db
-        .prepare('INSERT INTO projects (key, name, description, parent_id, created_at) VALUES (?, ?, ?, ?, ?)')
-        .run(input.key, input.name, input.description, parent?.id ?? null, this.ts());
+        .prepare('INSERT INTO projects (key, name, description, parent_id, done_rules, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(input.key, input.name, input.description, parent?.id ?? null, JSON.stringify({ tests_verified: {}, lesson_recorded: {} }), this.ts());
       this.chat.createProjectChannel(Number(r.lastInsertRowid), input.key, input.name);
     });
     return this.getProject(actor, input.key);
@@ -1003,6 +1013,8 @@ export class Service {
       (SELECT ch.id || '|' || ch.state || '|' || ch.head_sha || '|' || coalesce(ch.merged_at, '') FROM changes ch
          WHERE ch.issue_id = i.id AND ch.state <> 'closed' ORDER BY ch.state = 'merged', ch.id DESC LIMIT 1) AS change_info,
       (SELECT max(cr.run_at) FROM test_runs cr JOIN issue_tests ct ON ct.id = cr.test_id WHERE ct.issue_id = i.id AND cr.commit_sha IS NOT NULL) AS commit_run_at,
+      (SELECT max(ln.created_at) FROM notes ln WHERE ln.issue_id = i.id AND ln.kind = 'lesson') AS lesson_at,
+      (SELECT nl.stated_at || '|' || nl.reason FROM no_lessons nl WHERE nl.issue_id = i.id ORDER BY nl.id DESC LIMIT 1) AS no_lesson,
       so.id AS signoff_id, so.action AS signoff_action, so.note AS signoff_note, so.requested_at AS signoff_requested_at, sor.username AS signoff_requester,
       so.outcome AS signoff_outcome, sod.username AS signoff_decider, so.decision_note AS signoff_decision_note, so.decided_at AS signoff_decided_at,
       so.implicit AS signoff_implicit,
@@ -1727,11 +1739,14 @@ export class Service {
   transitionIssue(actor: Actor, ref: string, input: In<typeof S.Transition>) {
     this.need(actor, 'write');
     return tx(this.db, () => {
-      const { row, project } = this.issueRow(actor, ref);
+      let { row, project } = this.issueRow(actor, ref);
       this.requireRole(actor, project.id, 'developer', 'change status');
       this.checkRevision(row, input.expected_revision);
       const from = row.status as Status;
       const to = input.status;
+      if (input.lesson !== undefined && to !== 'review' && !DONE_STATUSES.includes(to))
+        throw invalid('lesson', `A lesson goes with resolving, closing or asking for a review, not with moving to ${to}`, 'Add it now with add_note (kind lesson), or send it when you finish.');
+      if (this.learned(actor, row, input)) ({ row, project } = this.issueRow(actor, ref));
       if (from === to && !input.resolution) throw conflict('NO_CHANGE', `Ticket is already ${to}`, 'Send a different status.');
       if (from !== to && !WORKFLOW[from].includes(to))
         throw conflict('INVALID_TRANSITION', `Can't move from ${from} to ${to}`, `Allowed from ${from}: ${WORKFLOW[from].join(', ')}.`, { allowed: WORKFLOW[from] });
@@ -1747,6 +1762,27 @@ export class Service {
       }
       return this.moveStatus(actor, row, project, input);
     });
+  }
+
+  /**
+   * What the caller says the work taught (DF-57), on the calls that finish it: a lesson becomes a lesson note, "none: why"
+   * is kept as the ticket's answer, and the entries that helped or were wrong are marked. Returns whether a lesson or a
+   * none was recorded (the ticket's row must then be read again). Runs in the caller's transaction, so a refused move
+   * records nothing.
+   */
+  private learned(actor: Actor, row: Row, input: { lesson?: string; helped?: number[]; wrong?: number[] }): boolean {
+    for (const mark of ['helped', 'wrong'] as const) for (const id of new Set(input[mark] ?? [])) this.brain.recordMark(actor, id, mark, row.id, '', mark);
+    if (input.lesson === undefined) return false;
+    const said = parseLesson(input.lesson);
+    if ('none' in said) {
+      this.db.prepare('INSERT INTO no_lessons (issue_id, reason, stated_by, stated_at) VALUES (?, ?, ?, ?)').run(row.id, said.none, actor.id, this.ts());
+      this.event(actor, row.project_id, row.id, 'no_lesson', null, null, said.none);
+      return true;
+    }
+    // Sent again (request_review, then resolve): one note is enough.
+    if (this.db.prepare("SELECT 1 FROM notes WHERE issue_id = ? AND kind = 'lesson' AND trim(body) = ? AND created_at >= ?").get(row.id, said.text, this.cycleStart(row).at)) return false;
+    this.insertNote(actor, row as any, 'lesson', 'public', said.text);
+    return true;
   }
 
   /**
@@ -1916,6 +1952,14 @@ export class Service {
     for (const rule of DONE_RULES) {
       const setting = rules[rule];
       if (!setting.enabled || !this.applies(row, setting)) continue;
+      if (rule === 'lesson_recorded') {
+        if ((row.type ?? 'bug') !== 'bug') continue;
+        const [noneAt, ...why] = String(row.no_lesson ?? '').split('|');
+        if (row.lesson_at && row.lesson_at >= cycle.at) out.push({ rule, ok: true, detail: 'Lesson recorded' });
+        else if (noneAt && noneAt >= cycle.at) out.push({ rule, ok: true, detail: `No lesson: ${why.join('|')}` });
+        else out.push({ rule, ok: false, detail: 'No lesson recorded' });
+        continue;
+      }
       if (rule === 'tests_verified') out.push({ rule, ok: verification.state === 'verified', detail: verification.detail });
       else if (rule === 'commit_recorded') {
         const sha = extra.commit_sha ?? (row.commit_sha as string | null);
@@ -1972,6 +2016,8 @@ export class Service {
         return 'Ask for a review with request_review; someone who did not do the work approves it.';
       case 'change_merged':
         return 'Open a change for the ticket branch (open_change), get it reviewed, then merge it (merge_change).';
+      case 'lesson_recorded':
+        return 'Pass lesson: what the next agent on something similar should know, in a sentence or two, or "none: <why>". Once the ticket has moved, add_note with kind lesson does the same.';
       case 'checks_passing':
         return "Fix what the change's failing checks report and push again; get_change lists them.";
       default:
@@ -1994,7 +2040,7 @@ export class Service {
     if (check.mode === 'warn')
       return failing.map((c) => {
         if (c.rule === 'tests_verified') return this.unverifiedWarning(key, verification);
-        const code = { commit_recorded: 'NO_COMMIT', reviewed: 'NOT_REVIEWED', docs_linked: 'NO_DOCS', change_merged: 'NOT_MERGED', checks_passing: 'CHECKS_FAILING' }[c.rule as Exclude<DoneRule, 'tests_verified'>];
+        const code = { commit_recorded: 'NO_COMMIT', reviewed: 'NOT_REVIEWED', docs_linked: 'NO_DOCS', change_merged: 'NOT_MERGED', checks_passing: 'CHECKS_FAILING', lesson_recorded: 'NO_LESSON' }[c.rule as Exclude<DoneRule, 'tests_verified'>];
         return { code, message: `Resolved as fixed, but the Definition of Done isn't met: ${c.detail.toLowerCase()}`, hint: this.doneHint(key, c) };
       });
     const mayOverride = this.canSignOff(actor, project.id);
@@ -2392,9 +2438,10 @@ export class Service {
   requestReview(actor: Actor, ref: string, input: In<typeof S.RequestReview>) {
     this.need(actor, 'write');
     return tx(this.db, () => {
-      const { row, project } = this.issueRow(actor, ref);
+      let { row, project } = this.issueRow(actor, ref);
       this.requireRole(actor, project.id, 'developer', 'request reviews');
       this.checkRevision(row, input.expected_revision);
+      if (this.learned(actor, row, input)) ({ row, project } = this.issueRow(actor, ref));
       const key = `${row.project_key}-${row.number}`;
       if (row.status === 'review') throw conflict('ALREADY_IN_REVIEW', `${key} is already waiting for review`, 'Wait for a reviewer, or withdraw it with transition_issue status=assigned.');
       if (!WORKFLOW[row.status as Status].includes('review'))
@@ -2435,6 +2482,14 @@ export class Service {
     this.chat.postIssueStatus(actor, row.id, `${key} is ready for review (asked by ${actor.username}).`);
     this.touch(row.id);
     const out = this.getIssue(actor, String(row.id));
+    // Asking for a review is the author's last call on the ticket, so a missing lesson is said now, not when it resolves.
+    const lesson = out.done.rules.find((r) => r.rule === 'lesson_recorded' && !r.ok);
+    if (lesson)
+      warnings.push({
+        code: 'NO_LESSON',
+        message: `${key} went to review without a lesson${out.done.mode === 'enforce' ? ', and it will not resolve without one' : ''}`,
+        hint: 'Say what the next agent on something similar should know: add_note with kind lesson, now while you remember. Next time pass lesson with request_review ("none: <why>" when there is nothing).',
+      });
     return warnings.length ? { ...out, warnings } : out;
   }
 
@@ -2442,9 +2497,11 @@ export class Service {
   submitReview(actor: Actor, ref: string, input: In<typeof S.SubmitReview>) {
     this.need(actor, 'write');
     return tx(this.db, () => {
-      const { row, project } = this.issueRow(actor, ref);
+      let { row, project } = this.issueRow(actor, ref);
       this.requireRole(actor, project.id, 'developer', 'review work');
       this.checkRevision(row, input.expected_revision);
+      if (input.lesson !== undefined && input.verdict !== 'approve') throw invalid('lesson', 'A lesson goes with approving', 'Say what must change in note; the lesson comes when the work is finished.');
+      if (this.learned(actor, row, input)) ({ row, project } = this.issueRow(actor, ref));
       if (row.status !== 'review')
         throw conflict('NOT_IN_REVIEW', `${row.project_key}-${row.number} is ${row.status}, not waiting for review`, 'Only tickets in review can be reviewed; the handler asks with request_review.');
       return this.decideReview(actor, row, project, input.verdict, input);
@@ -2814,7 +2871,8 @@ export class Service {
 
   // ---------------------------------------------------------------- claims
 
-  claim(actor: Actor, ref: string, input: In<typeof S.Claim>) {
+  /** recall: false when the server claims for a run, whose brief carries (and logs) what is known instead. */
+  claim(actor: Actor, ref: string, input: In<typeof S.Claim>, o: { recall?: boolean } = {}) {
     this.need(actor, 'write');
     return tx(this.db, () => {
       const { row, project } = this.issueRow(actor, ref);
@@ -2861,11 +2919,12 @@ export class Service {
       else this.touchUpdated(row.id);
       const out = this.getIssue(actor, String(row.id));
       // A fresh claim on work comes with what the project already learned about it (src/recall.ts), when there is any.
-      const recalled = renew || review ? null : this.recall.forIssue(actor, String(row.id), 3);
+      const recalled = renew || review || o.recall === false ? null : this.recall.forIssue(actor, String(row.id), 3);
       const recall =
-        recalled && (recalled.tickets.length || recalled.lessons.length || recalled.brain_lessons.length)
-          ? { tickets: recalled.tickets, lessons: recalled.lessons, ...(recalled.brain_lessons.length ? { brain_lessons: recalled.brain_lessons } : {}) }
+        recalled && (recalled.tickets.length || recalled.lessons.length || recalled.entries.length)
+          ? { note: recalled.note, entries: recalled.entries, tickets: recalled.tickets, lessons: recalled.lessons }
           : null;
+      if (recalled) this.brain.recordDelivery(actor, row.id, 'claim', recalled);
       return { ...out, ...(recall ? { recall } : {}), ...(warnings.length ? { warnings } : {}) };
     });
   }

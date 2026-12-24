@@ -822,7 +822,7 @@ export class RunService {
           : undefined;
         const prior = earlier ? { status: earlier.prior_status, handler_id: earlier.prior_handler_id ?? null } : { status: row.status, handler_id: row.handler_id ?? null };
         try {
-          this.svc.claim(agentActor, `${p.key}-${row.number}`, { ttl_seconds: RUN_CLAIM_TTL, assign: true });
+          this.svc.claim(agentActor, `${p.key}-${row.number}`, { ttl_seconds: RUN_CLAIM_TTL, assign: true }, { recall: false });
         } catch (e) {
           this.endQueued(q, 'failed', 'claim_failed', e instanceof DfError ? e.message : String(e));
           continue;
@@ -878,6 +878,8 @@ export class RunService {
       const issue = this.svc.getIssue(agentActor, key!);
       const project = this.svc.getProject(agentActor, p.key);
       const earlier = this.db.prepare(`SELECT id, state, reason, outcome, summary, finished_at FROM runs WHERE issue_id = ? AND id <> ? AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 5`).all(issueRow!.id, q.id) as Row[];
+      const recall = this.svc.recall.forIssue(agentActor, key!, 4);
+      this.svc.brain.recordDelivery(agentActor, issueRow!.id, 'run', recall, q.id);
       const repo = this.db.prepare('SELECT full_name, default_branch FROM repos WHERE project_id = ? AND archived_at IS NULL ORDER BY id LIMIT 1').get(p.id) as Row | undefined;
       context = workPack({
         run: { id: q.id, attempt: q.attempt, minutes, adapter: q.adapter, agent: agent.username },
@@ -885,7 +887,7 @@ export class RunService {
         earlierRuns: earlier.map((r) => ({ id: r.id, state: r.state, reason: r.reason ?? null, outcome: r.outcome ?? null, summary: r.summary ?? null, finished_at: r.finished_at ?? null })),
         repo: repo ? { full_name: repo.full_name, branch: issue.branch ?? null, default_branch: repo.default_branch } : null,
         briefs: this.svc.skills.briefsFor(agentActor, p.key),
-        recall: this.svc.recall.forIssue(agentActor, key!, 4),
+        recall,
       });
     }
     this.db
@@ -931,7 +933,7 @@ export class RunService {
         const left = i.claim_user_id === r.agent_user_id && i.claim_expires_at > now ? new Date(i.claim_expires_at).getTime() - this.now().getTime() : 0;
         if (left > 0 && left < 10 * 60_000) {
           try {
-            this.svc.claim(this.svc.actorForUser(this.userById(r.agent_user_id)!), `${i.project_key}-${i.number}`, { ttl_seconds: RUN_CLAIM_TTL, assign: false });
+            this.svc.claim(this.svc.actorForUser(this.userById(r.agent_user_id)!), `${i.project_key}-${i.number}`, { ttl_seconds: RUN_CLAIM_TTL, assign: false }, { recall: false });
           } catch {
             /* the issue moved on (closed, reassigned): the run carries on until it ends */
           }

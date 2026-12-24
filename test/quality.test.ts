@@ -15,13 +15,14 @@ afterEach(async () => {
 });
 
 describe('Definition of Done settings', () => {
-  it('default to warn with only tests_verified, are changed by managers, recorded, and validated', async () => {
+  it('default to warn with tests_verified and lesson_recorded, are changed by managers, recorded, and validated', async () => {
     const { asAdmin, member } = await setup();
     const dev = await member('dev', 'developer', 'human');
     const mgr = await member('mgr', 'manager', 'human');
     let p = (await dev('GET', '/projects/YT')).body;
     expect(p.done.mode).toBe('warn');
     expect(p.done.rules.tests_verified).toEqual({ enabled: true, tags: [], categories: [] });
+    expect(p.done.rules.lesson_recorded).toEqual({ enabled: true, tags: [], categories: [] });
     expect(p.done.rules.docs_linked.enabled).toBe(false);
     expect(p.signoff).toEqual({ tags: [], categories: [], approvers: ['mgr'] }); // managers who are people; else the admins
     expect((await dev('PATCH', '/projects/YT', { done: { mode: 'enforce' } })).status).toBe(403);
@@ -44,23 +45,23 @@ describe('Definition of Done settings', () => {
     expect(fields).toEqual(['done_mode', 'done_rules', 'signoff_tags', 'signoff_categories']);
   });
 
-  it('the migration gives existing projects the earlier behaviour: warn, tests verified, no sign-off', async () => {
+  it('the migration gives existing projects the earlier behaviour (warn, tests verified, no sign-off), and the lesson rule of 31', async () => {
     const { asAdmin, db } = await setup();
     db.exec(UNDO_0120 + 'PRAGMA user_version = 18;');
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(30);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(31);
     const p = (await asAdmin('GET', '/projects/YT')).body;
     expect(p.done.mode).toBe('warn');
-    expect(Object.entries(p.done.rules).filter(([, v]: any) => v.enabled).map(([k]) => k)).toEqual(['tests_verified']);
+    expect(Object.entries(p.done.rules).filter(([, v]: any) => v.enabled).map(([k]) => k)).toEqual(['tests_verified', 'lesson_recorded']);
     expect(p.signoff.tags).toEqual([]);
     await report(asAdmin, 'Old behaviour');
     const r = await resolve(asAdmin, 'YT-1');
-    expect(r.body.warnings.map((w: any) => w.code)).toEqual(['NO_TEST_RUN']);
+    expect(r.body.warnings.map((w: any) => w.code)).toEqual(['NO_TEST_RUN', 'NO_LESSON']);
   });
 });
 
 describe('Definition of Done rules', () => {
-  const only = (rule: string, mode: string) => ({ done: { mode, rules: { tests_verified: false, commit_recorded: false, reviewed: false, docs_linked: false, [rule]: true } } });
+  const only = (rule: string, mode: string) => ({ done: { mode, rules: { tests_verified: false, commit_recorded: false, reviewed: false, docs_linked: false, lesson_recorded: false, [rule]: true } } });
   const cases: { rule: string; warn: string; satisfy: (as: any, key: string) => Promise<unknown>; resolveExtra?: Record<string, unknown> }[] = [
     { rule: 'tests_verified', warn: 'NO_TEST_RUN', satisfy: (as, key) => pass(as, key) },
     { rule: 'commit_recorded', warn: 'NO_COMMIT', satisfy: (as, key) => pass(as, key, 'abc1234') },
@@ -142,7 +143,7 @@ describe('Definition of Done rules', () => {
     const bot = await member('bot', 'developer');
     const rev = await member('rev', 'developer');
     await report(asAdmin, 'One');
-    await asAdmin('PATCH', '/projects/YT', { done: { mode: 'enforce', rules: { tests_verified: true, reviewed: true } } });
+    await asAdmin('PATCH', '/projects/YT', { done: { mode: 'enforce', rules: { tests_verified: true, reviewed: true, lesson_recorded: false } } });
     await bot('POST', '/issues/YT-1/claim', {});
     await bot('POST', '/issues/YT-1/review', { note: 'done' });
     const refused = await rev('POST', '/issues/YT-1/review/submit', { verdict: 'approve' });
@@ -159,7 +160,7 @@ describe('Definition of Done rules', () => {
     const { asAdmin, member } = await setup();
     const bot = await member('bot', 'developer');
     await asAdmin('POST', '/projects/YT/categories', { name: 'Docs' });
-    await asAdmin('PATCH', '/projects/YT', { done: { mode: 'enforce', rules: { tests_verified: false, docs_linked: { tags: ['public'], categories: ['Docs'] } } } });
+    await asAdmin('PATCH', '/projects/YT', { done: { mode: 'enforce', rules: { tests_verified: false, lesson_recorded: false, docs_linked: { tags: ['public'], categories: ['Docs'] } } } });
     await report(asAdmin, 'Internal');
     await report(asAdmin, 'Public', { tags: ['public'] });
     await report(asAdmin, 'Docs', { category: 'Docs' });
@@ -190,7 +191,7 @@ describe('Definition of Done override', () => {
     expect(ok.status).toBe(200);
     expect(ok.body.warnings.map((w: any) => w.code)).toEqual(['DONE_OVERRIDDEN']);
     const ev = ok.body.history.find((e: any) => e.type === 'done_overridden');
-    expect(ev).toMatchObject({ actor: 'mgr', new: 'tests_verified', data: { reason: 'Hotfix verified by hand on staging' } });
+    expect(ev).toMatchObject({ actor: 'mgr', new: 'tests_verified, lesson_recorded', data: { reason: 'Hotfix verified by hand on staging' } });
   });
 
   it('works on review approval too', async () => {

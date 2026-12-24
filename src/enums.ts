@@ -85,8 +85,8 @@ export const REVIEW_VERDICTS = ['approve', 'request_changes'] as const;
  */
 export const DONE_MODES = ['off', 'warn', 'enforce'] as const;
 export type DoneMode = (typeof DONE_MODES)[number];
-/** change_merged and checks_passing (0.14.0) need a linked repo: a merged change in this cycle, and every check on the change's head passing. */
-export const DONE_RULES = ['tests_verified', 'commit_recorded', 'reviewed', 'docs_linked', 'change_merged', 'checks_passing'] as const;
+/** lesson_recorded (DF-57) applies to bugs only: a lesson note, or a stated "none", since the ticket was last reopened. change_merged and checks_passing (0.14.0) need a linked repo: a merged change in this cycle, and every check on the change's head passing. */
+export const DONE_RULES = ['tests_verified', 'commit_recorded', 'reviewed', 'docs_linked', 'change_merged', 'checks_passing', 'lesson_recorded'] as const;
 export type DoneRule = (typeof DONE_RULES)[number];
 /**
  * Who changes a project's skills and Brain entries (DF-56). review (the default): managers write skills, and edits to

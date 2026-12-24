@@ -46,11 +46,11 @@ async function world(opts: { settings?: Record<string, unknown> } = {}) {
 describe('migration 24', () => {
   it('adds schedules, their slots and runs.schedule_id to an existing database', async () => {
     const { db } = await setup();
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(30);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(31);
     db.exec(UNDO_SCHEDULES + 'PRAGMA user_version = 24;');
     expect(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name IN ('run_schedules','run_schedule_slots')").get()).toEqual({ n: 0 });
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(30);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(31);
     expect(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name IN ('run_schedules','run_schedule_slots','runs_schedule','runs_one_scheduled')").get()).toEqual({ n: 4 });
     expect(db.prepare("SELECT count(*) AS n FROM pragma_table_info('runs') WHERE name = 'schedule_id'").get()).toEqual({ n: 1 });
   });

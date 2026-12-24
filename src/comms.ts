@@ -377,12 +377,16 @@ export class CommsService {
     // What this agent keeps for itself on the project (or on each of its projects): its memories, newest first.
     const memories = actor.kind === 'agent' ? this.svc.brain.memoriesOf(actor, projectIds) : null;
 
+    // Entries you keep that someone marked wrong: fix, check or archive them.
+    const wrong = actor.run ? [] : this.svc.brain.wrongForOwner(actor, projectIds);
+
     const p = project ? me.projects.find((x) => x.key === project!.key) : null;
     const out = {
       you: { username: me.username, display_name: me.display_name, kind: me.kind, ...(actor.run ? { run: { id: actor.run.id, job: actor.run.job } } : {}) },
       project: project ? { key: project.key as string, role: p?.role ?? roleName(this.svc.roleLevel(actor, project.id)), functions: p?.functions ?? [], knowledge_edits: this.svc.knowledge.mode(project.id) } : null,
       ...(project ? {} : { projects: me.projects }),
       ...(memories ? { memories } : {}),
+      ...(wrong.length ? { entries_marked_wrong: section(wrong) } : {}),
       inbox: {
         total: inbox.total,
         mentions: { count: inbox.counts.mentions, items: inbox.mentions, more: inbox.more.mentions },
@@ -521,6 +525,7 @@ function nextSteps(c: any, actor: Actor): string[] {
     out.push(`You hold ${t.key} until ${t.claim_expires_at}: finish it, renew the claim (claim_issue), or release_claim with a handoff note.`);
   if (c.skills?.changed.count) out.push(`${c.skills.changed.count} skill(s) changed since you last loaded them (${c.skills.changed.items.map((s: any) => s.name).join(', ')}): run dfly sync, or get_skill each.`);
   if (c.skills?.briefs.length) out.push(`Read your briefs: ${c.skills.briefs.join(', ')} (in AGENTS.md after dfly sync, or get_skill).`);
+  if (c.entries_marked_wrong) out.push(`${c.entries_marked_wrong.count} Brain entr${c.entries_marked_wrong.count === 1 ? 'y' : 'ies'} you keep ${c.entries_marked_wrong.count === 1 ? 'was' : 'were'} marked wrong (${c.entries_marked_wrong.items.map((e: any) => `${e.id}: ${e.title}`).join('; ')}): read what was said (brain_get), then fix or check it (brain_save).`);
   if (c.memories?.more) out.push(`${c.memories.count - c.memories.items.length} of your memories are not shown: brain_list with type memory and owner me. Merge or archive those you no longer need.`);
   if (c.waiting?.total) out.push(`${c.waiting.total} thing(s) wait on you in Waiting on you (waiting_on_me).`);
   if (!actor.run && !c.tickets.claimed.count) {

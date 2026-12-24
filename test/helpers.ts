@@ -40,8 +40,13 @@ export async function setup(opts: Partial<AppOptions> = {}) {
   return { app, db, clock, svc, admin, asAdmin, client, member, filesDir };
 }
 
+/** SQL that undoes the DF-57 migration (lessons on resolve, decisions from asks, deliveries and marks). */
+export const UNDO_FLOW =
+  'DROP TABLE brain_marks; DROP TABLE knowledge_deliveries; DROP TABLE no_lessons; ALTER TABLE asks DROP COLUMN entry_id; ';
+
 /** SQL that undoes the DF-56 migration (knowledge_edits, tags on skills, what a revision records), and the later ones. The Brain's own tables go with UNDO_BRAIN. */
 export const UNDO_KNOWLEDGE =
+  UNDO_FLOW +
   'DROP INDEX skill_revisions_at; ALTER TABLE skill_revisions DROP COLUMN reverted_from; ALTER TABLE skill_revisions DROP COLUMN issue_id; ALTER TABLE skill_revisions DROP COLUMN note; ' +
   "ALTER TABLE skill_revisions DROP COLUMN tags; ALTER TABLE skills DROP COLUMN tags; ALTER TABLE projects DROP COLUMN knowledge_edits; DELETE FROM settings WHERE key = 'company_knowledge_edits'; ";
 

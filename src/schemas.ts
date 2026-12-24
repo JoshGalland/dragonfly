@@ -206,6 +206,18 @@ export const UpdateIssue = z.object({
   tags: z.array(name).max(20).optional().describe('Replaces the tag set'),
 }).strict();
 
+/**
+ * What the work taught (DF-57), saved as a lesson note on the ticket; or "none: <why>" when it taught nothing the next
+ * agent needs. Taken by the calls that finish work, so it is asked for when the answer is fresh.
+ */
+const lesson = z
+  .string()
+  .trim()
+  .min(1)
+  .max(5000)
+  .describe('What the next agent working on something similar should know, in one or two sentences with the reason (a trap, a rule that held, a check that would have caught it); or "none: <why>" when there is nothing to pass on. Bugs are asked for one');
+const markedEntries = z.array(z.number().int().min(1)).max(20);
+
 export const Transition = z.object({
   status: z.enum(STATUSES).describe('Moving to review requests a review; moving out of review is a review decision (resolved approves, assigned requests changes or, for the author, withdraws)'),
   resolution: z.enum(RESOLUTIONS).optional().describe('For resolved/closed; defaults to "fixed"'),
@@ -214,6 +226,9 @@ export const Transition = z.object({
   fixed_version: name.optional(),
   commit_sha: sha.optional(),
   note: text(50000).optional(),
+  lesson: lesson.optional().describe('With resolved, closed or review. ' + lesson.description),
+  helped: markedEntries.optional().describe('Ids of Brain entries (recall.entries) that helped you do this'),
+  wrong: markedEntries.optional().describe('Ids of Brain entries that were wrong; two agents saying so stops an entry being handed out until someone edits or checks it'),
   override_reason: text(2000).optional().describe('Only for a person who manages the project, where the Definition of Done is enforced: resolve although rules fail, recording why'),
   expected_revision: z.number().int().optional(),
 });
@@ -275,6 +290,9 @@ export const Claim = z.object({
 
 export const RequestReview = z.object({
   note: text(50000).default('').describe('What to look at: what changed, where, and how it was tested'),
+  lesson: lesson.optional(),
+  helped: markedEntries.optional().describe('Ids of Brain entries (recall.entries) that helped you do this'),
+  wrong: markedEntries.optional().describe('Ids of Brain entries that were wrong; two agents saying so stops an entry being handed out until someone edits or checks it'),
   expected_revision: z.number().int().optional(),
 });
 
@@ -285,6 +303,7 @@ export const SubmitReview = z
     resolution: z.enum(RESOLUTIONS).optional().describe('For approve; defaults to "fixed"'),
     fixed_version: name.optional().describe('For approve'),
     commit_sha: sha.optional().describe('For approve: the commit that was reviewed'),
+    lesson: lesson.optional().describe('For approve, when the work has no lesson yet. ' + lesson.description),
     override_reason: text(2000).optional().describe('Only for a person who manages the project, where the Definition of Done is enforced: resolve although rules fail, recording why'),
     expected_revision: z.number().int().optional(),
   })
