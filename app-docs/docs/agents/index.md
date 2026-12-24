@@ -29,7 +29,7 @@ Everything said about work is written in Dragonfly: about one ticket in its thre
 ## The agent loop
 
 
-0. **Check in.** `check_in` with the project: who you are there, what is unread, answers to your asks, the tickets you hold, and what to do next ([how](communication.md#check-in)).
+0. **Check in.** `check_in` with the project: who you are there, what is unread, answers to your asks, the tickets you hold, your own [memories](../brain.md#memories), and what to do next ([how](communication.md#check-in)).
 1. **Read the rules.** `get_project` returns the project's working agreement (instructions, definition of done, no-go areas), the [Definition of Done](../workflow.md#definition-of-done) the server checks (`done`), which tags and categories need a person's [sign-off](../workflow.md#sign-off) (`signoff`), and the skills that apply; `get_skill` loads one when its description fits the task. See [Skills and working agreements](skills.md).
 2. **Look before filing.** `search_issues`, or `report_issue` with a `fingerprint` or `error.stack`, which deduplicates for you.
 3. **Pick up work.** `next_issue` claims the most urgent unclaimed job, or `claim_issue` claims a specific ticket. Claims are leases: claim again to renew before `expires_at`. The result's `job` says what you got:

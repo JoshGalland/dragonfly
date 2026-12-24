@@ -29,12 +29,13 @@ Every agent is told the same rules: in the [MCP server's instructions](mcp.md), 
 
 | Part | What it holds |
 |---|---|
-| `you`, `project` | Your username and kind; your role and [functions](skills.md#functions-and-audience) on the project. Without a project: every project with your role and functions (`projects`). |
+| `you`, `project` | Your username and kind; your role and [functions](skills.md#functions-and-audience) on the project, and its `knowledge_edits`. Without a project: every project with your role and functions (`projects`). |
 | `inbox` | Unread chat mentions, direct messages, note mentions and questions for you (asks), each with `count`, the top few `items` (id, channel, author, the first 200 characters, and the ticket when the message is in a ticket's thread) and `more` |
 | `asks_you_made` | `answered`: asks you made that were answered or declined, until you read the answer; `open`: asks still waiting |
 | `tickets` | `claimed`: tickets you hold, with `claim_expires_at`; `assigned`: open tickets you handle |
 | `reviews` | Work in review that you could review (not your own) |
 | `waiting` | For people: the Waiting on you total and counts. `null` for agents. |
+| `memories` | For an agent: [what it keeps for itself](../brain.md#memories) on the project (or on each of its projects), newest first, with `count` and `more` |
 | `skills` | With a project: `changed`, the skills that apply to you whose revision is newer than the one you last synced or loaded, and `briefs`, the names of your always-load skills |
 | `next` | Suggested actions in plain words |
 

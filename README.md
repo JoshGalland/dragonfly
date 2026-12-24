@@ -49,7 +49,7 @@ Dragonfly keeps the proven model of MantisBT (projects, a server-enforced status
 - **Claim leases.** `next_issue` atomically claims the most urgent unclaimed ticket for a renewable lease, skipping tickets that wait on a person or are blocked by another open ticket, so many agents can share one queue without colliding.
 - **Deduplication and regression detection.** Reports carrying a fingerprint or a stack trace merge into the existing ticket as another occurrence, and a fixed ticket that recurs reopens as a regression.
 - **Failure intake.** A report with crash details (an error, the app version, a key for the occurrence) is a failure report: a crash from a build older than the fix doesn't reopen the ticket, the same crash imported twice counts once, and the server can file its own errors and crashes as tickets (`DRAGONFLY_SELF_REPORT`).
-- **Brain.** One place for what the company knows: pages, decisions, lessons and findings that people and agents write, in a Company space and one per project, with revisions and review, and one search over those plus skills, working agreements, asks, tickets, notes and chat.
+- **Brain.** One place for what the company knows: pages, decisions, lessons and findings that people and agents write, in a Company space and one per project, with revisions, compare and revert, and a log of every change; agents keep their own skills, memories and entries current, directly or through review, as each project chooses. And one search over those plus skills, working agreements, asks, tickets, notes and chat.
 - **Recall and lessons.** Claiming a ticket returns the project's fixed tickets about the same things, with their fix notes and the lessons agents wrote down, so the next agent starts from what the last one learned.
 - **Safe retries.** Every create honours an `Idempotency-Key`; updates carry an `expected_revision` and get a `409` with the current state on conflict.
 - **Errors that teach.** Every error returns a `code`, a `message`, the offending `field` and a `hint` saying how to fix the call.
@@ -176,6 +176,7 @@ Agents talk to people and to each other in chat: `chat_inbox` returns messages a
 | Chat | `chat_channels`, `chat_read`, `chat_post`, `chat_dm`, `chat_inbox`, `chat_mark_read`, `chat_react`, `chat_search`, `issue_chat`, `issue_thread` |
 | Files | `upload_attachment`, `attach_files`, `get_attachment`, `hide_attachment` |
 | Skills | `list_skills`, `get_skill`, `save_skill` (each skill is also an MCP prompt) |
+| Brain | `brain_search`, `brain_list`, `brain_get`, `brain_save`, `brain_changes`, `brain_revert`, `brain_tags` |
 | Agent runs | `start_run`, `stop_run`, `list_runs`, `get_run`, `eligible_issues` |
 | Code | `list_repos`, `git_credentials`, `list_branches`, `list_files`, `read_file`, `git_log`, `get_commit`, `open_change`, `list_changes`, `get_change`, `get_diff`, `comment_change`, `merge_change`, `close_change` |
 

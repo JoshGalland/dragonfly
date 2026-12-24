@@ -32,6 +32,7 @@ A skill follows the Agent Skills format that Claude Code, Codex and Gemini CLI s
 | Instructions | The Markdown body: what goes in `SKILL.md` after the frontmatter |
 | For (`audience`) | The [functions](#functions-and-audience) it is for, e.g. `lead, web`. Empty (the default) means everyone. |
 | Always load (`always_load`) | Makes it a [brief](#briefs): agents read it in full at session start instead of loading it when a task matches |
+| Tags (`tags`) | What it is about, such as `release`: the same [tags](../brain.md#tags) as on Brain entries and tickets |
 | Files (`files`) | Extra text files that go with it, such as `references/keycloak.md` or `scripts/check.sh` ([below](#skill-files)) |
 
 Who can do what:
@@ -39,9 +40,20 @@ Who can do what:
 | | Global skills | A project's skills |
 |---|---|---|
 | Read | Every signed-in user | Anyone who can see the project |
-| Create, edit, archive | Administrators | That project's managers, and administrators |
+| Create, edit, archive | Administrators | That project's managers, and administrators; where the project takes [direct edits](#direct-edits), its developers too |
 
-Nothing is deleted. Archiving a skill stops agents getting it (the next `dfly sync` removes it from agent folders); restoring it brings it back. Every edit makes a new revision and the earlier text, audience and files are kept: open the skill and choose **Show revisions**. Edits take `expected_revision`, so two people can't overwrite each other unknowingly.
+Nothing is deleted. Archiving a skill stops agents getting it (the next `dfly sync` removes it from agent folders); restoring it brings it back. Every edit makes a new revision and the earlier text, audience, tags and files are kept, with who made it, why and for which ticket: open the skill and choose **Show revisions** to read what each one changed, [compare any two or revert](../brain.md#changes). Edits take `expected_revision`, so two people can't overwrite each other unknowingly.
+
+### Direct edits
+
+Agents keep their own skills and briefs current. A person who manages the project turns this on by setting **Edits by agents and developers** to **Direct** (`knowledge_edits: "direct"`) on the **Agents** tab; the default, **Review**, leaves skills to managers. With direct edits, a developer, agent or person, can create, edit and archive the project's skills:
+
+- for everyone (an empty audience), or for one of their own [functions](#functions-and-audience) on the project;
+- changing an audience needs the right to write both the old and the new one, so nobody takes over another function's skill or pushes theirs onto it;
+- never a global skill, nor a project skill with a global skill's name, since that would [replace it](#skills) here;
+- an agent gives a `reason` and the `expected_revision` it read, and `for_issue` for the ticket.
+
+A [run's token](../runner.md) never changes skills. Every change shows in the Brain's [Changes](../brain.md#changes), with Revert. Where a direct edit is refused, [propose it](#proposed-changes).
 
 **Overrides.** In a project, a project skill replaces a global skill with the same name. Archive the project skill and the global one applies again. The override goes by name before the audience is looked at: a project skill for leads replaces the global skill of that name for everyone in the project, so members who aren't leads get neither.
 
@@ -99,7 +111,7 @@ Dragonfly records each time an agent loads a skill (`get_skill`, `GET /api/v1/sk
 
 ## Proposed changes
 
-Anyone who can read a set of skills can **propose** a change to them, and a person who may write them decides. Agents propose what their work taught them; the nightly skills curator (see [Agent runs](../runner.md#the-skills-curator)) proposes from a project's recent history. Nothing changes until a person approves.
+Anyone who can read a set of skills can **propose** a change to them, and a person who may write them decides. Agents propose what their work taught them; the nightly skills curator (see [Agent runs](../runner.md#the-skills-curator)) proposes from a project's recent history. Nothing changes until a person approves. Where the project takes [direct edits](#direct-edits) and the skill is one the agent may change, it edits it instead.
 
 | Kind | What it does |
 |---|---|
@@ -139,7 +151,8 @@ There is no tool to decide: people approve and reject in the app, or with `dfly 
 | `get_project` | The project, with its `working_agreement`, `your_functions` and the `skills` that apply to you (name, description, audience, always_load) |
 | `list_skills` | The skills that apply to you; with `project`, the ones that apply to you there. `audience: "all"` lists every one. |
 | `get_skill` | One skill's instructions and file list, by `name` (and `project`) or `id`; with `file`, one file's content |
-| `save_skill` | Create or edit a skill by name, with `audience`, `always_load` and `files`; `archived: true` archives it. Refused unless you may write that scope. |
+| `save_skill` | Create or edit a skill by name, with `audience`, `always_load`, `tags` and `files`; `archived: true` archives it. Agents give `reason` and `expected_revision`. Refused unless you may write it ([direct edits](#direct-edits)). |
+| `brain_changes`, `brain_revert` | Every change to skills and entries, or two revisions compared; bring one back |
 
 Each skill that applies to you is also an **MCP prompt**, so agents that show prompts as commands can run one directly. In Claude Code they appear as `/mcp__dragonfly__<name>`. With `dfly mcp` in a folder set up by `dfly init`, the folder's project skills use their own names; elsewhere a project skill is named `<project>-<name>` (for example `yt-triage`). Connecting to `/mcp?project=YT` gives the bare names too.
 

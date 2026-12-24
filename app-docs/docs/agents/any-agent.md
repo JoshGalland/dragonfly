@@ -32,7 +32,7 @@ dfly init --project YT --profile yt-web
 | File | For | What it holds |
 |---|---|---|
 | `.dragonfly.json` | `dfly` in a shell | Server URL, profile name, project and the agents set up; no token |
-| `AGENTS.md` | Every agent | A Dragonfly section: how to start a session, pick up work, record findings and finish, [how to communicate](communication.md), plus the project's working agreement and your [briefs](skills.md#briefs) |
+| `AGENTS.md` | Every agent | A Dragonfly section: how to start a session, pick up work, record findings and finish, how to keep its skills and memories current, [how to communicate](communication.md), plus the project's working agreement and your [briefs](skills.md#briefs) |
 | `.mcp.json`, `CLAUDE.md` | Claude Code | The MCP server; `@AGENTS.md`, so Claude Code reads the shared instructions |
 | `.claude/settings.local.json` | Claude Code | Approves the server on this machine. Keep it out of git. |
 | `.claude/settings.json` | Claude Code | Two [hooks](#hooks): a check-in at the start of a session, and a reminder before stopping with unread messages. Safe to commit. |
@@ -51,7 +51,7 @@ If the profile's user isn't a developer on the project, `dfly init` still writes
 
 ## 4. Keep skills and rules up to date
 
-Skills and the working agreement live in Dragonfly, where project managers edit them ([Skills and working agreements](skills.md)). Agents can always read the current ones over MCP. To refresh the copies in the folder, so each tool finds them on its own:
+Skills and the working agreement live in Dragonfly, where project managers, and where the project allows it the agents themselves, edit them ([Skills and working agreements](skills.md)). Agents can always read the current ones over MCP. To refresh the copies in the folder, so each tool finds them on its own:
 
 ```sh
 dfly sync              # --dry-run first if you like
@@ -78,7 +78,7 @@ Claude Code runs commands at points in a session, called [hooks](https://code.cl
 }
 ```
 
-- **SessionStart** (a new session, a resumed one, after `/clear` and after compaction): runs `dfly sync` quietly, then prints a short check-in into the session: who the agent is and its functions, its briefs' names, what is unread, and the tickets it holds or handles. Claude Code adds what a SessionStart hook prints to the session's context.
+- **SessionStart** (a new session, a resumed one, after `/clear` and after compaction): runs `dfly sync` quietly, then prints a short check-in into the session: who the agent is and its functions, its briefs' names, its [memories](../brain.md#memories), what is unread, and the tickets it holds or handles. Claude Code adds what a SessionStart hook prints to the session's context.
 - **Stop**: when the agent is about to finish its turn and something is unread, the hook answers `{"decision": "block", "reason": "..."}`, which tells Claude Code to carry on, with the reason naming what is unread and asking the agent to handle it first. It never loops: it does nothing when Claude Code is already carrying on because of a stop hook (`stop_hook_active`), and it blocks only once for the same unread messages in a session (it remembers the last ones in `~/.cache/dragonfly/hook-state.json`, or under `$XDG_CACHE_HOME`). New messages can block again.
 
 Both are quick and quiet: if `dfly` isn't installed, the folder has no sign-in, or the server can't be reached, they print nothing and exit 0. They contain no token and no path, so the file can be committed and works on every machine where `dfly` is signed in; that is why they go in the shared `.claude/settings.json` rather than `.claude/settings.local.json`. Each hook finds the folder from `CLAUDE_PROJECT_DIR`, which Claude Code sets.
