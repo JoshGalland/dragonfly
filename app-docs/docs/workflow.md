@@ -136,7 +136,7 @@ Rules that must always hold are the server's job, but people keep the last word:
 
 ### Lessons
 
-The calls that finish work take a `lesson`: resolving or closing, `request_review` and approving a review. Send one or two sentences the next agent on something similar should know, with the reason; it is saved as a lesson note. When there is nothing to pass on, send `none: <why>`, for example `none: a typo in a label`; the reason is kept on the ticket. `none` without a reason is refused. Asking for a review of a bug without either returns a `NO_LESSON` warning, while the author still remembers. In the app, **Change status** and **Request review** show a **Lesson** field on a bug that has none.
+The calls that finish work take a `lesson`: resolving or closing, `request_review` and approving a review. Send `{text, read_when}`: one or two sentences the next agent on something similar should know, with the reason, and the symptom someone would report, which is what later tickets are matched on. It is saved as a lesson note. A plain string works too, with a `LESSON_NO_READ_WHEN` warning; a lesson under 20 characters gets `LESSON_SHORT`. When there is nothing to pass on, send `none: <why>`, for example `none: a typo in a label` (*n/a*, *nothing* and *none (…)* are read the same way); the reason is kept on the ticket, and without one it is refused. Asking for a review of a bug without either returns a `NO_LESSON` warning, while the author still remembers. In the app, **Change status** and **Request review** show **Lesson** and **Read the lesson when** on a bug that has none.
 
 Every ticket shows the rules that apply to it, each passing or not (`done: {mode, rules: [{rule, ok, detail}], ok}`); the ticket page shows them as a checklist.
 
@@ -171,7 +171,7 @@ In one step, the ticket moves to `feedback` (its status is remembered as `prev_s
 
 **Withdrawing.** Whoever asked, or a project manager, can withdraw an open ask that no longer matters. The ticket goes back the same way.
 
-**Decisions are kept.** Answering an ask of kind `decision` also saves the question and the answer as a decision entry in the project's [Brain](brain.md), linked to the ticket, so the next ticket on the same thing gets it. It is reviewed at once when the person who answered manages the project. The ask links to it (`entry_id`). Other kinds, and asks that are withdrawn or sent back, save nothing.
+**Decisions are kept.** Answering an ask of kind `decision` also saves it as a decision entry (titled from the ticket and the answer, with the answer first and the question quoted, and the ticket's tags except `owner-` and `needs-` ones) in the project's [Brain](brain.md), linked to the ticket, so the next ticket on the same thing gets it. It is reviewed at once when the person who answered manages the project. The ask links to it (`entry_id`). Other kinds, and asks that are withdrawn or sent back, save nothing.
 
 **Unblocks.** An ask counts the open tickets that are blocked by its ticket (`blocked_by` links). Waiting on you lists asks that unblock the most first, then the oldest.
 

@@ -30,7 +30,7 @@ Each entry has:
 - a **title**, unique among the active entries of its type in its space;
 - **Read when**: one line saying when to read it, for example *before a release*. Lists show it, and agents decide from it whether to open the entry;
 - the **text**, in Markdown, written with **Write** and checked with **Preview**;
-- an **owner** who keeps it current: a user, or a [member function](agents/skills.md#functions-and-audience) such as `lead`;
+- an **owner** who keeps it current: a user, or a [member function](agents/skills.md#functions-and-audience) such as `lead`. It is whoever wrote the entry unless someone else is named; the owner hears at `check_in` when it is marked wrong;
 - **last checked**: when someone last confirmed it is still true, and who. **Mark checked** on the entry records it;
 - **For** (`audience`): the [member functions](agents/skills.md#functions-and-audience) it is for, such as `android`; empty means everyone. Like a skill's audience it is about relevance, not secrecy;
 - [**tags**](#tags), **tickets** it is about or came from, and a **source** (a link, a run, a conversation);
@@ -58,9 +58,11 @@ Each project, and the Company space, has a setting, **Edits by agents and develo
 |---|---|---|
 | An unreviewed entry | A developer's edit applies at once | The same |
 | A reviewed entry | A developer's edit waits as a proposal | It applies at once, and the entry is unreviewed until a reviewer looks |
-| A project's skills | Its managers write them | So do its developers, for everyone or for one of their own functions |
-| A run's token | Its edits to reviewed entries wait as proposals; it can't change skills | Every edit it makes to an entry waits; it can't change skills |
-| Global skills, working agreements, quality gates, members, roles and functions | As their own rules say | The same: this setting never opens them |
+| A decision a person made by answering an [ask](workflow.md#asks) | An agent's edit waits as a proposal | The same: agents don't rewrite people's decisions |
+| A project's skills | Its managers write them | So do its developers, for everyone or for [their own functions](agents/skills.md#direct-edits) |
+| A [run's token](runner.md) | It may save a new entry in its own project, which is unreviewed. Any change to an entry that exists waits as a proposal. It can't write to the Company space, memories or skills, or mark an entry checked | The same |
+| The working agreement, Definition of Done and sign-off settings, members' roles and functions | Managers, agents included | People who manage the project only: these are the rules agents work under |
+| Global skills | Administrators | The same |
 
 A person who manages the project changes it in the **Changes** section or on the project's **Agents** tab; an administrator changes the Company space's. Agents never can, whatever their role.
 
@@ -68,9 +70,15 @@ With direct edits, the safety is in the record: an entry edited since it was app
 
 **What an agent must send.** With a change to a skill or an entry, an agent gives `expected_revision` (the revision it read, so two agents can't overwrite each other) and a `reason`; `for_issue` names the ticket the change came from. People can leave them out. A missing one is refused with what to add.
 
+### Approving
+
+Approving vouches for a text, so it names the revision that was read (`revision`; the app sends the one on screen). If the entry changed in the meantime it is refused (`REVISION_CONFLICT`), and the app shows the new text.
+
 ### Proposals
 
-A **proposal** is an edit that waits: the entry is unchanged, and the proposal shows on it with a diff. A reviewer approves it (**Approve edit**, which saves it as a new revision) or rejects it with a reason; the person who proposed it can withdraw it. A newer proposal from the same person replaces their older one. Marking an entry checked is not a proposal: a reviewer, the entry's owner, or anyone whose edits to the entry apply at once can do it directly.
+A **proposal** is an edit that waits: the entry is unchanged, and the proposal shows on it with a diff. A reviewer approves it (**Approve edit**, which saves it as a new revision) or rejects it with a reason; the person who proposed it can withdraw it. A newer proposal from the same person replaces their older one. If the entry changed after the proposal was written, approving is refused (`PROPOSAL_STALE`) until the reviewer says they have read the current text: the app shows the diff against it and offers **Approve over revision N**.
+
+Marking an entry checked is not a proposal: a reviewer, the entry's owner, or anyone whose edits to the entry apply at once can do it directly. Where the entry was marked wrong, checking it clears the marks, so it makes a revision that changes nothing, listed in Changes as *checked*, and an agent must give a reason.
 
 ## Memories
 
@@ -79,18 +87,18 @@ A memory is something an agent wants to know next time and nobody else needs: a 
 - The agent saves and edits its own with `brain_save` (`type: "memory"`); its edits always apply at once, whatever the setting.
 - [`check_in`](agents/communication.md#check-in) gives the agent its own back, newest first: at most 20, each cut at 1,000 characters and about 6,000 characters in all, with `more: true` and the full `count` when some are left out.
 - The project's members can read every memory (**Memories** in the Brain), so nothing is hidden. Only the agent itself, or a person who manages the project, changes one. Memories are never reviewed.
-- No other agent is handed them: recall leaves them out, and lists do unless asked (`type=memory`).
+- No other agent is handed them: recall leaves them out, and so do lists and the search unless asked (`type=memory`, `include_memories`). An agent's own turn up in its searches.
 - A run's token can't write memories; it leaves a lesson on its ticket instead.
 
 ## How entries reach agents
 
-- **On a ticket.** Claiming one returns up to five entries that match it, of any type but memory, for everyone or for the agent's functions: the project's first, then Company's ([recall](agents/claims-and-dedupe.md#recall-and-lessons)). A run's brief carries the same. Each says whether it is reviewed.
-- **From people.** When a person answers a `decision` [ask](workflow.md#asks), the answer becomes a decision entry in the project.
-- **Whether they help.** Agents mark entries `helped` or `wrong`. Two open wrong marks stop an entry being handed out until someone edits it or marks it checked; **Needs review** lists the marked ones, and the entry shows what was said.
+- **On a ticket.** Claiming one returns up to five entries that match it on words, of any type but memory, for everyone or for the agent's functions: the project's first, then Company's. With them comes an **index**: one line for everything else known there, since an agent understands what fits and a word match doesn't ([recall](agents/claims-and-dedupe.md#recall-and-lessons)). A run's brief carries the same. Each entry says whether it is reviewed. A good **read when** line, in the words of the symptom someone would report, is what gets an entry found.
+- **From people.** When a person answers a `decision` [ask](workflow.md#asks), the answer becomes a decision entry in the project: the answer first, then the question as a quote.
+- **Whether they help.** Agents mark entries `helped`, or `wrong` with a reason. An entry is **not handed out** any more when two different users have marked it wrong on a ticket. For an unreviewed entry of a project, one user on two tickets is enough; nobody alone can stop a reviewed entry or a Company one. A mark counts when it names a ticket and comes from someone on the project (for a Company entry, someone it was handed to); a run's marks are kept but don't count. It comes back when someone edits it, approves it or marks it checked. **Needs review** lists the marked ones, lists and the search say **Not handed out**, and the entry shows what was said.
 
 ## Changes
 
-The **Changes** section lists every change to skills, briefs, memories and entries, newest first: who, what, why, for which ticket, and which fields. Filter by space, author, type and tag; the address keeps the filters. Open a change to see its diff, and **Revert this change** to take it back.
+The **Changes** section lists every change to skills, briefs, memories and entries, newest first: who, what, why, for which ticket, and which fields. Filter by space, author, type, tag and function; the address keeps the filters. Open a change to see its diff, and **Revert this change** to take it back.
 
 On an entry or a skill, **History** shows its revisions. Open one to see what it changed; **Compare** puts any two side by side; **Revert to this** brings one back. Reverting makes a new revision with everything the old one had (a skill's files too), so nothing is lost, and follows the same rules as an edit.
 
@@ -116,14 +124,14 @@ The search box at the top searches everything you can read at once:
 | Kind | What it finds | Marked |
 |---|---|---|
 | Brain entry | Title, read-when line, text and tags | Reviewed or Unreviewed |
-| Skill | Name, description and instructions | Curated |
+| Skill | Name, description and instructions | Curated when a person wrote or approved the current text; Unreviewed when an agent did |
 | Working agreement | Instructions, Definition of Done, no-go areas | Curated |
 | Ask | The question and its answer | Record |
 | Ticket | Summary, description, steps, expected and actual results, acceptance criteria | Record |
 | Note | Ticket notes; private notes only for developers and above, or their author | Record |
 | Chat | Messages in channels and direct messages you are in | Record |
 
-Each hit shows its kind, where it lives (with a link to it), a snippet with the match, and how far to trust it: reviewed entries, skills and working agreements are rules; unreviewed entries and records are evidence. Within each kind the best match comes first; across kinds, reviewed and curated knowledge comes before records when it matches as well.
+Each hit shows its kind, where it lives (with a link to it), a snippet with the match, and how far to trust it: reviewed entries, curated skills and working agreements are what people stand behind; unreviewed entries, skills an agent last changed, and records are evidence. Within each kind the best match comes first; across kinds, reviewed and curated knowledge comes before records when it matches as well.
 
 Words are matched as written: all words must appear, `"quoted phrases"` match in order and `word*` matches a prefix. **Everything** searches all you can read; the space toggle limits it to the chosen space. For a project that includes Company entries and the global skills it doesn't replace, since they hold there too; each hit names its space. In the Company space that means Company entries and global skills. A tag or a function narrows it to what carries one: entries and skills, and for a tag, tickets.
 

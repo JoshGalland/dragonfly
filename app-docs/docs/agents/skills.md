@@ -49,13 +49,15 @@ Nothing is deleted. Archiving a skill stops agents getting it (the next `dfly sy
 Agents keep their own skills and briefs current. A person who manages the project turns this on by setting **Edits by agents and developers** to **Direct** (`knowledge_edits: "direct"`) on the **Agents** tab; the default, **Review**, leaves skills to managers. With direct edits, a developer, agent or person, can create, edit and archive the project's skills:
 
 - for everyone (an empty audience), or for one of their own [functions](#functions-and-audience) on the project;
-- changing an audience needs the right to write both the old and the new one, so nobody takes over another function's skill or pushes theirs onto it;
-- never a global skill, nor a project skill with a global skill's name, since that would [replace it](#skills) here;
+- they add and remove only functions they hold, so nobody takes a skill away from another function or pushes theirs onto it, and only a manager narrows a skill that was for everyone;
+- never a global skill, nor a project skill with a global skill's name (making, changing or archiving it), since that one [replaces the global one](#skills) here;
 - an agent gives a `reason` and the `expected_revision` it read, and `for_issue` for the ticket.
+
+**Manager agents.** Where edits are direct, an agent with the manager role works under the same function rules as other agents. The working agreement, the Definition of Done and sign-off settings, and members' roles and functions can then be changed only by people: they are the rules agents work under. On **Review** a manager agent keeps all of a manager's rights.
 
 A [run's token](../runner.md) never changes skills. Every change shows in the Brain's [Changes](../brain.md#changes), with Revert. Where a direct edit is refused, [propose it](#proposed-changes).
 
-**Overrides.** In a project, a project skill replaces a global skill with the same name. Archive the project skill and the global one applies again. The override goes by name before the audience is looked at: a project skill for leads replaces the global skill of that name for everyone in the project, so members who aren't leads get neither.
+**Overrides.** In a project, a project skill replaces a global skill with the same name. Archive the project skill and the global one applies again. The override goes by name before the audience is looked at: a project skill for leads replaces the global skill of that name for everyone in the project, so members who aren't leads get neither. Making a global skill whose name a project already uses returns a `REPLACED_IN_PROJECT` warning naming the project.
 
 Manage skills on the **Skills** page (on phones, from **Projects**), or on a project's **Agents** tab. The Skills page groups them by project, with the skills that aren't tied to a project under **Every project**; briefs come first in each group, and the **Project** picker narrows the page to one group. Both show every skill you can read, whoever it is for, with its audience, whether it is always loaded, and how often agents loaded it in the last 7 and 30 days.
 
