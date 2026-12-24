@@ -407,6 +407,8 @@ export class ProposalService {
       if (r.kind === 'archive' && hasFields(o)) throw invalid('body', 'An archive proposal takes no edits', 'Approve it as it is, or reject it with a reason.');
       const f: Fields = { ...parse<Fields>(r.changes, {}), ...o };
       const applied: { skill_id: number; name: string; revision: number }[] = [];
+      // The change log shows why: the approver's note, else the proposal's reason (cut to a revision note's length).
+      const why = clamp((note || (r.reason as string)).trim(), 990);
       const mark = (s: { id: number; name: string; revision: number }, before: number) => {
         if (s.revision === before) return;
         this.db.prepare('UPDATE skill_revisions SET proposal_id = ? WHERE skill_id = ? AND revision = ?').run(r.id, s.id, s.revision);
@@ -414,7 +416,7 @@ export class ProposalService {
       };
       if (r.kind === 'create') {
         const s = this.svc.skills.create(actor, {
-          name: r.name, project: r.project_key ?? undefined, description: f.description!, body: f.body!, audience: f.audience, always_load: f.always_load, files: f.files,
+          name: r.name, project: r.project_key ?? undefined, description: f.description!, body: f.body!, audience: f.audience, always_load: f.always_load, files: f.files, reason: why,
         });
         mark(s, 0);
       } else {
@@ -430,13 +432,13 @@ export class ProposalService {
             { base_revision: r.base_revision, current_revision: target.revision, current: { description: target.description, body: target.body, audience: list(target.audience), always_load: !!target.always_load } },
           );
         if (target.archived_at && r.kind !== 'archive') throw conflict('SKILL_ARCHIVED', `Skill ${target.name} was archived since this was proposed`, 'Restore it first if the change is still wanted, or reject the proposal.');
-        if (r.kind === 'archive') mark(this.svc.skills.update(actor, target.id, { archived: true, expected_revision: target.revision }), target.revision);
+        if (r.kind === 'archive') mark(this.svc.skills.update(actor, target.id, { archived: true, expected_revision: target.revision, reason: why }), target.revision);
         else {
-          if (hasFields(f)) mark(this.svc.skills.update(actor, target.id, { ...f, expected_revision: target.revision }), target.revision);
+          if (hasFields(f)) mark(this.svc.skills.update(actor, target.id, { ...f, expected_revision: target.revision, reason: why }), target.revision);
           if (r.kind === 'merge')
             for (const m of parse<{ id: number }[]>(r.merge_from, [])) {
               const s = this.skillRow(m.id)!;
-              if (!s.archived_at) mark(this.svc.skills.update(actor, s.id, { archived: true }), s.revision);
+              if (!s.archived_at) mark(this.svc.skills.update(actor, s.id, { archived: true, reason: why }), s.revision);
             }
         }
       }

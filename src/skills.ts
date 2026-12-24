@@ -1,7 +1,8 @@
 // Skills: instructions an agent loads when its description matches the task (the Agent Skills format: a name, a
 // one-line description, and a Markdown body, plus optional extra text files). A skill is global or belongs to one
-// project. Global skills are written by administrators, a project's skills by its managers; anyone who can see the
-// project reads them (global: any signed-in user). Nothing is deleted: skills are archived, and every revision is kept
+// project. Global skills are written by administrators, a project's skills by its managers and, where the project's
+// knowledge_edits is direct (DF-56), by its developers for everyone or for one of their own functions; anyone who can
+// see the project reads them (global: any signed-in user). Nothing is deleted: skills are archived, and every revision is kept
 // in skill_revisions together with the files it had (skill_revision_files, contents in skill_blobs).
 //
 // Skills by function: each project member has zero or more functions (lead, web, ios...), next to the permission role.
@@ -17,7 +18,8 @@ import { ROLES } from './enums.js';
 import { conflict, forbidden, invalid, notFound } from './errors.js';
 import type * as S from './schemas.js';
 import { SKILL_FILES_MAX, SKILL_FILES_TOTAL_MAX, SKILL_FILE_MAX } from './schemas.js';
-import type { Actor, Service } from './service.js';
+import type { Actor, Service, Warning } from './service.js';
+import { cleanTags, diffRevisions, type RevisionDiff, type RevisionSide } from './knowledge.js';
 
 type Row = Record<string, any>;
 type In<T extends z.ZodTypeAny> = z.output<T>;
@@ -49,6 +51,8 @@ export interface SkillDto {
   audience: string[];
   /** A brief: read in full at session start. */
   always_load: boolean;
+  /** What it is about, the same tags as on Brain entries and tickets. */
+  tags: string[];
   revision: number;
   archived: boolean;
   archived_at: string | null;
@@ -141,11 +145,47 @@ export class SkillService {
 
   // ---- permissions -----------------------------------------------------------------------------------------------
 
-  /** Whether the actor may write skills in this scope (null: global). Also who may decide proposals (src/proposals.ts). */
+  /** Whether the actor may write every skill in this scope (null: global). Also who may decide proposals (src/proposals.ts). */
   canEdit(actor: Actor, projectId: number | null, roles = this.svc.roles(actor)): boolean {
     if (!actor.scopes.includes('write')) return false;
     if (projectId === null) return actor.isAdmin && actor.scopes.includes('admin');
     return (roles.get(projectId) ?? 0) >= ROLES.manager;
+  }
+
+  /**
+   * Whether the actor may write a skill with this audience: those who may write the whole scope, and where the project's
+   * knowledge_edits is direct its developers, when the skill is for everyone or for one of their own functions there.
+   */
+  mayWrite(actor: Actor, projectId: number | null, audience: string[], roles = this.svc.roles(actor)): boolean {
+    if (this.canEdit(actor, projectId, roles)) return true;
+    if (projectId === null || !this.svc.knowledge.isDeveloper(actor, projectId, roles) || !this.svc.knowledge.direct(actor, projectId)) return false;
+    if (!audience.length) return true;
+    const mine = this.functionsOn(actor.id, projectId);
+    return audience.some((f) => mine.includes(f));
+  }
+
+  /** Refuse unless the actor may write a skill with each of these audiences (an edit: the one it has and the one it gets). */
+  private requireWrite(actor: Actor, projectId: number | null, projectKey: string | null, audiences: string[][]) {
+    this.svc.need(actor, 'write');
+    if (audiences.every((a) => this.mayWrite(actor, projectId, a))) return;
+    const direct = projectId !== null && this.svc.knowledge.isDeveloper(actor, projectId) && this.svc.knowledge.direct(actor, projectId);
+    if (!direct) return this.requireEdit(actor, projectId, projectKey);
+    const other = audiences.find((a) => !this.mayWrite(actor, projectId, a))!;
+    const mine = this.functionsOn(actor.id, projectId!);
+    throw forbidden(
+      `This skill is for ${other.join(', ')} on ${projectKey}, and ${mine.length ? `your functions there are ${mine.join(', ')}` : 'you have no functions there'}`,
+      'You change skills for everyone or for one of your own functions, and an audience change needs the right to write both the old and the new one. Suggest it instead (propose_skill_change); a manager decides.',
+    );
+  }
+
+  /**
+   * A project skill replaces the global one of the same name, so making or restoring one is a way to change a global
+   * skill. Only those who may write the project's skills outright may do that; direct edits don't allow it.
+   */
+  private refuseOverride(actor: Actor, projectId: number | null, name: string) {
+    if (projectId === null || this.canEdit(actor, projectId)) return;
+    if (this.db.prepare('SELECT 1 FROM skills WHERE project_id IS NULL AND name = ? AND archived_at IS NULL').get(name))
+      throw forbidden(`'${name}' is a global skill: a project skill of that name would replace it here, which only a project manager may do`, 'Pick another name, or suggest it with propose_skill_change.');
   }
 
   private requireEdit(actor: Actor, projectId: number | null, projectKey: string | null) {
@@ -156,7 +196,10 @@ export class SkillService {
       return;
     }
     if (!this.canEdit(actor, projectId))
-      throw forbidden(`You need the manager role on ${projectKey} to write its skills`, 'Ask a project manager or an administrator to make the change, or to raise your role.');
+      throw forbidden(
+        `You need the manager role on ${projectKey} to write its skills`,
+        actor.run ? "A run's token never changes skills." : 'Suggest the change with propose_skill_change. A person who manages the project can also let its developers edit skills directly (knowledge_edits: direct).',
+      );
   }
 
   // ---- files and usage -------------------------------------------------------------------------------------------
@@ -283,6 +326,7 @@ export class SkillService {
       project: r.project_key ?? null,
       audience: parseList(r.audience),
       always_load: !!r.always_load,
+      tags: parseList(r.tags),
       revision: r.revision,
       archived: !!r.archived_at,
       archived_at: r.archived_at ?? null,
@@ -290,7 +334,7 @@ export class SkillService {
       created_at: r.created_at,
       updated_by: r.updated_by_name,
       updated_at: r.updated_at,
-      can_edit: this.canEdit(actor, r.project_id, roles),
+      can_edit: this.mayWrite(actor, r.project_id, parseList(r.audience), roles),
       files,
       usage,
       ...(withBody ? { body: r.body } : {}),
@@ -325,6 +369,7 @@ export class SkillService {
     }
     if (q.name) where.push('s.name = ?'), args.push(q.name);
     if (!q.archived) where.push('s.archived_at IS NULL');
+    if (q.function) where.push("(s.audience = '[]' OR EXISTS (SELECT 1 FROM json_each(s.audience) WHERE value = ?))"), args.push(q.function);
     let rows = this.db.prepare(`${SELECT}${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY s.project_id IS NOT NULL, p.key, s.name`).all(...args) as Row[];
     rows = rows.filter((r) => r.project_id === null || roles.has(r.project_id));
     if (scope === 'effective') {
@@ -333,6 +378,8 @@ export class SkillService {
       const own = new Set(rows.filter((r) => r.project_id !== null && !r.archived_at).map((r) => r.name.toLowerCase()));
       rows = rows.filter((r) => r.project_id !== null || !own.has(r.name.toLowerCase()));
     }
+    // After the overrides, which go by name whatever the tags.
+    if (q.tag) rows = rows.filter((r) => parseList(r.tags).includes(q.tag!));
     const byProject = this.functionsByProject(actor.id);
     const functions = project ? (byProject.get(project.id) ?? []) : null;
     if ((q.audience ?? (q.project ? 'mine' : 'all')) === 'mine') {
@@ -409,7 +456,7 @@ export class SkillService {
     const r = this.readable(actor, id);
     const revs = this.db
       .prepare(
-        `SELECT v.revision, v.description, v.body, v.archived, v.audience, v.always_load, u.username AS edited_by, v.edited_at, v.proposal_id, pu.username AS proposed_by
+        `SELECT v.revision, v.description, v.body, v.archived, v.audience, v.always_load, v.tags, v.note, v.issue_id, v.reverted_from, u.username AS edited_by, v.edited_at, v.proposal_id, pu.username AS proposed_by
          FROM skill_revisions v JOIN users u ON u.id = v.edited_by LEFT JOIN skill_proposals sp ON sp.id = v.proposal_id LEFT JOIN users pu ON pu.id = sp.proposed_by
          WHERE v.skill_id = ? ORDER BY v.revision DESC`,
       )
@@ -421,21 +468,82 @@ export class SkillService {
       if (!files.has(f.revision)) files.set(f.revision, []);
       files.get(f.revision)!.push({ path: f.path, size: f.size });
     }
+    const keys = this.svc.knowledge.issueKeys(revs.map((v) => v.issue_id).filter((x): x is number => typeof x === 'number'), this.svc.roles(actor));
     return {
       skill: { id: r.id, name: r.name, project: r.project_key ?? null },
-      revisions: revs.map(({ proposal_id, proposed_by, ...v }) => ({
-        ...v, archived: !!v.archived, audience: parseList(v.audience), always_load: !!v.always_load, files: files.get(v.revision) ?? [],
+      revisions: revs.map(({ proposal_id, proposed_by, issue_id, note, ...v }) => ({
+        ...v,
+        /** Why it changed, and the ticket the change came from. */
+        reason: note as string, issue: (issue_id ? (keys.get(issue_id) ?? null) : null) as string | null, tags: parseList(v.tags),
+        archived: !!v.archived, audience: parseList(v.audience), always_load: !!v.always_load, files: files.get(v.revision) ?? [],
         // Made by approving a skill change proposal (DF-45): which one, and who proposed it.
         proposal: proposal_id ? { id: proposal_id as number, proposed_by: (proposed_by ?? null) as string | null } : null,
       })),
     };
   }
 
+  // ---- comparing and reverting -----------------------------------------------------------------------------------
+
+  /** One revision as a side of a comparison (null: there is no such revision, or 0 for nothing). */
+  private side(id: number, revision: number): { row: Row; side: RevisionSide } | null {
+    const v = this.db
+      .prepare('SELECT v.*, u.username AS edited_by_name FROM skill_revisions v JOIN users u ON u.id = v.edited_by WHERE v.skill_id = ? AND v.revision = ?')
+      .get(id, revision) as Row | undefined;
+    if (!v) return null;
+    return {
+      row: v,
+      side: {
+        fields: { description: v.description, audience: parseList(v.audience), always_load: !!v.always_load, tags: parseList(v.tags), archived: !!v.archived },
+        body: v.body,
+        files: new Map(this.revisionFiles(id, revision).map((f) => [f.path, f.content])),
+      },
+    };
+  }
+
+  /** What one revision of a skill changed against another (the caller has checked the skill is readable). */
+  revisionDiff(id: number, from: number, to: number, text = true): RevisionDiff {
+    return diffRevisions(this.side(id, from)?.side ?? null, this.side(id, to)!.side, text);
+  }
+
+  /** GET /skills/:id/compare: any two revisions, with diffs of the instructions and every file. */
+  compare(actor: Actor, id: number, q: In<typeof S.CompareRevisions>) {
+    const r = this.readable(actor, id);
+    const to = q.to ?? (r.revision as number);
+    for (const [field, n] of [['from', q.from], ['to', to]] as const)
+      if (n > r.revision) throw invalid(field, `Skill ${r.name} has no revision ${n}; it is at ${r.revision}`, `Pick revisions from 1 to ${r.revision} (GET /api/v1/skills/${r.id}/revisions).`);
+    const meta = (n: number) => {
+      const v = this.side(id, n)?.row;
+      return v ? { revision: v.revision as number, edited_by: v.edited_by_name as string, edited_at: v.edited_at as string, reason: v.note as string } : null;
+    };
+    return { kind: 'skill' as const, id: r.id as number, title: r.name as string, current_revision: r.revision as number, from: meta(q.from), to: meta(to)!, ...this.revisionDiff(id, q.from, to) };
+  }
+
+  /** POST /skills/:id/revert: a new revision with everything an earlier one had, its files included. */
+  revert(actor: Actor, id: number, input: In<typeof S.RevertRevision>) {
+    const r = this.readable(actor, id);
+    const old = this.db.prepare('SELECT * FROM skill_revisions WHERE skill_id = ? AND revision = ?').get(r.id, input.revision) as Row | undefined;
+    if (!old) throw invalid('revision', `Skill ${r.name} has no revision ${input.revision}; it is at ${r.revision}`, `List them with GET /api/v1/skills/${r.id}/revisions.`);
+    const want = new Map(this.revisionFiles(r.id, input.revision).map((f) => [f.path, f.content] as const));
+    const now = this.currentFiles(r.id);
+    const files = [...[...want].map(([path, content]) => ({ path, content: content as string | null })), ...[...now.keys()].filter((p) => !want.has(p)).map((path) => ({ path, content: null }))];
+    const out = this.update(
+      actor, id,
+      {
+        description: old.description, body: old.body, archived: !!old.archived, audience: parseList(old.audience), always_load: !!old.always_load, tags: parseList(old.tags), files,
+        reason: input.reason, for_issue: input.for_issue, expected_revision: input.expected_revision,
+      },
+      { revertedFrom: input.revision },
+    );
+    if (out.revision === r.revision) throw conflict('NO_CHANGE', `Skill ${r.name} already reads as it did at revision ${input.revision}`, 'Nothing to bring back.');
+    return out;
+  }
+
   // ---- writing ---------------------------------------------------------------------------------------------------
 
   create(actor: Actor, input: In<typeof S.CreateSkill>) {
     const project = input.project ? this.project(actor, input.project) : null;
-    this.requireEdit(actor, project?.id ?? null, project?.key ?? null);
+    this.requireWrite(actor, project?.id ?? null, project?.key ?? null, [input.audience ?? []]);
+    this.refuseOverride(actor, project?.id ?? null, input.name);
     const existing = this.db
       .prepare('SELECT id, archived_at FROM skills WHERE COALESCE(project_id, 0) = ? AND name = ?')
       .get(project?.id ?? 0, input.name) as Row | undefined;
@@ -451,27 +559,37 @@ export class SkillService {
     const files = this.patchFiles(new Map(), input.files);
     const audience = JSON.stringify(input.audience ?? []);
     const alwaysLoad = input.always_load ? 1 : 0;
+    const tagList = cleanTags(input.tags ?? []);
+    const warnings = this.svc.knowledge.tagWarnings(actor, tagList);
+    const tags = JSON.stringify(tagList);
+    const issue = this.svc.knowledge.issueId(actor, input.for_issue);
     const now = this.ts();
     const id = tx(this.db, () => {
       const r = this.db
         .prepare(
-          'INSERT INTO skills (project_id, name, description, body, audience, always_load, revision, created_by, created_at, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)',
+          'INSERT INTO skills (project_id, name, description, body, audience, always_load, tags, revision, created_by, created_at, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)',
         )
-        .run(project?.id ?? null, input.name, input.description, input.body, audience, alwaysLoad, actor.id, now, actor.id, now);
+        .run(project?.id ?? null, input.name, input.description, input.body, audience, alwaysLoad, tags, actor.id, now, actor.id, now);
       const id = Number(r.lastInsertRowid);
       this.db
-        .prepare('INSERT INTO skill_revisions (skill_id, revision, description, body, archived, audience, always_load, edited_by, edited_at) VALUES (?, 1, ?, ?, 0, ?, ?, ?, ?)')
-        .run(id, input.description, input.body, audience, alwaysLoad, actor.id, now);
+        .prepare('INSERT INTO skill_revisions (skill_id, revision, description, body, archived, audience, always_load, tags, note, issue_id, edited_by, edited_at) VALUES (?, 1, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, input.description, input.body, audience, alwaysLoad, tags, input.reason ?? '', issue, actor.id, now);
       this.writeRevisionFiles(id, 1, files);
       if (project) this.svc.projectEvent(actor, project.id, 'skill_saved', 'skill', null, input.name, { id, revision: 1, created: true });
       return id;
     });
-    return this.get(actor, id);
+    return this.withWarnings(this.get(actor, id), warnings);
   }
 
-  update(actor: Actor, id: number, input: In<typeof S.UpdateSkill>) {
+  private withWarnings(s: SkillDto, warnings: Warning[]): SkillDto & { warnings?: Warning[] } {
+    return warnings.length ? { ...s, warnings } : s;
+  }
+
+  update(actor: Actor, id: number, input: In<typeof S.UpdateSkill>, o: { revertedFrom?: number } = {}) {
     const r = this.readable(actor, id);
-    this.requireEdit(actor, r.project_id, r.project_key ?? null);
+    this.requireWrite(actor, r.project_id, r.project_key ?? null, [parseList(r.audience), ...(input.audience ? [input.audience] : [])]);
+    if (input.archived === false && r.archived_at) this.refuseOverride(actor, r.project_id, r.name);
+    this.svc.knowledge.requireEdit(actor, input, 'get_skill');
     if (input.expected_revision !== undefined && input.expected_revision !== r.revision)
       throw conflict('REVISION_CONFLICT', `Skill ${r.name} is at revision ${r.revision}, not ${input.expected_revision}`, 'Read it again (get_skill), merge your change, and retry with the current revision.', {
         current_revision: r.revision,
@@ -482,28 +600,32 @@ export class SkillService {
     const oldAudience = parseList(r.audience);
     const audience = input.audience ?? oldAudience;
     const alwaysLoad = input.always_load === undefined ? !!r.always_load : input.always_load;
+    const oldTags = parseList(r.tags);
+    const tags = input.tags ? cleanTags(input.tags) : oldTags;
+    const issue = this.svc.knowledge.issueId(actor, input.for_issue);
     const oldFiles = new Map(this.revisionFiles(r.id, r.revision).map((f) => [f.path, f.content] as const));
     const files = this.patchFiles(oldFiles, input.files);
     const filesChanged = files.size !== oldFiles.size || [...files].some(([p, c]) => oldFiles.get(p) !== c);
-    if (description === r.description && body === r.body && archivedAt === r.archived_at && sameList(audience, oldAudience) && alwaysLoad === !!r.always_load && !filesChanged)
+    if (description === r.description && body === r.body && archivedAt === r.archived_at && sameList(audience, oldAudience) && alwaysLoad === !!r.always_load && sameList(tags, oldTags) && !filesChanged)
       return this.get(actor, id); // nothing changed
+    const warnings = this.svc.knowledge.tagWarnings(actor, tags, oldTags);
     const now = this.ts();
     const revision = r.revision + 1;
     tx(this.db, () => {
       this.db
-        .prepare('UPDATE skills SET description = ?, body = ?, archived_at = ?, audience = ?, always_load = ?, revision = ?, updated_by = ?, updated_at = ? WHERE id = ?')
-        .run(description, body, archivedAt, JSON.stringify(audience), alwaysLoad ? 1 : 0, revision, actor.id, now, r.id);
+        .prepare('UPDATE skills SET description = ?, body = ?, archived_at = ?, audience = ?, always_load = ?, tags = ?, revision = ?, updated_by = ?, updated_at = ? WHERE id = ?')
+        .run(description, body, archivedAt, JSON.stringify(audience), alwaysLoad ? 1 : 0, JSON.stringify(tags), revision, actor.id, now, r.id);
       this.db
-        .prepare('INSERT INTO skill_revisions (skill_id, revision, description, body, archived, audience, always_load, edited_by, edited_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(r.id, revision, description, body, archivedAt ? 1 : 0, JSON.stringify(audience), alwaysLoad ? 1 : 0, actor.id, now);
+        .prepare('INSERT INTO skill_revisions (skill_id, revision, description, body, archived, audience, always_load, tags, note, issue_id, reverted_from, edited_by, edited_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(r.id, revision, description, body, archivedAt ? 1 : 0, JSON.stringify(audience), alwaysLoad ? 1 : 0, JSON.stringify(tags), input.reason ?? '', issue, o.revertedFrom ?? null, actor.id, now);
       // Every revision lists its whole file set, so an old revision never loses the files it had.
       this.writeRevisionFiles(r.id, revision, files);
       if (r.project_id !== null) {
         const type = !!archivedAt !== !!r.archived_at ? (archivedAt ? 'skill_archived' : 'skill_restored') : 'skill_saved';
-        this.svc.projectEvent(actor, r.project_id, type, 'skill', null, r.name, { id: r.id, revision });
+        this.svc.projectEvent(actor, r.project_id, type, 'skill', null, r.name, { id: r.id, revision, ...(o.revertedFrom ? { reverted_from: o.revertedFrom } : {}) });
       }
     });
-    return this.get(actor, id);
+    return this.withWarnings(this.get(actor, id), warnings);
   }
 
   // ---- for other parts of the server -----------------------------------------------------------------------------

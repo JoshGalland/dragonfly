@@ -88,6 +88,13 @@ export type DoneMode = (typeof DONE_MODES)[number];
 /** change_merged and checks_passing (0.14.0) need a linked repo: a merged change in this cycle, and every check on the change's head passing. */
 export const DONE_RULES = ['tests_verified', 'commit_recorded', 'reviewed', 'docs_linked', 'change_merged', 'checks_passing'] as const;
 export type DoneRule = (typeof DONE_RULES)[number];
+/**
+ * Who changes a project's skills and Brain entries (DF-56). review (the default): managers write skills, and edits to
+ * reviewed entries wait for a reviewer. direct: developers, agents included, change them at once, for everyone or for
+ * their own functions; every change is a revision anyone who may edit can revert.
+ */
+export const KNOWLEDGE_EDITS = ['direct', 'review'] as const;
+export type KnowledgeEdits = (typeof KNOWLEDGE_EDITS)[number];
 export const SIGNOFF_VERDICTS = ['approve', 'decline'] as const;
 /**
  * Asks (0.18.0): one question from someone (usually an agent) to one person, on a ticket. decision: choose or approve;

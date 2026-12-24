@@ -25,6 +25,7 @@ import { RunService } from './runs/service.js';
 import { abilitiesOf } from './runs/jobs.js';
 import { SelfReporter } from './selfreport.js';
 import { RecallService } from './recall.js';
+import { KnowledgeService } from './knowledge.js';
 import { BrainService } from './brain.js';
 import { compareVersions, failureSummary, insertFailure, isFailureReport, type FailureOutcome } from './failures.js';
 
@@ -165,6 +166,8 @@ export class Service {
   readonly recall: RecallService;
   /** The Brain: pages, decisions, lessons and findings, their review, and one search over everything (src/brain.ts). */
   readonly brain: BrainService;
+  /** Who edits knowledge directly, the log of changes, and tags (src/knowledge.ts). */
+  readonly knowledge: KnowledgeService;
 
   constructor(
     private db: DB,
@@ -182,6 +185,7 @@ export class Service {
     this.proposals = new ProposalService(db, now, this);
     this.selfReport = new SelfReporter(db, now, this);
     this.brain = new BrainService(db, now, this);
+    this.knowledge = new KnowledgeService(db, this);
     this.recall = new RecallService(db, this);
   }
 
@@ -587,6 +591,11 @@ export class Service {
         this.db.prepare('UPDATE projects SET require_ready = ? WHERE id = ?').run(input.require_ready ? 1 : 0, p.id);
         this.event(actor, p.id, null, 'project_updated', 'require_ready', String(before.require_ready), String(input.require_ready));
       }
+      if (input.knowledge_edits !== undefined && input.knowledge_edits !== p.knowledge_edits) {
+        this.knowledge.requirePerson(actor);
+        this.db.prepare('UPDATE projects SET knowledge_edits = ? WHERE id = ?').run(input.knowledge_edits, p.id);
+        this.event(actor, p.id, null, 'project_updated', 'knowledge_edits', p.knowledge_edits, input.knowledge_edits);
+      }
       this.updateQuality(actor, p, input);
       // GitHub repository for the Factory view: "" or null removes it.
       for (const f of ['github_repo', 'github_default_branch'] as const) {
@@ -707,6 +716,8 @@ export class Service {
       },
       /** Skills that apply to this project (its own and global ones); fetch one with GET /api/v1/skills/:id. */
       skills: this.skills.summaryFor(actor, p.key),
+      /** direct: developers, agents included, change skills and Brain entries at once; review: managers do, and edits to reviewed entries wait. */
+      knowledge_edits: this.knowledge.mode(p.id),
       /** Definition of Done checked by the server (the working agreement's definition_of_done is the human description). */
       done: this.qualitySettings(p).done,
       /** Issues with these tags or categories need a person's sign-off before an agent resolves or closes them. */

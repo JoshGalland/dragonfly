@@ -1168,6 +1168,137 @@ const MIGRATIONS: string[] = [
   INSERT INTO skill_fts (skill_fts) VALUES ('rebuild');
   INSERT INTO ask_fts (ask_fts) VALUES ('rebuild');
   INSERT INTO agreement_fts (agreement_fts) VALUES ('rebuild');
+  `,  // 30: self-maintained knowledge (DF-56). projects.knowledge_edits says whether developers' (so agents') changes to the
+  // project's skills and Brain entries apply at once (direct) or wait as before (review, the default); the Company
+  // space's choice is the setting company_knowledge_edits. Skills get tags; entries get an audience (functions, as on
+  // skills) and reviewed_revision, the last revision a reviewer wrote or approved, which stays when a later edit makes
+  // the entry unreviewed. Revisions of both record the reason, the ticket the change came from and, for a revert, the
+  // revision it brought back. The new entry type memory needs a wider CHECK, so the Brain's tables are rebuilt: their
+  // rows are copied aside, the tables made again (children dropped first, so foreign keys hold) and the rows put back.
+  `
+  ALTER TABLE projects ADD COLUMN knowledge_edits TEXT NOT NULL DEFAULT 'review' CHECK (knowledge_edits IN ('direct','review'));
+  INSERT OR IGNORE INTO settings (key, value) VALUES ('company_knowledge_edits', 'review');
+  ALTER TABLE skills ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE skill_revisions ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE skill_revisions ADD COLUMN note TEXT NOT NULL DEFAULT '';
+  ALTER TABLE skill_revisions ADD COLUMN issue_id INTEGER REFERENCES issues(id);
+  ALTER TABLE skill_revisions ADD COLUMN reverted_from INTEGER;
+  CREATE INDEX skill_revisions_at ON skill_revisions (edited_at);
+
+  CREATE TABLE brain_entries_copy AS SELECT * FROM brain_entries;
+  CREATE TABLE brain_entry_issues_copy AS SELECT * FROM brain_entry_issues;
+  CREATE TABLE brain_proposals_copy AS SELECT * FROM brain_proposals;
+  CREATE TABLE brain_revisions_copy AS SELECT * FROM brain_revisions;
+  DROP TRIGGER brain_fts_ai;
+  DROP TRIGGER brain_fts_au;
+  DROP TRIGGER brain_fts_ad;
+  DROP TABLE brain_revisions;
+  DROP TABLE brain_proposals;
+  DROP TABLE brain_entry_issues;
+  DROP TABLE brain_entries;
+  CREATE TABLE brain_entries (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER REFERENCES projects(id),
+    type TEXT NOT NULL CHECK (type IN ('page','decision','lesson','finding','memory')),
+    title TEXT NOT NULL,
+    folder TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL DEFAULT '',
+    read_when TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '[]',
+    audience TEXT NOT NULL DEFAULT '[]',
+    owner_user_id INTEGER REFERENCES users(id),
+    owner_function TEXT,
+    revision INTEGER NOT NULL DEFAULT 1,
+    reviewed INTEGER NOT NULL DEFAULT 0,
+    reviewed_revision INTEGER,
+    reviewed_by INTEGER REFERENCES users(id),
+    reviewed_at TEXT,
+    checked_by INTEGER NOT NULL REFERENCES users(id),
+    checked_at TEXT NOT NULL,
+    archived_at TEXT,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    updated_by INTEGER NOT NULL REFERENCES users(id),
+    updated_at TEXT NOT NULL,
+    CHECK (type <> 'memory' OR (project_id IS NOT NULL AND owner_user_id IS NOT NULL))
+  );
+  CREATE INDEX brain_entries_space ON brain_entries (COALESCE(project_id, 0), type, archived_at);
+  CREATE INDEX brain_entries_memory ON brain_entries (owner_user_id, project_id) WHERE type = 'memory';
+  CREATE TABLE brain_entry_issues (
+    entry_id INTEGER NOT NULL REFERENCES brain_entries(id),
+    issue_id INTEGER NOT NULL REFERENCES issues(id),
+    PRIMARY KEY (entry_id, issue_id)
+  ) WITHOUT ROWID;
+  CREATE INDEX brain_entry_issues_issue ON brain_entry_issues (issue_id);
+  CREATE TABLE brain_proposals (
+    id INTEGER PRIMARY KEY,
+    entry_id INTEGER NOT NULL REFERENCES brain_entries(id),
+    base_revision INTEGER NOT NULL,
+    changes TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    issue_id INTEGER REFERENCES issues(id),
+    state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','approved','rejected','withdrawn','superseded')),
+    proposed_by INTEGER NOT NULL REFERENCES users(id),
+    proposed_at TEXT NOT NULL,
+    decided_by INTEGER REFERENCES users(id),
+    decided_at TEXT,
+    decision_note TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX brain_proposals_entry ON brain_proposals (entry_id, state);
+  CREATE INDEX brain_proposals_state ON brain_proposals (state, proposed_at);
+  CREATE TABLE brain_revisions (
+    id INTEGER PRIMARY KEY,
+    entry_id INTEGER NOT NULL REFERENCES brain_entries(id),
+    revision INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    folder TEXT NOT NULL,
+    body TEXT NOT NULL,
+    read_when TEXT NOT NULL,
+    source TEXT NOT NULL,
+    tags TEXT NOT NULL,
+    audience TEXT NOT NULL DEFAULT '[]',
+    issues TEXT NOT NULL,
+    owner_user_id INTEGER REFERENCES users(id),
+    owner_function TEXT,
+    archived INTEGER NOT NULL DEFAULT 0,
+    reviewed INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    issue_id INTEGER REFERENCES issues(id),
+    reverted_from INTEGER,
+    edited_by INTEGER NOT NULL REFERENCES users(id),
+    edited_at TEXT NOT NULL,
+    proposal_id INTEGER REFERENCES brain_proposals(id)
+  );
+  CREATE UNIQUE INDEX brain_revisions_entry ON brain_revisions (entry_id, revision);
+  CREATE INDEX brain_revisions_at ON brain_revisions (edited_at);
+
+  INSERT INTO brain_entries (id, project_id, type, title, folder, body, read_when, source, tags, owner_user_id, owner_function, revision, reviewed, reviewed_revision, reviewed_by,
+      reviewed_at, checked_by, checked_at, archived_at, created_by, created_at, updated_by, updated_at)
+    SELECT c.id, c.project_id, c.type, c.title, c.folder, c.body, c.read_when, c.source, c.tags, c.owner_user_id, c.owner_function, c.revision, c.reviewed,
+      (SELECT max(v.revision) FROM brain_revisions_copy v WHERE v.entry_id = c.id AND v.reviewed = 1), c.reviewed_by,
+      c.reviewed_at, c.checked_by, c.checked_at, c.archived_at, c.created_by, c.created_at, c.updated_by, c.updated_at FROM brain_entries_copy c;
+  INSERT INTO brain_entry_issues (entry_id, issue_id) SELECT entry_id, issue_id FROM brain_entry_issues_copy;
+  INSERT INTO brain_proposals (id, entry_id, base_revision, changes, note, state, proposed_by, proposed_at, decided_by, decided_at, decision_note)
+    SELECT id, entry_id, base_revision, changes, note, state, proposed_by, proposed_at, decided_by, decided_at, decision_note FROM brain_proposals_copy;
+  INSERT INTO brain_revisions (id, entry_id, revision, title, folder, body, read_when, source, tags, issues, owner_user_id, owner_function, archived, reviewed, note, edited_by, edited_at, proposal_id)
+    SELECT id, entry_id, revision, title, folder, body, read_when, source, tags, issues, owner_user_id, owner_function, archived, reviewed, note, edited_by, edited_at, proposal_id FROM brain_revisions_copy;
+  DROP TABLE brain_entries_copy;
+  DROP TABLE brain_entry_issues_copy;
+  DROP TABLE brain_proposals_copy;
+  DROP TABLE brain_revisions_copy;
+
+  CREATE TRIGGER brain_fts_ai AFTER INSERT ON brain_entries BEGIN
+    INSERT INTO brain_fts (rowid, title, read_when, body, tags) VALUES (new.id, new.title, new.read_when, new.body, new.tags);
+  END;
+  CREATE TRIGGER brain_fts_au AFTER UPDATE OF title, read_when, body, tags ON brain_entries BEGIN
+    INSERT INTO brain_fts (brain_fts, rowid, title, read_when, body, tags) VALUES ('delete', old.id, old.title, old.read_when, old.body, old.tags);
+    INSERT INTO brain_fts (rowid, title, read_when, body, tags) VALUES (new.id, new.title, new.read_when, new.body, new.tags);
+  END;
+  CREATE TRIGGER brain_fts_ad AFTER DELETE ON brain_entries BEGIN
+    INSERT INTO brain_fts (brain_fts, rowid, title, read_when, body, tags) VALUES ('delete', old.id, old.title, old.read_when, old.body, old.tags);
+  END;
+  INSERT INTO brain_fts (brain_fts) VALUES ('rebuild');
   `,
 ];
 
@@ -1179,9 +1310,10 @@ export function openDb(path: string): DB {
   return db;
 }
 
-export function migrate(db: DB) {
+/** Bring the schema up to date (or up to migration `to`, for tests that start from an older database). */
+export function migrate(db: DB, to = MIGRATIONS.length) {
   const row = db.prepare('PRAGMA user_version').get() as { user_version: number };
-  for (let v = row.user_version; v < MIGRATIONS.length; v++) {
+  for (let v = row.user_version; v < to; v++) {
     tx(db, () => {
       db.exec(MIGRATIONS[v]!);
       db.exec(`PRAGMA user_version = ${v + 1}`);

@@ -1,9 +1,11 @@
 // Request shapes for the Brain (DF-55): entries in the Company space or a project's space, their review, and one
-// search over everything in the app. Shared by the REST API, the MCP tools and the CLI.
+// search over everything in the app; memories, tags and the log of changes (DF-56). Shared by the REST API, the MCP tools and the CLI.
 import { z } from 'zod';
-import { FUNCTION_NAME } from './schemas.js';
+import { KNOWLEDGE_EDITS } from './enums.js';
+import { FUNCTION_NAME, changeIssue, changeReason, functionList, knowledgeTags } from './schemas.js';
 
-export const ENTRY_TYPES = ['page', 'decision', 'lesson', 'finding'] as const;
+/** memory (DF-56): something one agent keeps for itself on one project; check_in gives it back. */
+export const ENTRY_TYPES = ['page', 'decision', 'lesson', 'finding', 'memory'] as const;
 export type EntryType = (typeof ENTRY_TYPES)[number];
 /** What one Brain search covers. */
 export const SEARCH_KINDS = ['entry', 'skill', 'agreement', 'ask', 'ticket', 'note', 'chat'] as const;
@@ -28,7 +30,8 @@ const folder = z
 const body = z.string().max(ENTRY_BODY_MAX).describe('The entry in Markdown. Decision: context, decision, reason. Lesson: what happened, why, what to do now. Finding: the fact and how it was found');
 const readWhen = z.string().trim().max(300).describe('One line saying when to read this, e.g. "before cutting a release"; agents decide from it whether to open the entry');
 const source = z.string().trim().max(500).describe('Where it came from: a link, a ticket, a run, a conversation (findings and decisions)');
-const tags = z.array(z.string().trim().toLowerCase().min(1).max(50)).max(20).describe('Tags, e.g. ["release", "android"]');
+const tags = knowledgeTags;
+const audience = functionList(16).describe('Member functions it is for, e.g. ["android"]; [] (the default) means everyone. Agents without one of them don\'t get it on a claim; anyone who can read the space can still open it');
 const issues = z.array(z.string().trim().regex(/^[A-Za-z][A-Za-z0-9]*-\d+$/, 'a ticket key such as YT-12')).max(20).describe('Tickets it is about or came from (keys such as YT-12)');
 const ownerUser = z.string().trim().max(64).nullable().describe("The person or agent who keeps it current (a username); null clears it");
 const ownerFunction = z
@@ -38,21 +41,24 @@ const ownerFunction = z
   .regex(FUNCTION_NAME, 'a member function such as "lead" or "web"')
   .nullable()
   .describe('Or the member function that keeps it current, e.g. "lead"; null clears it');
-const note = z.string().trim().max(1000).describe('What changed and why, kept with the revision (or the proposal)');
+const note = z.string().trim().max(1000).describe('An older name for reason');
 
 export const CreateEntry = z.object({
   space,
-  type: z.enum(ENTRY_TYPES).describe('page (how something works), decision (what was decided and why), lesson (what went wrong and what to do now) or finding (something discovered)'),
+  type: z.enum(ENTRY_TYPES).describe('page (how something works), decision (what was decided and why), lesson (what went wrong and what to do now), finding (something discovered) or memory (an agent\'s own note to itself in one project)'),
   title,
   body: body.default(''),
   folder: folder.optional(),
   read_when: readWhen.optional(),
   source: source.optional(),
   tags: tags.optional(),
+  audience: audience.optional(),
   issues: issues.optional(),
   owner_user: ownerUser.optional(),
   owner_function: ownerFunction.optional(),
+  reason: changeReason.optional(),
   note: note.optional(),
+  for_issue: changeIssue.optional(),
 });
 
 export const UpdateEntry = z
@@ -63,17 +69,20 @@ export const UpdateEntry = z
     read_when: readWhen.optional(),
     source: source.optional(),
     tags: tags.optional().describe('Replaces the tags'),
+    audience: audience.optional().describe('Replaces the member functions it is for; [] means everyone'),
     issues: issues.optional().describe('Replaces the linked tickets'),
     owner_user: ownerUser.optional(),
     owner_function: ownerFunction.optional(),
     archived: z.boolean().optional().describe('true archives the entry (nothing is deleted); false brings it back'),
     checked: z.boolean().optional().describe('true records that you checked it is still right today (last-checked date), with or without other changes'),
+    reason: changeReason.optional(),
     note: note.optional(),
-    expected_revision: z.number().int().min(1).optional().describe('Refuse the change if the entry has moved past this revision'),
+    for_issue: changeIssue.optional(),
+    expected_revision: z.number().int().min(1).optional().describe('The revision you read (agents must give it with a change): refused if the entry has moved on'),
   })
   .refine(
-    (u) => Object.entries(u).some(([k, v]) => v !== undefined && k !== 'note' && k !== 'expected_revision'),
-    { message: 'give at least one change (title, body, folder, read_when, source, tags, issues, owner_user, owner_function, archived or checked)', path: ['body'] },
+    (u) => Object.entries(u).some(([k, v]) => v !== undefined && !['note', 'reason', 'for_issue', 'expected_revision'].includes(k)),
+    { message: 'give at least one change (title, body, folder, read_when, source, tags, audience, issues, owner_user, owner_function, archived or checked)', path: ['body'] },
   );
 
 export const EntriesQuery = z.object({
@@ -81,9 +90,11 @@ export const EntriesQuery = z.object({
   type: z
     .preprocess((v) => (typeof v === 'string' ? v.split(',').map((x) => x.trim()).filter(Boolean) : v), z.array(z.enum(ENTRY_TYPES)).max(ENTRY_TYPES.length))
     .optional()
-    .describe('Only these types (page, decision, lesson, finding; several separated by commas)'),
+    .describe('Only these types (page, decision, lesson, finding, memory; several separated by commas). Memories are left out unless asked for'),
   folder: z.string().trim().max(200).optional().describe('Pages in this folder and the folders under it'),
-  tag: z.string().trim().toLowerCase().max(50).optional(),
+  tag: z.string().trim().toLowerCase().max(50).optional().describe('Only entries with this tag'),
+  function: z.string().trim().toLowerCase().max(32).optional().describe('Only entries for this member function (those for everyone included)'),
+  owner: z.string().trim().max(64).optional().describe('Only entries this user keeps ("me" for yours), e.g. with type memory'),
   reviewed: z.boolean().optional().describe('true: only reviewed entries; false: only unreviewed ones'),
   issue: z.string().trim().max(40).optional().describe('Only entries linked to this ticket'),
   archived: z.boolean().optional().describe('Include archived entries'),
@@ -113,7 +124,36 @@ export const BrainSearchQuery = z.object({
     .describe('Words to find (all must match, any order, case-insensitive); "quoted phrases" match in order; word* matches a prefix (the last word always does)'),
   space: space.optional().describe('"company" (Company entries and global skills) or a project key; omit to search everything you can read'),
   kinds: z.array(z.enum(SEARCH_KINDS)).max(SEARCH_KINDS.length).optional().describe('Only these kinds: entry, skill, agreement, ask, ticket, note, chat (default: all)'),
+  tag: z.string().trim().toLowerCase().max(50).optional().describe('Only entries, skills and tickets with this tag'),
+  function: z.string().trim().toLowerCase().max(32).optional().describe('Only entries and skills for this member function (those for everyone included)'),
   limit: z.number().int().min(1).max(100).default(30),
 });
 
 export const BrainOverviewQuery = z.object({ space: space.optional() });
+
+export const BrainSettings = z.object({
+  knowledge_edits: z.enum(KNOWLEDGE_EDITS).describe('For Company entries: direct (developers, agents included, change them at once) or review (edits to reviewed entries wait for an administrator)'),
+});
+
+export const TagsQuery = z.object({
+  space: space.optional().describe('"company" or a project key; omit for every space you can read'),
+  q: z.string().trim().toLowerCase().max(50).optional().describe('Only tags containing this text'),
+  limit: z.number().int().min(1).max(500).default(200),
+});
+
+/** What a change was made to: an entry type, or a skill (brief: one that is always loaded). */
+export const CHANGE_TYPES = ['page', 'decision', 'lesson', 'finding', 'memory', 'skill', 'brief'] as const;
+export type ChangeType = (typeof CHANGE_TYPES)[number];
+export const ChangesQuery = z.object({
+  space: space.optional().describe('"company" (Company entries and global skills) or a project key; omit for every space you can read'),
+  agent: z.string().trim().max(64).optional().describe('Only changes by this user (or proposed by them, and approved); "me" for yours'),
+  type: z
+    .preprocess((v) => (typeof v === 'string' ? v.split(',').map((x) => x.trim()).filter(Boolean) : v), z.array(z.enum(CHANGE_TYPES)).max(CHANGE_TYPES.length))
+    .optional()
+    .describe('Only changes to these types: page, decision, lesson, finding, memory, skill or brief (an always-load skill); several separated by commas'),
+  tag: z.string().trim().toLowerCase().max(50).optional().describe('Only changes to entries and skills with this tag (now, or in that revision)'),
+  issue: changeIssue.optional().describe('Only changes that name this ticket'),
+  diff: z.boolean().optional().describe('Include what each change did: changed fields, and unified diffs of the text and files'),
+  cursor: z.string().max(100).optional().describe('next_cursor from the previous page'),
+  limit: z.number().int().min(1).max(100).default(30),
+});

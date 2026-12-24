@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   DOC_KINDS, LINK_TYPES, NOTE_KINDS, TEST_KINDS, TEST_RESULTS, PRIORITIES, REPRODUCIBILITY, RESOLUTIONS, REVIEW_VERDICTS, ROLE_NAMES, SCOPES, SEVERITIES, STATUSES, TICKET_TYPES,
-  USER_KINDS, WIP_MODES, WIP_STATUSES, DONE_MODES, DONE_RULES, SIGNOFF_VERDICTS, ASK_KINDS, ASK_STATES,
+  USER_KINDS, WIP_MODES, WIP_STATUSES, DONE_MODES, DONE_RULES, KNOWLEDGE_EDITS, SIGNOFF_VERDICTS, ASK_KINDS, ASK_STATES,
 } from './enums.js';
 
 const text = (max: number) => z.string().max(max);
@@ -108,6 +108,10 @@ export const UpdateProject = z.object({
   working_agreement: WorkingAgreement.optional().describe('Set any of the three parts; omitted parts are kept (manager)'),
   done: DoneSettings.optional().describe('Definition of Done checked by the server: mode and rules (manager)'),
   signoff: SignoffSettings.optional().describe("Tags and categories whose tickets need a person's sign-off (manager)"),
+  knowledge_edits: z
+    .enum(KNOWLEDGE_EDITS)
+    .optional()
+    .describe("Who changes the project's skills and Brain entries: direct (developers, agents included, at once, for everyone or their own functions; every change can be reverted) or review (default: managers write skills, and edits to reviewed entries wait). A person who manages the project sets it, never an agent"),
   github_repo: githubRepo.nullable().optional().describe('The GitHub repository the project ships from, "owner/name" (read-only use: the Factory view); null or "" removes it'),
   github_default_branch: gitBranch.nullable().optional().describe('The branch releases come from; omit or null to use the repository\'s default branch'),
 });
@@ -117,7 +121,7 @@ export const FUNCTION_NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 export const FUNCTIONS_MAX = 8;
 const functionName = z.string().trim().toLowerCase().regex(FUNCTION_NAME, 'lowercase letters, digits and hyphens, e.g. "lead" or "web" (at most 32)');
 /** A list of functions, deduplicated and sorted. */
-const functionList = (max: number) =>
+export const functionList = (max: number) =>
   z
     .array(functionName)
     .max(max, `at most ${max} functions`)
@@ -599,6 +603,16 @@ const skillFiles = z
 const audience = functionList(16).describe('Functions the skill is for, e.g. ["lead", "web"]; [] (the default) means everyone. A skill goes to members with any of these functions');
 const alwaysLoad = z.boolean().describe('A brief: agents read it in full at the start of every session (dfly sync puts it in AGENTS.md) instead of loading it on demand');
 
+/** Tags on skills and Brain entries: lowercase words, as on tickets. */
+export const knowledgeTags = z.array(z.string().trim().toLowerCase().min(1).max(50)).max(20).describe('What it is about, e.g. ["release", "android"]; use a tag that exists where one fits (GET /brain/tags)');
+/** Why a skill or entry changed, kept with the revision. */
+export const changeReason = z.string().trim().max(1000).describe('Why you change it, in a sentence; kept with the revision. Agents must give one');
+export const changeIssue = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z][A-Za-z0-9]*-\d+$/, 'a ticket key such as YT-12')
+  .describe('The ticket this change came from (a key such as YT-12), kept with the revision');
+
 export const CreateSkill = z.object({
   name: skillName.describe('Skill name, e.g. "release-checklist"; unique within its scope'),
   description: skillDescription,
@@ -607,6 +621,9 @@ export const CreateSkill = z.object({
   audience: audience.optional(),
   always_load: alwaysLoad.optional(),
   files: skillFiles.optional(),
+  tags: knowledgeTags.optional(),
+  reason: changeReason.optional(),
+  for_issue: changeIssue.optional(),
 });
 
 export const UpdateSkill = z
@@ -617,12 +634,29 @@ export const UpdateSkill = z
     audience: audience.optional(),
     always_load: alwaysLoad.optional(),
     files: skillFiles.optional(),
-    expected_revision: z.number().int().min(1).optional().describe('Refuse the change if the skill has moved past this revision'),
+    tags: knowledgeTags.optional().describe('Replaces the tags'),
+    reason: changeReason.optional(),
+    for_issue: changeIssue.optional(),
+    expected_revision: z.number().int().min(1).optional().describe('The revision you read (agents must give it): the change is refused if the skill has moved on'),
   })
-  .refine((u) => u.description !== undefined || u.body !== undefined || u.archived !== undefined || u.audience !== undefined || u.always_load !== undefined || u.files !== undefined, {
-    message: 'give description, body, archived, audience, always_load or files',
-    path: ['body'],
-  });
+  .refine(
+    (u) =>
+      u.description !== undefined || u.body !== undefined || u.archived !== undefined || u.audience !== undefined || u.always_load !== undefined || u.files !== undefined || u.tags !== undefined,
+    { message: 'give description, body, archived, audience, always_load, files or tags', path: ['body'] },
+  );
+
+/** POST .../revert on a skill or a Brain entry: bring back an earlier revision, as a new one. */
+export const RevertRevision = z.object({
+  revision: z.number().int().min(1).describe('The revision to bring back'),
+  reason: changeReason.optional(),
+  for_issue: changeIssue.optional(),
+  expected_revision: z.number().int().min(1).optional().describe('The current revision you read (agents must give it): refused if it has moved on'),
+});
+/** GET .../compare on a skill or a Brain entry. */
+export const CompareRevisions = z.object({
+  from: z.coerce.number().int().min(0).describe('The older revision (0: nothing, so everything shows as added)'),
+  to: z.coerce.number().int().min(1).optional().describe('The newer revision (default: the current one)'),
+});
 
 export const SkillsQuery = z.object({
   project: z.string().optional().describe('Skills that apply to this project: its own plus global ones it does not override'),
@@ -632,6 +666,8 @@ export const SkillsQuery = z.object({
     .optional()
     .describe('mine (default with project): only skills for everyone or for one of your functions there; all: every skill you can read, whoever it is for (default without project)'),
   name: z.string().trim().max(64).optional().describe('Only the skill with this name'),
+  tag: z.string().trim().toLowerCase().max(50).optional().describe('Only skills with this tag'),
+  function: z.string().trim().toLowerCase().max(32).optional().describe('Only skills for this member function (those for everyone included)'),
   archived: z.boolean().optional().describe('Include archived skills'),
   include_body: z.boolean().optional().describe('Include each skill\'s body (otherwise only get_skill / GET /skills/:id returns it)'),
 });

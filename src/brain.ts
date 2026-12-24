@@ -10,6 +10,14 @@
 // reviewed entry doesn't replace the reviewed text: it waits as a proposal (brain_proposals) until a reviewer approves
 // or rejects it, the way skill change proposals work. Nothing is deleted: entries are archived, every revision is kept.
 //
+// Direct edits (DF-56): where the space's knowledge_edits is direct (src/knowledge.ts), a developer's edit to a reviewed
+// entry applies at once and the entry is unreviewed again; reviewed_revision still names the last text a reviewer
+// approved, to compare with or bring back. A run's edits wait as proposals in both modes.
+//
+// Memories (DF-56): an entry of type memory is something one agent keeps for itself on one project. Only that agent, or
+// a person who manages the project, changes it; the project's members can read it; check_in gives the agent its own
+// back, and nobody is handed another agent's (recall leaves memories out). A memory is never reviewed.
+//
 // Lessons: a lesson about one ticket can also be a ticket note of kind `lesson` (0.21.0); recall hands those back on
 // related tickets. The Brain shows those notes beside lesson entries, and recall also returns matching lesson entries
 // from the project's space and the Company space (src/recall.ts), so the two are one set of lessons to read.
@@ -21,7 +29,9 @@ import { MARK_CLOSE, MARK_OPEN, ftsQuery, parseSnippet, type Snippet } from './s
 import { unifiedDiff, type TextDiff } from './textdiff.js';
 import type * as B from './brain-schemas.js';
 import { SEARCH_KINDS, type EntryType, type SearchKind } from './brain-schemas.js';
-import type { Actor, IdemKey, Service } from './service.js';
+import type * as S from './schemas.js';
+import type { Actor, IdemKey, Service, Warning } from './service.js';
+import { cleanTags, diffRevisions, parseList, sameList, type RevisionDiff, type RevisionSide } from './knowledge.js';
 
 type Row = Record<string, any>;
 type In<T extends z.ZodTypeAny> = z.output<T>;
@@ -47,6 +57,8 @@ export interface EntryDto {
   read_when: string;
   source: string;
   tags: string[];
+  /** Member functions it is for; empty means everyone. */
+  audience: string[];
   owner: { user: string | null; function: string | null };
   /** Linked tickets you can see. */
   issues: { key: string; summary: string; status: string }[];
@@ -55,6 +67,8 @@ export interface EntryDto {
   reviewed: boolean;
   reviewed_by: string | null;
   reviewed_at: string | null;
+  /** The last revision a reviewer wrote or approved, kept when a later edit makes the entry unreviewed (null: never). */
+  last_reviewed: { revision: number; by: string | null; at: string | null } | null;
   checked_by: string;
   checked_at: string;
   archived: boolean;
@@ -82,6 +96,7 @@ interface Changes {
   read_when?: string;
   source?: string;
   tags?: string[];
+  audience?: string[];
   issues?: number[];
   owner_user_id?: number | null;
   owner_function?: string | null;
@@ -94,22 +109,16 @@ const SELECT = `SELECT e.*, p.key AS project_key, p.name AS project_name, cu.use
   JOIN users cu ON cu.id = e.created_by JOIN users uu ON uu.id = e.updated_by JOIN users ck ON ck.id = e.checked_by
   LEFT JOIN users rv ON rv.id = e.reviewed_by LEFT JOIN users ou ON ou.id = e.owner_user_id`;
 
-const parseList = <T>(v: unknown): T[] => {
-  if (typeof v !== 'string') return [];
-  try {
-    const out = JSON.parse(v);
-    return Array.isArray(out) ? out : [];
-  } catch {
-    return [];
-  }
-};
-const sameList = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 const cleanFolder = (f: string | undefined) => (f ?? '').split('/').map((s) => s.trim()).filter(Boolean).join('/');
-const cleanTags = (t: string[]) => [...new Set(t.map((x) => x.trim().toLowerCase()).filter(Boolean))].sort();
 const excerpt = (s: string, n: number) => {
   const t = s.replace(/\s+/g, ' ').trim();
   return t.length > n ? t.slice(0, n).trimEnd() + '…' : t;
 };
+
+/** What check_in gives back of an agent's own memories: this many, this much text each, and this much in all. */
+export const MEMORIES_MAX = 20;
+const MEMORY_BODY_MAX = 1000;
+const MEMORY_CHARS = 6000;
 
 /** One search hit: what it is, where it lives (a link in the web app) and how far to trust it. */
 export interface SearchHit {
@@ -201,6 +210,28 @@ export class BrainService {
     return { id: r.project_id ?? null, key: r.project_key ?? null };
   }
 
+  private isMemory(r: Row) {
+    return r.type === 'memory';
+  }
+
+  /** Whether the actor may change this entry at all: a memory's own agent, or a reviewer; else whoever may write to its space. */
+  private mayChange(actor: Actor, r: Row, roles = this.svc.roles(actor)): boolean {
+    if (!this.canWrite(actor, r.project_id ?? null, roles)) return false;
+    if (!this.isMemory(r)) return true;
+    return !actor.run && (r.owner_user_id === actor.id || this.canReview(actor, r.project_id ?? null, roles));
+  }
+
+  /**
+   * Whether the actor's change waits as a proposal instead of applying: an edit by a non-reviewer to a reviewed entry,
+   * unless its space takes direct edits. A run only proposes there, and never touches text a reviewer once approved.
+   */
+  private mustPropose(actor: Actor, r: Row, roles = this.svc.roles(actor)): boolean {
+    if (this.isMemory(r) || this.canReview(actor, r.project_id ?? null, roles)) return false;
+    const direct = this.svc.knowledge.mode(r.project_id ?? null) === 'direct';
+    if (actor.run) return !!r.reviewed || r.reviewed_revision !== null || direct;
+    return !!r.reviewed && !direct;
+  }
+
   // ---- reading -----------------------------------------------------------------------------------------------------
 
   /** Linked tickets per entry, only those the reader can see. */
@@ -248,12 +279,14 @@ export class BrainService {
         read_when: r.read_when,
         source: r.source,
         tags: parseList<string>(r.tags),
+        audience: parseList<string>(r.audience),
         owner: { user: r.owner_user_name ?? null, function: r.owner_function ?? null },
         issues: issues.get(r.id) ?? [],
         revision: r.revision,
         reviewed: !!r.reviewed,
-        reviewed_by: r.reviewed_by_name ?? null,
-        reviewed_at: r.reviewed_at ?? null,
+        reviewed_by: r.reviewed ? (r.reviewed_by_name ?? null) : null,
+        reviewed_at: r.reviewed ? (r.reviewed_at ?? null) : null,
+        last_reviewed: r.reviewed_revision ? { revision: r.reviewed_revision, by: r.reviewed_by_name ?? null, at: r.reviewed_at ?? null } : null,
         checked_by: r.checked_by_name,
         checked_at: r.checked_at,
         archived: !!r.archived_at,
@@ -262,9 +295,9 @@ export class BrainService {
         created_at: r.created_at,
         updated_by: r.updated_by_name,
         updated_at: r.updated_at,
-        can_edit: review || (!r.reviewed && this.canWrite(actor, r.project_id ?? null, roles)),
-        can_write: this.canWrite(actor, r.project_id ?? null, roles),
-        can_review: review,
+        can_edit: this.mayChange(actor, r, roles) && !this.mustPropose(actor, r, roles),
+        can_write: this.mayChange(actor, r, roles),
+        can_review: review && !this.isMemory(r),
         open_proposals: open.get(r.id) ?? 0,
         ...(withBody ? { body: r.body } : {}),
       };
@@ -290,12 +323,15 @@ export class BrainService {
       where.push(`(e.project_id IS NULL OR e.project_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?)))`), args.push(JSON.stringify(ids));
     }
     if (q.type?.length) where.push(`e.type IN (${q.type.map(() => '?').join(',')})`), args.push(...q.type);
+    else where.push("e.type <> 'memory'");
+    if (q.function) where.push("(e.audience = '[]' OR EXISTS (SELECT 1 FROM json_each(e.audience) WHERE value = ?))"), args.push(q.function);
+    if (q.owner) where.push('e.owner_user_id = ?'), args.push(q.owner === 'me' ? actor.id : (this.svc.userByName(q.owner).id as number));
     if (q.folder !== undefined && cleanFolder(q.folder)) {
       const f = cleanFolder(q.folder);
       where.push("(e.folder = ? COLLATE NOCASE OR e.folder LIKE ? ESCAPE '\\')"), args.push(f, f.replace(/[\\%_]/g, (c) => '\\' + c) + '/%');
     }
     if (q.tag) where.push('EXISTS (SELECT 1 FROM json_each(e.tags) WHERE value = ?)'), args.push(q.tag);
-    if (q.reviewed !== undefined) where.push('e.reviewed = ?'), args.push(q.reviewed ? 1 : 0);
+    if (q.reviewed !== undefined) where.push("e.type <> 'memory' AND e.reviewed = ?"), args.push(q.reviewed ? 1 : 0);
     if (q.issue) {
       const ref = this.svc.issueRef(actor, q.issue);
       where.push('EXISTS (SELECT 1 FROM brain_entry_issues l WHERE l.entry_id = e.id AND l.issue_id = ?)'), args.push(ref.id);
@@ -311,7 +347,7 @@ export class BrainService {
       total,
       next_offset: q.offset + rows.length < total ? q.offset + rows.length : null,
     };
-    if (sp) Object.assign(out, { can_write: this.canWrite(actor, sp.id, roles), can_review: this.canReview(actor, sp.id, roles) });
+    if (sp) Object.assign(out, { can_write: this.canWrite(actor, sp.id, roles), can_review: this.canReview(actor, sp.id, roles), knowledge_edits: this.svc.knowledge.mode(sp.id) });
     // Lessons also live as ticket notes of kind lesson (0.21.0): list them beside the lesson entries.
     if (q.type?.length === 1 && q.type[0] === 'lesson' && !q.issue && (!sp || sp.id !== null)) out.ticket_lessons = this.ticketLessons(actor, sp?.id ?? null, 100);
     return out;
@@ -362,7 +398,7 @@ export class BrainService {
          WHERE v.entry_id = ? ORDER BY v.revision DESC`,
       )
       .all(r.id) as Row[];
-    const keys = this.issueKeys(revs.flatMap((v) => parseList<number>(v.issues)), roles);
+    const keys = this.issueKeys(revs.flatMap((v) => [...parseList<number>(v.issues), ...(v.issue_id ? [v.issue_id as number] : [])]), roles);
     return {
       entry: { id: r.id, title: r.title, space: r.project_key ?? COMPANY },
       revisions: revs.map((v) => ({
@@ -373,11 +409,16 @@ export class BrainService {
         read_when: v.read_when as string,
         source: v.source as string,
         tags: parseList<string>(v.tags),
+        audience: parseList<string>(v.audience),
         issues: parseList<number>(v.issues).map((i) => keys.get(i)).filter((k): k is string => !!k),
         owner: { user: v.owner_user_name ?? null, function: v.owner_function ?? null },
         archived: !!v.archived,
         reviewed: !!v.reviewed,
+        /** Why it changed, and the ticket the change came from. */
+        reason: v.note as string,
         note: v.note as string,
+        issue: (v.issue_id ? (keys.get(v.issue_id) ?? null) : null) as string | null,
+        reverted_from: (v.reverted_from ?? null) as number | null,
         edited_by: v.edited_by_name as string,
         edited_at: v.edited_at as string,
         proposal: v.proposal_id ? { id: v.proposal_id as number, proposed_by: (v.proposed_by_name ?? null) as string | null } : null,
@@ -385,15 +426,80 @@ export class BrainService {
     };
   }
 
-  /** Ticket keys for ticket ids, only those the reader can see. */
   private issueKeys(ids: number[], roles: Map<number, number>): Map<number, string> {
-    const out = new Map<number, string>();
-    if (!ids.length) return out;
-    for (const r of this.db
-      .prepare('SELECT i.id, i.number, i.project_id, p.key FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))')
-      .all(JSON.stringify([...new Set(ids)])) as Row[])
-      if (roles.has(r.project_id)) out.set(r.id, `${r.key}-${r.number}`);
-    return out;
+    return this.svc.knowledge.issueKeys(ids, roles);
+  }
+
+  // ---- comparing and reverting -------------------------------------------------------------------------------------
+
+  /** One revision as a side of a comparison (null: no such revision). Tickets the reader can't see are left out. */
+  private side(actor: Actor, id: number, revision: number): { row: Row; side: RevisionSide } | null {
+    const v = this.db
+      .prepare(
+        `SELECT v.*, u.username AS edited_by_name, ou.username AS owner_user_name FROM brain_revisions v JOIN users u ON u.id = v.edited_by
+         LEFT JOIN users ou ON ou.id = v.owner_user_id WHERE v.entry_id = ? AND v.revision = ?`,
+      )
+      .get(id, revision) as Row | undefined;
+    if (!v) return null;
+    const ids = parseList<number>(v.issues);
+    const keys = this.issueKeys(ids, this.svc.roles(actor));
+    return {
+      row: v,
+      side: {
+        fields: {
+          title: v.title, folder: v.folder, read_when: v.read_when, source: v.source, tags: parseList(v.tags), audience: parseList(v.audience),
+          issues: ids.map((i) => keys.get(i)).filter(Boolean), owner: v.owner_user_name ?? (v.owner_function ? `${v.owner_function} (function)` : ''), archived: !!v.archived,
+        },
+        body: v.body,
+      },
+    };
+  }
+
+  /** What one revision changed against another (the caller has checked the entry is readable). */
+  revisionDiff(actor: Actor, id: number, from: number, to: number, text = true): RevisionDiff {
+    return diffRevisions(this.side(actor, id, from)?.side ?? null, this.side(actor, id, to)!.side, text);
+  }
+
+  /** GET /brain/entries/:id/compare: any two revisions. */
+  compare(actor: Actor, id: number, q: In<typeof S.CompareRevisions>) {
+    const r = this.readable(actor, id);
+    const to = q.to ?? (r.revision as number);
+    for (const [field, n] of [['from', q.from], ['to', to]] as const)
+      if (n > r.revision) throw invalid(field, `Entry ${r.id} has no revision ${n}; it is at ${r.revision}`, `Pick revisions from 1 to ${r.revision} (GET /api/v1/brain/entries/${r.id}/revisions).`);
+    const meta = (n: number) => {
+      const v = this.side(actor, id, n)?.row;
+      return v ? { revision: v.revision as number, edited_by: v.edited_by_name as string, edited_at: v.edited_at as string, reason: v.note as string, reviewed: !!v.reviewed } : null;
+    };
+    return { kind: 'entry' as const, id: r.id as number, title: r.title as string, current_revision: r.revision as number, from: meta(q.from), to: meta(to)!, ...this.revisionDiff(actor, id, q.from, to) };
+  }
+
+  /** POST /brain/entries/:id/revert: a new revision with everything an earlier one had (a proposal where an edit would be one). */
+  revert(actor: Actor, id: number, input: In<typeof S.RevertRevision>) {
+    this.svc.need(actor, 'write');
+    return tx(this.db, () => {
+      const r = this.readable(actor, id);
+      this.requireChange(actor, r);
+      this.svc.knowledge.requireEdit(actor, input, 'brain_get');
+      this.checkRevision(r, input.expected_revision);
+      const v = this.db.prepare('SELECT * FROM brain_revisions WHERE entry_id = ? AND revision = ?').get(r.id, input.revision) as Row | undefined;
+      if (!v) throw invalid('revision', `Entry ${r.id} has no revision ${input.revision}; it is at ${r.revision}`, `List them with GET /api/v1/brain/entries/${r.id}/revisions.`);
+      // Links to tickets the actor can't see stay as they are now: nobody drops or brings back what they can't see.
+      const roles = this.svc.roles(actor);
+      const now = this.linksOf(r.id);
+      const seen = (ids: number[]) => ids.filter((i) => this.issueKeys([i], roles).size);
+      const visibleNow = seen(now);
+      const issues = [...new Set([...seen(parseList<number>(v.issues)), ...now.filter((i) => !visibleNow.includes(i))])].sort((a, b) => a - b);
+      const c: Changes = {};
+      for (const f of ['title', 'folder', 'body', 'read_when', 'source'] as const) if (v[f] !== r[f]) c[f] = v[f];
+      if (!sameList(parseList(v.tags), parseList(r.tags))) c.tags = parseList(v.tags);
+      if (!sameList(parseList(v.audience), parseList(r.audience))) c.audience = parseList(v.audience);
+      if (!sameList(issues, now)) c.issues = issues;
+      if ((v.owner_user_id ?? null) !== (r.owner_user_id ?? null)) c.owner_user_id = v.owner_user_id ?? null;
+      if ((v.owner_function ?? null) !== (r.owner_function ?? null)) c.owner_function = v.owner_function ?? null;
+      if (!!v.archived !== !!r.archived_at) c.archived = !!v.archived;
+      if (!Object.keys(c).length) throw conflict('NO_CHANGE', `Entry ${r.id} already reads as it did at revision ${input.revision}`, 'Nothing to bring back.');
+      return this.submit(actor, r, c, { note: input.reason ?? '', issueId: this.svc.knowledge.issueId(actor, input.for_issue), revertedFrom: input.revision });
+    });
   }
 
   /** Every space the actor can read, with entry counts by type, what waits for review, and what they may do there. */
@@ -407,7 +513,7 @@ export class BrainService {
     );
     const counts = this.db
       .prepare(
-        `SELECT COALESCE(project_id, 0) AS sp, type, count(*) AS n, sum(CASE WHEN reviewed = 0 THEN 1 ELSE 0 END) AS unreviewed FROM brain_entries WHERE archived_at IS NULL GROUP BY sp, type`,
+        `SELECT COALESCE(project_id, 0) AS sp, type, count(*) AS n, sum(CASE WHEN reviewed = 0 AND type <> 'memory' THEN 1 ELSE 0 END) AS unreviewed FROM brain_entries WHERE archived_at IS NULL GROUP BY sp, type`,
       )
       .all() as Row[];
     const proposals = this.db
@@ -422,12 +528,14 @@ export class BrainService {
         return {
           space: s.key ?? COMPANY,
           name: s.name,
-          counts: { page: n('page'), decision: n('decision'), lesson: n('lesson'), finding: n('finding') },
+          counts: { page: n('page'), decision: n('decision'), lesson: n('lesson'), finding: n('finding'), memory: n('memory') },
           ticket_lessons: s.id === null ? 0 : (lessonNotes.get(s.id) ?? 0),
           unreviewed: mine.reduce((a, c) => a + ((c.unreviewed ?? 0) as number), 0),
           open_proposals: (proposals.find((p) => p.sp === (s.id ?? 0))?.n ?? 0) as number,
           can_write: this.canWrite(actor, s.id, roles),
           can_review: this.canReview(actor, s.id, roles),
+          /** direct: developers' edits apply at once, reviewed entries included; review: edits to reviewed entries wait. */
+          knowledge_edits: this.svc.knowledge.mode(s.id),
         };
       }),
     };
@@ -447,7 +555,7 @@ export class BrainService {
     const rows = this.db
       .prepare(
         `SELECT project_id IS NULL AS company, type, count(*) AS n, sum(CASE WHEN reviewed = 0 THEN 1 ELSE 0 END) AS unreviewed FROM brain_entries
-         WHERE archived_at IS NULL AND (project_id = ? OR project_id IS NULL) GROUP BY company, type`,
+         WHERE archived_at IS NULL AND type <> 'memory' AND (project_id = ? OR project_id IS NULL) GROUP BY company, type`,
       )
       .all(projectId) as Row[];
     const n = (company: number, t: string) => (rows.find((r) => r.company === company && r.type === t)?.n ?? 0) as number;
@@ -470,12 +578,13 @@ export class BrainService {
     return [...new Set(keys.map((k) => this.svc.issueRef(actor, k).id))].sort((a, b) => a - b);
   }
 
-  private checkTitle(projectId: number | null, type: string, title: string, except: number | null) {
+  /** A title is unique per type in a space; a memory's, per agent there. */
+  private checkTitle(projectId: number | null, type: string, title: string, except: number | null, owner: number | null) {
     const taken = this.db
-      .prepare('SELECT id FROM brain_entries WHERE COALESCE(project_id, 0) = ? AND type = ? AND title = ? COLLATE NOCASE AND archived_at IS NULL AND id <> ?')
-      .get(projectId ?? 0, type, title, except ?? 0) as Row | undefined;
+      .prepare(`SELECT id FROM brain_entries WHERE COALESCE(project_id, 0) = ? AND type = ? AND title = ? COLLATE NOCASE AND archived_at IS NULL AND id <> ? AND (type <> 'memory' OR owner_user_id = ?)`)
+      .get(projectId ?? 0, type, title, except ?? 0, owner) as Row | undefined;
     if (taken)
-      throw conflict('ENTRY_EXISTS', `This space already has a ${type} titled '${title}'`, `Edit it instead (brain_save with id ${taken.id}, or PATCH /api/v1/brain/entries/${taken.id}), or pick another title.`, {
+      throw conflict('ENTRY_EXISTS', type === 'memory' ? `You already keep a memory titled '${title}' here` : `This space already has a ${type} titled '${title}'`, `Edit it instead (brain_save with id ${taken.id}, or PATCH /api/v1/brain/entries/${taken.id}), or pick another title.`, {
         id: taken.id,
       });
   }
@@ -491,35 +600,66 @@ export class BrainService {
         const sp = this.space(actor, input.space);
         this.requireWrite(actor, sp);
         this.checkFolder(input.type, input.folder);
+        if (input.type === 'memory') this.checkMemory(actor, sp, input);
         if (input.owner_user && input.owner_function) throw invalid('owner_function', 'Give owner_user or owner_function, not both', 'An entry has one owner: a person or agent, or a member function.');
-        this.checkTitle(sp.id, input.type, input.title, null);
+        const owner = input.type === 'memory' ? actor.id : input.owner_user ? this.userId(input.owner_user) : null;
+        this.checkTitle(sp.id, input.type, input.title, null, owner);
         const issues = this.issueIds(actor, input.issues ?? []);
         const tags = cleanTags(input.tags ?? []);
-        const owner = input.owner_user ? this.userId(input.owner_user) : null;
+        const warnings = this.svc.knowledge.tagWarnings(actor, tags);
         const reviewed = this.canReview(actor, sp.id);
-        const now = this.ts();
-        const folder = input.type === 'page' ? cleanFolder(input.folder) : '';
-        const r = this.db
-          .prepare(
-            `INSERT INTO brain_entries (project_id, type, title, folder, body, read_when, source, tags, owner_user_id, owner_function, revision, reviewed, reviewed_by, reviewed_at,
-               checked_by, checked_at, created_by, created_at, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .run(
-            sp.id, input.type, input.title, folder, input.body, input.read_when ?? '', input.source ?? '', JSON.stringify(tags), owner, input.owner_function ?? null,
-            reviewed ? 1 : 0, reviewed ? actor.id : null, reviewed ? now : null, actor.id, now, actor.id, now, actor.id, now,
-          );
-        const id = Number(r.lastInsertRowid);
-        this.setLinks(id, issues);
-        this.db
-          .prepare(
-            `INSERT INTO brain_revisions (entry_id, revision, title, folder, body, read_when, source, tags, issues, owner_user_id, owner_function, archived, reviewed, note, edited_by, edited_at)
-             VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
-          )
-          .run(id, input.title, folder, input.body, input.read_when ?? '', input.source ?? '', JSON.stringify(tags), JSON.stringify(issues), owner, input.owner_function ?? null, reviewed ? 1 : 0, input.note ?? '', actor.id, now);
-        if (sp.id !== null) this.svc.projectEvent(actor, sp.id, 'brain_saved', 'entry', null, input.title, { id, type: input.type, revision: 1, created: true, reviewed });
-        return this.dto(actor, id);
+        const id = this.insert(actor, sp.id, {
+          type: input.type, title: input.title, folder: input.type === 'page' ? cleanFolder(input.folder) : '', body: input.body, read_when: input.read_when ?? '', source: input.source ?? '',
+          tags, audience: input.audience ?? [], issues, owner_user_id: owner, owner_function: input.owner_function ?? null, reviewed, note: input.reason ?? input.note ?? '',
+          issue_id: this.svc.knowledge.issueId(actor, input.for_issue),
+        });
+        return { ...this.dto(actor, id), ...(warnings.length ? { warnings } : {}) };
       }),
     );
+  }
+
+  /** What a memory may be: an agent's own, on a project, with no owner, folder or audience to set. A run writes none. */
+  private checkMemory(actor: Actor, sp: Space, input: { owner_user?: string | null; owner_function?: string | null; audience?: string[] }) {
+    if (actor.run) throw forbidden("A run's token can't write memories", 'Note what you learned on the ticket (add_note, kind lesson); it comes back to whoever works on something similar.');
+    if (actor.kind !== 'agent') throw forbidden('Memories are what an agent keeps for itself', 'Save a page, decision, lesson or finding instead.');
+    if (sp.id === null) throw invalid('space', 'A memory belongs to one project', 'Give a project key. For something true everywhere, save a finding or a lesson in the Company space.');
+    if ((input.owner_user && input.owner_user.toLowerCase() !== actor.username.toLowerCase()) || input.owner_function) throw invalid('owner_user', 'A memory is always your own', 'Leave the owner out.');
+    if (input.audience?.length) throw invalid('audience', 'A memory is for you alone, so it takes no audience', 'Leave audience out, or save a lesson or a page for others.');
+  }
+
+  /** Write a new entry and its first revision (the caller has checked everything). */
+  private insert(
+    actor: Actor,
+    projectId: number | null,
+    e: {
+      type: EntryType; title: string; folder: string; body: string; read_when: string; source: string; tags: string[]; audience: string[]; issues: number[]; owner_user_id: number | null;
+      owner_function: string | null; reviewed: boolean; note: string; issue_id: number | null;
+    },
+  ): number {
+    const now = this.ts();
+    const reviewed = e.reviewed && e.type !== 'memory';
+    const r = this.db
+      .prepare(
+        `INSERT INTO brain_entries (project_id, type, title, folder, body, read_when, source, tags, audience, owner_user_id, owner_function, revision, reviewed, reviewed_revision, reviewed_by, reviewed_at,
+           checked_by, checked_at, created_by, created_at, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        projectId, e.type, e.title, e.folder, e.body, e.read_when, e.source, JSON.stringify(e.tags), JSON.stringify(e.audience), e.owner_user_id, e.owner_function,
+        reviewed ? 1 : 0, reviewed ? 1 : null, reviewed ? actor.id : null, reviewed ? now : null, actor.id, now, actor.id, now, actor.id, now,
+      );
+    const id = Number(r.lastInsertRowid);
+    this.setLinks(id, e.issues);
+    this.db
+      .prepare(
+        `INSERT INTO brain_revisions (entry_id, revision, title, folder, body, read_when, source, tags, audience, issues, owner_user_id, owner_function, archived, reviewed, note, issue_id, edited_by, edited_at)
+         VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id, e.title, e.folder, e.body, e.read_when, e.source, JSON.stringify(e.tags), JSON.stringify(e.audience), JSON.stringify(e.issues), e.owner_user_id, e.owner_function, reviewed ? 1 : 0, e.note,
+        e.issue_id, actor.id, now,
+      );
+    if (projectId !== null) this.svc.projectEvent(actor, projectId, 'brain_saved', 'entry', null, e.title, { id, type: e.type, revision: 1, created: true, reviewed });
+    return id;
   }
 
   private setLinks(entryId: number, issues: number[]) {
@@ -548,6 +688,7 @@ export class BrainService {
       const t = cleanTags(input.tags);
       if (!sameList(t, parseList<string>(r.tags))) c.tags = t;
     }
+    if (input.audience !== undefined && !sameList(input.audience, parseList<string>(r.audience))) c.audience = input.audience;
     if (input.issues !== undefined) {
       const ids = this.issueIds(actor, input.issues);
       // Links to tickets the editor can't see are kept: nobody drops what they can't see.
@@ -567,55 +708,84 @@ export class BrainService {
     return c;
   }
 
+  /** Refuse unless the actor may change this entry (or propose a change to it). */
+  private requireChange(actor: Actor, r: Row) {
+    this.requireWrite(actor, this.spaceOf(r));
+    if (!this.mayChange(actor, r))
+      throw forbidden(
+        actor.run ? "A run's token can't change memories" : `This memory is ${r.owner_user_name}'s: only that agent, or a person who manages ${r.project_key}, changes it`,
+        actor.run ? 'Note what you learned on the ticket instead (add_note, kind lesson).' : 'Save your own memory, or a lesson or finding for everyone.',
+      );
+  }
+
+  private checkRevision(r: Row, expected: number | undefined) {
+    if (expected !== undefined && expected !== r.revision)
+      throw conflict('REVISION_CONFLICT', `Entry ${r.id} is at revision ${r.revision}, not ${expected}`, 'Read it again (brain_get), merge your change, and retry with the current revision.', {
+        current_revision: r.revision,
+      });
+  }
+
   update(actor: Actor, id: number, input: In<typeof B.UpdateEntry>) {
     this.svc.need(actor, 'write');
     return tx(this.db, () => {
       const r = this.readable(actor, id);
-      const sp = this.spaceOf(r);
-      this.requireWrite(actor, sp);
-      if (input.expected_revision !== undefined && input.expected_revision !== r.revision)
-        throw conflict('REVISION_CONFLICT', `Entry ${r.id} is at revision ${r.revision}, not ${input.expected_revision}`, 'Read it again (brain_get), merge your change, and retry with the current revision.', {
-          current_revision: r.revision,
-        });
+      this.requireChange(actor, r);
+      this.checkRevision(r, input.expected_revision);
+      if (this.isMemory(r)) {
+        if (input.owner_user !== undefined || input.owner_function !== undefined) throw invalid('owner_user', "A memory stays its agent's own", 'Leave the owner out.');
+        if (input.audience?.length) throw invalid('audience', 'A memory is for its agent alone, so it takes no audience', 'Leave audience out.');
+      }
       const c = this.changesOf(actor, r, input);
-      const reviewer = this.canReview(actor, sp.id);
-      const owner = r.owner_user_id === actor.id;
       if (!Object.keys(c).length) {
         if (input.checked) {
-          if (!reviewer && r.reviewed && !owner)
+          if (this.mustPropose(actor, r) && r.owner_user_id !== actor.id)
             throw forbidden('Only a reviewer or the entry\'s owner can mark a reviewed entry checked', 'Propose an edit instead if something in it is wrong.');
           const now = this.ts();
           this.db.prepare('UPDATE brain_entries SET checked_by = ?, checked_at = ? WHERE id = ?').run(actor.id, now, r.id);
         }
         return { ...this.dto(actor, r.id), applied: true };
       }
-      if (c.title !== undefined || c.archived === false) this.checkTitle(sp.id, r.type, c.title ?? r.title, r.id);
-      if (!reviewer && r.reviewed) {
-        // A reviewed entry keeps its reviewed text: the edit waits as a proposal. Your own older open proposal is superseded.
-        const now = this.ts();
-        const res = this.db
-          .prepare('INSERT INTO brain_proposals (entry_id, base_revision, changes, note, proposed_by, proposed_at) VALUES (?, ?, ?, ?, ?, ?)')
-          .run(r.id, r.revision, JSON.stringify(c), input.note ?? '', actor.id, now);
-        const pid = Number(res.lastInsertRowid);
-        this.db
-          .prepare("UPDATE brain_proposals SET state = 'superseded', decided_at = ?, decision_note = ? WHERE entry_id = ? AND proposed_by = ? AND state = 'open' AND id <> ?")
-          .run(now, `Replaced by proposal #${pid}`, r.id, actor.id, pid);
-        if (sp.id !== null) this.svc.projectEvent(actor, sp.id, 'brain_proposed', 'entry', null, r.title, { id: r.id, proposal: pid });
-        return {
-          ...this.dto(actor, r.id),
-          applied: false,
-          proposal: this.proposalsFor(actor, r, 'open').find((p) => p.id === pid)!,
-          hint: 'This entry is reviewed, so your edit waits for a reviewer (a project manager, or an administrator for the Company space). The entry keeps its reviewed text meanwhile.',
-        };
-      }
-      this.apply(actor, r, c, { reviewed: reviewer, note: input.note ?? '', proposalId: null });
-      return { ...this.dto(actor, r.id), applied: true };
+      this.svc.knowledge.requireEdit(actor, input, 'brain_get');
+      return this.submit(actor, r, c, { note: input.reason ?? input.note ?? '', issueId: this.svc.knowledge.issueId(actor, input.for_issue), revertedFrom: null });
     });
   }
 
+  /** Apply changes at once, or keep them as a proposal for a reviewer when this actor's edits to the entry wait. */
+  private submit(actor: Actor, r: Row, c: Changes, o: { note: string; issueId: number | null; revertedFrom: number | null }) {
+    const sp = this.spaceOf(r);
+    if (c.title !== undefined || c.archived === false) this.checkTitle(sp.id, r.type, c.title ?? r.title, r.id, r.owner_user_id ?? null);
+    const warnings: Warning[] = c.tags ? this.svc.knowledge.tagWarnings(actor, c.tags, parseList(r.tags)) : [];
+    const warned = warnings.length ? { warnings } : {};
+    if (this.mustPropose(actor, r)) {
+      // The entry keeps its text: the edit waits as a proposal. Your own older open proposal is superseded.
+      const now = this.ts();
+      const note = o.revertedFrom && !o.note ? `Back to revision ${o.revertedFrom}` : o.note;
+      const res = this.db
+        .prepare('INSERT INTO brain_proposals (entry_id, base_revision, changes, note, issue_id, proposed_by, proposed_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(r.id, r.revision, JSON.stringify(c), note, o.issueId, actor.id, now);
+      const pid = Number(res.lastInsertRowid);
+      this.db
+        .prepare("UPDATE brain_proposals SET state = 'superseded', decided_at = ?, decision_note = ? WHERE entry_id = ? AND proposed_by = ? AND state = 'open' AND id <> ?")
+        .run(now, `Replaced by proposal #${pid}`, r.id, actor.id, pid);
+      if (sp.id !== null) this.svc.projectEvent(actor, sp.id, 'brain_proposed', 'entry', null, r.title, { id: r.id, proposal: pid });
+      return {
+        ...this.dto(actor, r.id),
+        applied: false,
+        proposal: this.proposalsFor(actor, r, 'open').find((p) => p.id === pid)!,
+        hint: actor.run
+          ? "A run's edits to entries wait for a reviewer (a project manager, or an administrator for the Company space). The entry keeps its text meanwhile."
+          : 'This entry is reviewed, so your edit waits for a reviewer (a project manager, or an administrator for the Company space). The entry keeps its reviewed text meanwhile.',
+        ...warned,
+      };
+    }
+    this.apply(actor, r, c, { reviewed: this.canReview(actor, sp.id), note: o.note, proposalId: null, issueId: o.issueId, revertedFrom: o.revertedFrom });
+    return { ...this.dto(actor, r.id), applied: true, ...warned };
+  }
+
   /** Apply changes as a new revision. reviewed: whether the result counts as reviewed (written or approved by a reviewer). */
-  private apply(actor: Actor, r: Row, c: Changes, o: { reviewed: boolean; note: string; proposalId: number | null }) {
+  private apply(actor: Actor, r: Row, c: Changes, o: { reviewed: boolean; note: string; proposalId: number | null; issueId: number | null; revertedFrom: number | null }) {
     const now = this.ts();
+    const reviewed = o.reviewed && !this.isMemory(r);
     const revision = r.revision + 1;
     const next = {
       title: c.title ?? r.title,
@@ -624,6 +794,7 @@ export class BrainService {
       read_when: c.read_when ?? r.read_when,
       source: c.source ?? r.source,
       tags: c.tags ?? parseList<string>(r.tags),
+      audience: c.audience ?? parseList<string>(r.audience),
       issues: c.issues ?? this.linksOf(r.id),
       owner_user_id: c.owner_user_id !== undefined ? c.owner_user_id : (r.owner_user_id ?? null),
       owner_function: c.owner_function !== undefined ? c.owner_function : (r.owner_function ?? null),
@@ -631,26 +802,27 @@ export class BrainService {
     };
     this.db
       .prepare(
-        `UPDATE brain_entries SET title = ?, folder = ?, body = ?, read_when = ?, source = ?, tags = ?, owner_user_id = ?, owner_function = ?, archived_at = ?, revision = ?,
-           reviewed = ?, reviewed_by = ?, reviewed_at = ?, checked_by = ?, checked_at = ?, updated_by = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE brain_entries SET title = ?, folder = ?, body = ?, read_when = ?, source = ?, tags = ?, audience = ?, owner_user_id = ?, owner_function = ?, archived_at = ?, revision = ?,
+           reviewed = ?, reviewed_revision = ?, reviewed_by = ?, reviewed_at = ?, checked_by = ?, checked_at = ?, updated_by = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
-        next.title, next.folder, next.body, next.read_when, next.source, JSON.stringify(next.tags), next.owner_user_id, next.owner_function, next.archived_at, revision,
-        o.reviewed ? 1 : 0, o.reviewed ? actor.id : null, o.reviewed ? now : null, actor.id, now, actor.id, now, r.id,
+        next.title, next.folder, next.body, next.read_when, next.source, JSON.stringify(next.tags), JSON.stringify(next.audience), next.owner_user_id, next.owner_function, next.archived_at, revision,
+        // An unreviewed edit keeps who last reviewed the entry, when, and at which revision.
+        reviewed ? 1 : 0, reviewed ? revision : (r.reviewed_revision ?? null), reviewed ? actor.id : (r.reviewed_by ?? null), reviewed ? now : (r.reviewed_at ?? null), actor.id, now, actor.id, now, r.id,
       );
     if (c.issues) this.setLinks(r.id, c.issues);
     this.db
       .prepare(
-        `INSERT INTO brain_revisions (entry_id, revision, title, folder, body, read_when, source, tags, issues, owner_user_id, owner_function, archived, reviewed, note, edited_by, edited_at, proposal_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO brain_revisions (entry_id, revision, title, folder, body, read_when, source, tags, audience, issues, owner_user_id, owner_function, archived, reviewed, note, issue_id, reverted_from, edited_by, edited_at, proposal_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
-        r.id, revision, next.title, next.folder, next.body, next.read_when, next.source, JSON.stringify(next.tags), JSON.stringify(next.issues), next.owner_user_id, next.owner_function,
-        next.archived_at ? 1 : 0, o.reviewed ? 1 : 0, o.note, actor.id, now, o.proposalId,
+        r.id, revision, next.title, next.folder, next.body, next.read_when, next.source, JSON.stringify(next.tags), JSON.stringify(next.audience), JSON.stringify(next.issues), next.owner_user_id,
+        next.owner_function, next.archived_at ? 1 : 0, reviewed ? 1 : 0, o.note, o.issueId, o.revertedFrom, actor.id, now, o.proposalId,
       );
     if (r.project_id !== null) {
       const type = c.archived === true ? 'brain_archived' : c.archived === false ? 'brain_restored' : 'brain_saved';
-      this.svc.projectEvent(actor, r.project_id, type, 'entry', null, next.title, { id: r.id, type: r.type, revision, reviewed: o.reviewed, ...(o.proposalId ? { proposal: o.proposalId } : {}) });
+      this.svc.projectEvent(actor, r.project_id, type, 'entry', null, next.title, { id: r.id, type: r.type, revision, reviewed, ...(o.proposalId ? { proposal: o.proposalId } : {}), ...(o.revertedFrom ? { reverted_from: o.revertedFrom } : {}) });
     }
   }
 
@@ -662,10 +834,11 @@ export class BrainService {
     return tx(this.db, () => {
       const r = this.readable(actor, id);
       this.requireReview(actor, this.spaceOf(r));
+      if (this.isMemory(r)) throw conflict('NOT_REVIEWED', 'Memories are not reviewed: they are an agent\'s own notes', 'Edit or archive it if it is wrong.');
       const now = this.ts();
       if (input.proposal === undefined) {
         if (r.reviewed) return { ...this.dto(actor, r.id), approved: false, hint: 'Already reviewed. To approve an edit waiting on it, pass proposal.' };
-        this.db.prepare('UPDATE brain_entries SET reviewed = 1, reviewed_by = ?, reviewed_at = ?, checked_by = ?, checked_at = ? WHERE id = ?').run(actor.id, now, actor.id, now, r.id);
+        this.db.prepare('UPDATE brain_entries SET reviewed = 1, reviewed_revision = revision, reviewed_by = ?, reviewed_at = ?, checked_by = ?, checked_at = ? WHERE id = ?').run(actor.id, now, actor.id, now, r.id);
         this.db.prepare('UPDATE brain_revisions SET reviewed = 1 WHERE entry_id = ? AND revision = ?').run(r.id, r.revision);
         if (r.project_id !== null) this.svc.projectEvent(actor, r.project_id, 'brain_approved', 'entry', null, r.title, { id: r.id, revision: r.revision });
         return { ...this.dto(actor, r.id), approved: true };
@@ -674,9 +847,9 @@ export class BrainService {
       if (!p) throw notFound('Proposal', String(input.proposal), `Open proposals for this entry are listed by GET /api/v1/brain/entries/${r.id}.`);
       if (p.state !== 'open') throw conflict('PROPOSAL_DECIDED', `Proposal #${p.id} is ${p.state}`, 'Only open proposals can be approved.');
       const c = JSON.parse(p.changes) as Changes;
-      if (c.title !== undefined || c.archived === false) this.checkTitle(r.project_id ?? null, r.type, c.title ?? r.title, r.id);
+      if (c.title !== undefined || c.archived === false) this.checkTitle(r.project_id ?? null, r.type, c.title ?? r.title, r.id, r.owner_user_id ?? null);
       const stale = p.base_revision !== r.revision;
-      this.apply(actor, r, c, { reviewed: true, note: input.note ?? p.note ?? '', proposalId: p.id });
+      this.apply(actor, r, c, { reviewed: true, note: input.note ?? p.note ?? '', proposalId: p.id, issueId: p.issue_id ?? null, revertedFrom: null });
       this.db.prepare("UPDATE brain_proposals SET state = 'approved', decided_by = ?, decided_at = ?, decision_note = ? WHERE id = ?").run(actor.id, now, input.note ?? '', p.id);
       return {
         ...this.dto(actor, r.id),
@@ -802,6 +975,12 @@ export class BrainService {
     const dev = JSON.stringify(projects.filter((id) => (roles.get(id) ?? 0) >= ROLES.developer));
     const per = Math.min(50, q.limit);
     const lists: SearchHit[][] = [];
+    // A tag or a function narrows the search to what carries one: entries and skills, and (tags only) tickets.
+    if (q.tag || q.function) for (const k of [...kinds]) if (!(k === 'entry' || k === 'skill' || (k === 'ticket' && !q.function))) kinds.delete(k);
+    const marked = (a: string) => ({
+      sql: `${q.tag ? ` AND EXISTS (SELECT 1 FROM json_each(${a}.tags) WHERE value = ?)` : ''}${q.function ? ` AND (${a}.audience = '[]' OR EXISTS (SELECT 1 FROM json_each(${a}.audience) WHERE value = ?))` : ''}`,
+      args: [...(q.tag ? [q.tag] : []), ...(q.function ? [q.function] : [])],
+    });
     const snip = (s: string | null | undefined): Snippet => parseSnippet(s ?? '');
     const best = (...s: (string | null | undefined)[]) => s.find((x) => x && x.includes(MARK_OPEN)) ?? s.find((x) => x) ?? '';
 
@@ -813,9 +992,9 @@ export class BrainService {
           `SELECT e.id, e.type, e.title, e.reviewed, e.updated_at, p.key, highlight(brain_fts, 0, ?, ?) AS t, snippet(brain_fts, 1, ?, ?, '…', 16) AS w,
              snippet(brain_fts, 2, ?, ?, '…', 24) AS b
            FROM brain_fts JOIN brain_entries e ON e.id = brain_fts.rowid LEFT JOIN projects p ON p.id = e.project_id
-           WHERE brain_fts MATCH ? AND e.archived_at IS NULL AND ${where} ORDER BY bm25(brain_fts, 10.0, 5.0, 1.0, 3.0) LIMIT ?`,
+           WHERE brain_fts MATCH ? AND e.archived_at IS NULL AND ${where}${marked('e').sql} ORDER BY bm25(brain_fts, 10.0, 5.0, 1.0, 3.0) LIMIT ?`,
         )
-        .all(MARK_OPEN, MARK_CLOSE, MARK_OPEN, MARK_CLOSE, MARK_OPEN, MARK_CLOSE, fts, ...args, per) as Row[];
+        .all(MARK_OPEN, MARK_CLOSE, MARK_OPEN, MARK_CLOSE, MARK_OPEN, MARK_CLOSE, fts, ...args, ...marked('e').args, per) as Row[];
       lists.push(
         rows.map((r) => ({
           kind: 'entry' as const, subtype: r.type, title: r.title, space: r.key ?? COMPANY, trust: r.reviewed ? ('reviewed' as const) : ('unreviewed' as const),
@@ -831,9 +1010,9 @@ export class BrainService {
         .prepare(
           `SELECT s.id, s.name, s.description, s.updated_at, p.key, snippet(skill_fts, 1, ?, ?, '…', 16) AS d, snippet(skill_fts, 2, ?, ?, '…', 24) AS b
            FROM skill_fts JOIN skills s ON s.id = skill_fts.rowid LEFT JOIN projects p ON p.id = s.project_id
-           WHERE skill_fts MATCH ? AND s.archived_at IS NULL AND ${where} ORDER BY bm25(skill_fts, 8.0, 4.0, 1.0) LIMIT ?`,
+           WHERE skill_fts MATCH ? AND s.archived_at IS NULL AND ${where}${marked('s').sql} ORDER BY bm25(skill_fts, 8.0, 4.0, 1.0) LIMIT ?`,
         )
-        .all(MARK_OPEN, MARK_CLOSE, MARK_OPEN, MARK_CLOSE, fts, ...args, per) as Row[];
+        .all(MARK_OPEN, MARK_CLOSE, MARK_OPEN, MARK_CLOSE, fts, ...args, ...marked('s').args, per) as Row[];
       lists.push(
         rows.map((r) => ({
           kind: 'skill' as const, subtype: null, title: r.name, space: r.key ?? COMPANY, trust: 'curated' as const,
@@ -878,9 +1057,9 @@ export class BrainService {
         .prepare(
           `SELECT i.id, i.number, i.summary, i.status, i.updated_at, p.key, snippet(issue_fts, 1, ?, ?, '…', 20) AS d, highlight(issue_fts, 0, ?, ?) AS s
            FROM issue_fts JOIN issues i ON i.id = issue_fts.rowid JOIN projects p ON p.id = i.project_id
-           WHERE issue_fts MATCH ? AND i.project_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?)) ORDER BY bm25(issue_fts, 8.0, 3.0, 2.0, 1.0, 2.0, 2.0) LIMIT ?`,
+           WHERE issue_fts MATCH ? AND i.project_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))${q.tag ? ' AND EXISTS (SELECT 1 FROM issue_tags it JOIN tags tg ON tg.id = it.tag_id WHERE it.issue_id = i.id AND tg.name = ? COLLATE NOCASE)' : ''} ORDER BY bm25(issue_fts, 8.0, 3.0, 2.0, 1.0, 2.0, 2.0) LIMIT ?`,
         )
-        .all(MARK_OPEN, MARK_CLOSE, MARK_OPEN, MARK_CLOSE, fts, pj, per) as Row[];
+        .all(MARK_OPEN, MARK_CLOSE, MARK_OPEN, MARK_CLOSE, fts, pj, ...(q.tag ? [q.tag] : []), per) as Row[];
       lists.push(
         rows.map((r) => ({
           kind: 'ticket' as const, subtype: r.status, title: `${r.key}-${r.number}: ${r.summary}`, space: r.key, trust: 'record' as const,
@@ -928,6 +1107,29 @@ export class BrainService {
     const counts: Partial<Record<SearchKind, number>> = {};
     for (const l of lists) if (l.length) counts[l[0]!.kind] = l.length;
     return { query: q.q, results: scored.slice(0, q.limit).map((x) => x.h), counts };
+  }
+
+  // ---- memories ----------------------------------------------------------------------------------------------------
+
+  /**
+   * An agent's own memories in these projects for check_in, newest first: at most MEMORIES_MAX, and MEMORY_CHARS of text
+   * together, so a long list can't crowd out the rest. count is the full number; more says some were left out.
+   */
+  memoriesOf(actor: Actor, projectIds: number[]) {
+    const from = `FROM brain_entries e JOIN projects p ON p.id = e.project_id WHERE e.type = 'memory' AND e.owner_user_id = ? AND e.archived_at IS NULL AND e.project_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`;
+    const ids = JSON.stringify(projectIds);
+    const count = (this.db.prepare(`SELECT count(*) AS n ${from}`).get(actor.id, ids) as Row).n as number;
+    const items: { id: number; project: string; title: string; body: string; cut: boolean; tags: string[]; revision: number; updated_at: string }[] = [];
+    let left = MEMORY_CHARS;
+    for (const r of this.db.prepare(`SELECT e.*, p.key ${from} ORDER BY e.updated_at DESC, e.id DESC LIMIT ?`).all(actor.id, ids, MEMORIES_MAX) as Row[]) {
+      if (left <= 0) break;
+      const max = Math.min(MEMORY_BODY_MAX, left);
+      const body = String(r.body).trim();
+      const text = body.length > max ? body.slice(0, max).trimEnd() + '…' : body;
+      left -= text.length + r.title.length;
+      items.push({ id: r.id, project: r.key, title: r.title, body: text, cut: body.length > max, tags: parseList(r.tags), revision: r.revision, updated_at: r.updated_at });
+    }
+    return { count, items, more: count > items.length };
   }
 
   // ---- for recall --------------------------------------------------------------------------------------------------
