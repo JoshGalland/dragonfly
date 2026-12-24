@@ -63,6 +63,16 @@ export interface BrainEntry {
   body?: string;
 }
 
+/** Something agents are given that the rendered page leaves out or disguises (offsets into the field's text). */
+export interface HiddenPart {
+  field: string;
+  kind: 'link_definition' | 'link_title' | 'link_target' | 'fence_info' | 'image' | 'table_cell' | 'invisible' | 'dropped';
+  text: string;
+  line: number;
+  start: number;
+  end: number;
+}
+
 export interface BrainProposal {
   id: number;
   entry: number;
@@ -81,11 +91,14 @@ export interface BrainProposal {
   changes: Record<string, unknown>;
   body: { proposed: string; diff: { patch: string; additions: number; deletions: number } } | null;
   can_decide?: boolean;
+  /** What the page would not show of the entry as approving would leave it. */
+  hidden: HiddenPart[];
 }
 
 export interface BrainEntryDetail extends BrainEntry {
   body: string;
   proposals: BrainProposal[];
+  hidden?: HiddenPart[];
   /** Open "wrong" marks, newest first; editing or checking the entry clears them. */
   wrong_marks: { by: string; at: string; reason: string; issue: string | null; revision: number; from_run: boolean; counts: boolean }[];
 }

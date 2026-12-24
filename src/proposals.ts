@@ -22,6 +22,7 @@ import { tx, type DB } from './db.js';
 import { ROLES } from './enums.js';
 import { DfError, conflict, forbidden, invalid, notFound } from './errors.js';
 import { runAbility } from './runs/jobs.js';
+import { hiddenIn } from './hidden.js';
 import { oneLine } from './text.js';
 import { unifiedDiff, type TextDiff } from './textdiff.js';
 import { REJECTED_DAYS, gatherCuratorData } from './curator.js';
@@ -387,6 +388,8 @@ export class ProposalService {
         always_load: before.always_load === after.always_load ? null : { from: before.always_load, to: after.always_load },
         files,
       },
+      /** What a rendered page would not show of the proposed text: the diffs above are raw. */
+      hidden: r.kind === 'archive' ? [] : hiddenIn({ description: after.description, body: after.body }),
       /** For a full edit-then-approve: the proposed files with their contents. */
       files_proposed: (f.files ?? []).map((x) => ({ path: x.path, content: x.content })),
     };

@@ -387,15 +387,15 @@ export function Row(props: ParentProps<{ label: string; class?: string }>) {
   );
 }
 
-export function PageHeader(props: { title: JSX.Element; subtitle?: JSX.Element; actions?: JSX.Element; back?: JSX.Element; children?: JSX.Element }) {
+export function PageHeader(props: { title: JSX.Element; subtitle?: JSX.Element; actions?: JSX.Element; back?: JSX.Element; children?: JSX.Element; /** Show all of a long title; on a phone the header then scrolls away with the page. */ wrapTitle?: boolean }) {
   return (
-    <header class="sticky top-0 z-20 -mx-4 border-b border-line bg-chrome px-4 pt-[max(env(safe-area-inset-top),0.75rem)] pb-3 backdrop-blur-xl backdrop-saturate-150 sm:-mx-8 sm:px-8 lg:pt-6">
+    <header class={cx('top-0 z-20 -mx-4 border-b border-line bg-chrome px-4 pt-[max(env(safe-area-inset-top),0.75rem)] pb-3 backdrop-blur-xl backdrop-saturate-150 sm:-mx-8 sm:px-8 lg:pt-6', props.wrapTitle ? 'relative sm:sticky' : 'sticky')}>
       <Show when={props.back}>
         <div class="mb-1">{props.back}</div>
       </Show>
       <div class="flex items-end justify-between gap-3">
         <div class="min-w-0">
-          <h1 class="truncate text-[28px] leading-tight font-bold tracking-tight sm:text-[32px]">{props.title}</h1>
+          <h1 class={cx('font-bold tracking-tight', props.wrapTitle ? 'text-[24px] leading-snug break-words sm:text-[28px]' : 'truncate text-[28px] leading-tight sm:text-[32px]')}>{props.title}</h1>
           <Show when={props.subtitle}>
             <p class="mt-0.5 truncate text-sm text-ink-3">{props.subtitle}</p>
           </Show>

@@ -12,9 +12,11 @@ import {
   COMPANY, ENTRY_TYPES, KIND_LABEL, TEMPLATES, TYPE_LABEL, WRITTEN_TYPES, brain, spaceLabel, type BrainEntry, type BrainEntryDetail, type BrainHit, type BrainProposal, type BrainSpace, type EntryType,
 } from '../lib/brain';
 import { ago, dateTime, plural } from '../lib/format';
+import { visible } from '../lib/invisible';
 import { can, now, store, toast } from '../lib/store';
 import { safe } from '../lib/resource';
 import { Markdown } from '../components/Markdown';
+import { HiddenSource } from '../components/knowledge/HiddenSource';
 import { MarkdownEditor } from '../components/MarkdownEditor';
 import { Highlighted } from '../components/Highlight';
 import { DiffFile } from '../components/git/GitBits';
@@ -426,7 +428,7 @@ export function Brain() {
                 filters={{ by: params.by, kind: params.kind, tag: params.tag, for: params.for, all: params.all }}
                 functions={fnOpts()}
                 onFilter={(f) => setParams(f)}
-                canRevert={(c) => (c.kind === 'entry' ? !!ov()?.spaces.find((s) => s.space === c.space)?.can_write : canEditSkills(c.space, ov()?.spaces.find((s) => s.space === c.space)))}
+                canRevert={(c) => (c.kind !== 'skill' ? !!ov()?.spaces.find((s) => s.space === c.space)?.can_write : canEditSkills(c.space, ov()?.spaces.find((s) => s.space === c.space)))}
                 setting={<Show when={here()}>{(h) => <EditsSetting space={h().space} value={h().knowledge_edits} canSet={h().can_review} onChange={() => void refetchOv()} />}</Show>}
                 onReverted={() => void refetchOv()}
               />
@@ -723,6 +725,7 @@ export function BrainEntryView() {
           </A>
         }
         title={entry()?.title ?? 'Entry'}
+        wrapTitle
         subtitle={entry() ? `${spaceLabel(entry()!.space, entry()!.space_name)} ${TYPE_LABEL[entry()!.type].one.toLowerCase()} · revision ${entry()!.revision} · updated by ${entry()!.updated_by} ${ago(entry()!.updated_at, now())}` : ' '}
         actions={<div class="hidden items-center gap-2 sm:flex">{headerActions()}</div>}
       >
@@ -749,6 +752,10 @@ export function BrainEntryView() {
                 />
               }
             >
+              {/* First thing under the Approve button: what it vouches for and the page below doesn't show. */}
+              <Show when={e().can_review && !e().reviewed && e().hidden}>
+                {(h) => <HiddenSource parts={h()} fields={{ title: e().title, read_when: e().read_when, source: e().source, tags: e().tags.join(', '), body: e().body }} />}
+              </Show>
               <div class="flex flex-wrap items-center gap-2" data-testid="entry-status">
                 <Show when={e().type !== 'memory'} fallback={<span class="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent-text">{e().owner.user}'s memory</span>}>
                   <ReviewBadge reviewed={e().reviewed} />
@@ -924,6 +931,12 @@ function ProposalCard(props: { p: BrainProposal; entry: BrainEntryDetail; me: st
   const [rejecting, setRejecting] = createSignal(false);
   const [reason, setReason] = createSignal('');
   const p = () => props.p;
+  /** The entry's text as approving would leave it. */
+  const after = () => {
+    const c = p().changes as { title?: string; read_when?: string; source?: string; tags?: string[] };
+    const e = props.entry;
+    return { title: c.title ?? e.title, read_when: c.read_when ?? e.read_when, source: c.source ?? e.source, tags: (c.tags ?? e.tags).join(', '), body: p().body?.proposed ?? e.body };
+  };
   return (
     <section id={`proposal-${p().id}`} class="scroll-mt-24 rounded-2xl bg-amber-50 p-4 ring-1 ring-amber-200 dark:bg-amber-400/10 dark:ring-amber-400/20" data-proposal={p().id}>
       <h2 class="text-[15px] font-semibold">
@@ -941,7 +954,7 @@ function ProposalCard(props: { p: BrainProposal; entry: BrainEntryDetail; me: st
         <For each={Object.entries(p().changes)}>
           {([k, v]) => (
             <li>
-              <span class="text-ink-3">{FIELD_LABEL[k] ?? k}:</span> {Array.isArray(v) ? v.join(', ') || 'none' : v === null ? 'none' : typeof v === 'boolean' ? (k === 'archived' ? (v ? 'archive it' : 'restore it') : String(v)) : String(v)}
+              <span class="text-ink-3">{FIELD_LABEL[k] ?? k}:</span> {Array.isArray(v) ? v.join(', ') || 'none' : v === null ? 'none' : typeof v === 'boolean' ? (k === 'archived' ? (v ? 'archive it' : 'restore it') : String(v)) : visible(String(v))}
             </li>
           )}
         </For>
@@ -949,6 +962,11 @@ function ProposalCard(props: { p: BrainProposal; entry: BrainEntryDetail; me: st
       <Show when={p().body}>
         <div class="mt-3">
           <DiffFile file={{ path: 'Text', previous_path: null, status: 'modified', additions: p().body!.diff.additions, deletions: p().body!.diff.deletions, patch: p().body!.diff.patch, sha: null } as any} />
+        </div>
+      </Show>
+      <Show when={props.entry.can_review && p().hidden.length}>
+        <div class="mt-3">
+          <HiddenSource parts={p().hidden} fields={after()} />
         </div>
       </Show>
       <div class="mt-3 flex flex-wrap justify-end gap-2">

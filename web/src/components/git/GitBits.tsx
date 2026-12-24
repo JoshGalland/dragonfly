@@ -1,4 +1,5 @@
 // Small pieces shared by the Git pages, the issue page's Code section and the project's Repos group.
+import { visible } from '../../lib/invisible';
 import { For, Show, createMemo, createSignal, type JSX } from 'solid-js';
 import { A } from '@solidjs/router';
 import { ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, ExternalLink, MessageSquarePlus } from 'lucide-solid';
@@ -284,7 +285,7 @@ export function DiffFile(props: {
                               <span aria-hidden="true">{SIGN[r.kind]}</span>
                               <span class="sr-only">{r.kind === 'add' ? 'Added' : r.kind === 'del' ? 'Removed' : ''}</span>
                             </td>
-                            <td class="w-full pr-2 pl-1.5 font-mono break-all whitespace-pre-wrap [tab-size:4]">{r.text || ' '}</td>
+                            <td class="w-full pr-2 pl-1.5 font-mono break-all whitespace-pre-wrap [tab-size:4]">{visible(r.text) || ' '}</td>
                           </Show>
                         </tr>
                         <For each={commentsAt(r)}>

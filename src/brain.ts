@@ -29,7 +29,8 @@ import { tx, type DB } from './db.js';
 import { ROLES } from './enums.js';
 import { conflict, forbidden, invalid, notFound } from './errors.js';
 import { MARK_CLOSE, MARK_OPEN, ftsQuery, parseSnippet, type Snippet } from './search.js';
-import { linesOf, oneLine, quote } from './text.js';
+import { hiddenIn } from './hidden.js';
+import { oneLine, quote } from './text.js';
 import { unifiedDiff, type TextDiff } from './textdiff.js';
 import type * as B from './brain-schemas.js';
 import { SEARCH_KINDS, type EntryType, type SearchKind } from './brain-schemas.js';
@@ -448,7 +449,8 @@ export class BrainService {
     const r = this.readable(actor, id);
     if (q.track !== false) this.openedForWork(actor, r);
     const entry = this.dto(actor, r.id);
-    return { ...entry, proposals: this.proposalsFor(actor, r, 'open'), wrong_marks: this.wrongMarks(actor, r.id) };
+    const hidden = hiddenIn({ title: r.title, read_when: r.read_when, source: r.source, tags: parseList(r.tags).join(', '), body: r.body });
+    return { ...entry, proposals: this.proposalsFor(actor, r, 'open'), wrong_marks: this.wrongMarks(actor, r.id), ...(hidden.length ? { hidden } : {}) };
   }
 
   revisions(actor: Actor, id: number) {
@@ -1034,6 +1036,8 @@ export class BrainService {
       decision_note: p.decision_note as string,
       changes,
       body: c.body !== undefined ? { proposed: c.body, diff: body } : null,
+      /** What the rendered page would not show of the entry as approving would leave it: whoever approves should read these. */
+      hidden: p.state === 'open' ? hiddenIn({ title: c.title ?? r.title, read_when: c.read_when ?? r.read_when, source: c.source ?? r.source, tags: (c.tags ?? parseList<string>(r.tags)).join(', '), body: c.body ?? r.body }) : [],
     };
   }
 
