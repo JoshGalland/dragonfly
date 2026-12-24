@@ -3,7 +3,7 @@
 // reader's functions, project first; what it handed over is logged, and marked helped or wrong.
 import { describe, expect, it } from 'vitest';
 import { migrate } from '../src/db.js';
-import { parseLesson } from '../src/service.js';
+import { parseLesson } from '../src/lessons.js';
 import { UNDO_FLOW, setup } from './helpers.js';
 
 async function world() {
@@ -23,7 +23,8 @@ async function world() {
   };
   const resolve = (as: any, key: string, extra: Record<string, unknown> = {}) => as('POST', `/issues/${key}/transition`, { status: 'resolved', ...extra });
   const lessons = async (key: string) => (await web('GET', `/issues/${key}`)).body.notes.filter((n: any) => n.kind === 'lesson').map((n: any) => n.body);
-  const codes = (r: any) => (r.body.warnings ?? []).map((w: any) => w.code);
+  /** Warning codes, without the advice every lesson here would get for having no read_when. */
+  const codes = (r: any) => (r.body.warnings ?? []).map((w: any) => w.code).filter((c: string) => c !== 'LESSON_NO_READ_WHEN');
   return { ...ctx, web, ios, rev, sam, dee, rita, ticket, entry, resolve, lessons, codes };
 }
 
@@ -73,10 +74,14 @@ describe('lesson on resolve and review', () => {
   });
 
   it('reads "none" only as the whole answer', () => {
-    expect(parseLesson('None: nothing new')).toEqual({ none: 'nothing new' });
-    expect(parseLesson('none - trivial')).toEqual({ none: 'trivial' });
-    expect(parseLesson('None of the retries wait for the network.')).toEqual({ text: 'None of the retries wait for the network.' });
-    for (const v of ['none', 'None.', 'none:', ' none : ']) expect(() => parseLesson(v), v).toThrow(/needs a reason/);
+    for (const [v, why] of [
+      ['None: nothing new', 'nothing new'], ['none - trivial', 'trivial'], ['none (a typo in a label)', 'a typo in a label'], ['none because it was a typo', 'because it was a typo'], ['N/A: docs only', 'docs only'],
+      ['nothing, a rename', 'a rename'], ['Nothing to pass on: a rename', 'a rename'], ['None. A label had a typo.', 'A label had a typo.'], ['none — a typo', 'a typo'],
+    ])
+      expect(parseLesson(v!), v).toEqual({ none: why });
+    for (const v of ['None of the retries wait for the network.', 'None-blocking IO is needed', 'Nothing else closes the socket, so close it on route change', 'Nonetheless flush first'])
+      expect(parseLesson(v), v).toEqual({ text: v, read_when: '', replaces: null });
+    for (const v of ['none', 'None.', 'none:', ' none : ', 'n/a', 'nothing', 'Nothing to add', 'none ()', 'none because']) expect(() => parseLesson(v), v).toThrow(/needs a reason/);
   });
 
   it('asks only for bugs, asks again after a reopen, and refuses only where the project enforces it', async () => {
@@ -126,19 +131,17 @@ describe('answered decision asks', () => {
     const a = await w.sam('POST', `/asks/${ask.id}/answer`, { choice: 'SQLite', answer: 'One file, one backup.' });
     expect(a.status).toBe(200);
     const e = (await w.web('GET', `/brain/entries/${a.body.ask.entry_id}`)).body;
-    expect(e).toMatchObject({ type: 'decision', space: 'YT', title: 'Which database do we keep?', reviewed: true, created_by: 'sam', source: `Ask on ${key}`, issues: [{ key }] });
-    expect(e.body).toContain('**SQLite**\n\nOne file, one backup.');
-    expect(e.body).toContain('Options: SQLite (recommended), Percona');
-    expect(e.body).toContain(`Asked by web-bot on ${key}, decided by sam.`);
+    expect(e).toMatchObject({ type: 'decision', space: 'YT', title: 'Which database?: SQLite: One file, one backup.', read_when: 'Which database?', owner: { user: 'sam' }, reviewed: true, created_by: 'sam', source: `Ask on ${key}`, issues: [{ key }] });
+    expect(e.body).toBe(`**SQLite**\n\nOne file, one backup.\n\nDecided by sam on ${key}. web-bot had asked:\n\n> Which database do we keep?\n>\n> Options: SQLite (recommended), Percona`);
     expect((await w.web('GET', '/brain/changes?type=decision')).body.changes).toMatchObject([{ by: 'sam', issue: key }]);
     // Again: refused, and still one entry.
     expect((await w.sam('POST', `/asks/${ask.id}/answer`, { choice: 'Percona' })).body.error.code).toBe('ASK_CLOSED');
     expect((await w.web('GET', '/brain/entries?space=YT&type=decision')).body.total).toBe(1);
     // The same question on another ticket keeps both decisions.
-    const other = await w.ticket('Database again');
+    const other = await w.ticket('Which database?');
     const ask2 = (await w.web('POST', `/issues/${other}/asks`, { to: 'sam', kind: 'decision', question: 'Which database do we keep?' })).body.ask;
-    const a2 = await w.sam('POST', `/asks/${ask2.id}/answer`, { answer: 'Still SQLite.' });
-    expect((await w.web('GET', `/brain/entries/${a2.body.ask.entry_id}`)).body.title).toBe(`Which database do we keep? (${other})`);
+    const a2 = await w.sam('POST', `/asks/${ask2.id}/answer`, { answer: 'SQLite: One file, one backup.' });
+    expect((await w.web('GET', `/brain/entries/${a2.body.ask.entry_id}`)).body.title).toBe(`Which database?: SQLite: One file, one backup. (${other})`);
   });
 
   it('answered by someone who may not review is unreviewed, even without the right to write entries', async () => {
@@ -246,30 +249,34 @@ describe('deliveries and marks', () => {
     expect(w.db.prepare('SELECT count(*) AS n FROM knowledge_deliveries WHERE note_id IS NOT NULL').get()).toEqual({ n: 1 });
     await w.resolve(w.web, a, { lesson: 'none: known', helped: [id] });
     expect(await use()).toMatchObject({ helped: 1 });
-    expect((await w.resolve(w.web, b, { wrong: [999] })).body.error).toMatchObject({ field: 'wrong' });
-    expect((await w.web('GET', `/issues/${b}`)).body.status).toBe('new');
     // One agent saying it twice on one ticket is one mark.
     for (let i = 0; i < 2; i++) expect((await w.web('POST', `/brain/entries/${id}/mark`, { mark: 'wrong', issue: b, reason: 'It is the car kit' })).body.use).toMatchObject({ wrong: 1, stopped: false });
     expect((await w.web('POST', `/brain/entries/${id}/mark`, { mark: 'wrong' })).body.error.field).toBe('reason');
     expect(await given(w.web, b)).toEqual([id]);
+    // Without a ticket it is kept for whoever fixes the entry, but doesn't count.
     await w.rev('POST', `/brain/entries/${id}/mark`, { mark: 'wrong', reason: 'Not so' });
-    expect(await use()).toMatchObject({ wrong: 2, stopped: true });
+    expect(await use()).toMatchObject({ wrong: 2, stopped: false });
+    await w.rev('POST', `/brain/entries/${id}/mark`, { mark: 'wrong', reason: 'Not so', issue: c });
+    expect(await use()).toMatchObject({ wrong: 3, stopped: true });
     expect(await given(w.ios, c)).toEqual([]);
     expect((await w.web('GET', '/brain/entries?marked_wrong=true')).body.entries.map((e: any) => e.id)).toEqual([id]);
-    expect((await w.web('GET', `/brain/entries/${id}`)).body.wrong_marks).toMatchObject([{ by: 'rev-bot', reason: 'Not so', issue: null }, { by: 'web-bot', reason: 'It is the car kit', issue: b }]);
+    expect((await w.web('GET', `/brain/entries/${id}`)).body.wrong_marks).toMatchObject([{ by: 'rev-bot', reason: 'Not so', issue: c, counts: true }, { by: 'rev-bot', issue: null, counts: false }, { by: 'web-bot', reason: 'It is the car kit', issue: b }]);
     // Its keeper hears about it at check-in, and an edit brings it back.
     const check = (await w.ios('GET', '/check-in?project=YT')).body;
-    expect(check.entries_marked_wrong.items).toEqual([{ id, title: 'Bluetooth headset audio finding', space: 'YT' }]);
-    expect(check.next.join(' ')).toMatch(/marked wrong/);
+    expect(check.entries_marked_wrong.items).toEqual([{ id, title: 'Bluetooth headset audio finding', author: 'web-bot', space: 'YT' }]);
+    expect(check.next.join(' ')).toContain(`1 Brain entry you keep was marked wrong (entry ${id} by web-bot)`);
     await w.ios('PATCH', `/brain/entries/${id}`, { body: 'Bluetooth headset audio, car kits too', reason: 'car kits', expected_revision: 1 });
     expect(await use()).toMatchObject({ helped: 1, wrong: 0, stopped: false });
     await w.ios('POST', `/issues/${c}/release`, {});
     expect(await given(w.web, c)).toEqual([id]);
     // Checking does the same.
-    for (const as of [w.web, w.rev]) await as('POST', `/brain/entries/${id}/mark`, { mark: 'wrong', reason: 'x' });
+    for (const as of [w.web, w.rev]) await as('POST', `/brain/entries/${id}/mark`, { mark: 'wrong', reason: 'x', issue: a });
     expect(await use()).toMatchObject({ stopped: true });
-    await w.ios('PATCH', `/brain/entries/${id}`, { checked: true });
+    expect((await w.ios('PATCH', `/brain/entries/${id}`, { checked: true })).body.error.field).toBe('reason');
+    const checked = await w.ios('PATCH', `/brain/entries/${id}`, { checked: true, reason: 'Tried it on two kits today' });
+    expect(checked.body).toMatchObject({ revision: 3, checked_by: 'ios-bot', body: 'Bluetooth headset audio, car kits too' });
     expect(await use()).toMatchObject({ stopped: false });
+    expect((await w.web('GET', '/brain/changes?limit=1')).body.changes[0]).toMatchObject({ action: 'checked', by: 'ios-bot', reason: 'Tried it on two kits today', changed: [] });
   });
 
   it('refuses marks from those who may not write there, and on memories', async () => {
@@ -303,7 +310,7 @@ describe('deliveries and marks', () => {
       expect(marked.status, JSON.stringify(marked.body)).toBe(200);
     }
     const e = (await w.web('GET', `/brain/entries/${id}`)).body;
-    expect(e.use).toEqual({ delivered: 2, helped: 0, wrong: 0, stopped: false });
+    expect(e.use).toEqual({ delivered: 2, helped: 0, wrong: 2, stopped: false });
     expect(e.wrong_marks).toHaveLength(2);
     expect(e.wrong_marks[0].from_run).toBe(true);
     expect(w.db.prepare("SELECT count(*) AS n FROM knowledge_deliveries WHERE via = 'run' AND run_id IS NOT NULL").get()).toEqual({ n: 2 });

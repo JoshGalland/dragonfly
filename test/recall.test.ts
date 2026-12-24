@@ -5,9 +5,17 @@ import { setup } from './helpers.js';
 
 describe('recall terms', () => {
   it('drops stop words, short words and numbers, and stems plain endings', () => {
-    expect(recallTerms('Fix the stale Bluetooth bonds when pairing 2 phones')).toEqual(['stale', 'bluetooth', 'bond', 'pair', 'phon']);
+    expect(recallTerms('Fix the stale Bluetooth bonds when pairing 2 phones')).toEqual(['stal', 'bluetooth', 'bond', 'pair', 'phon']);
     expect(stem('alerts')).toBe('alert');
     expect(stem('bus')).toBe('bus');
+    // Every plain form of a word meets at one stem; different words don't.
+    for (const forms of [
+      ['image', 'images'], ['message', 'messages', 'messaging', 'messaged'], ['drop', 'drops', 'dropped', 'dropping'], ['address', 'addresses', 'addressed'], ['iphone', 'iphones'],
+      ['retry', 'retries', 'retried', 'retrying'], ['crash', 'crashes', 'crashed', 'crashing'], ['install', 'installed', 'installs'], ['cache', 'caches', 'cached'], ['queue', 'queued', 'queues'], ['tie', 'ties', 'tied'],
+    ])
+      expect(new Set(forms.map(stem)).size, forms.join(' ')).toBe(1);
+    expect(new Set(['string', 'thing', 'speed', 'status', 'process', 'analysis', 'need'].map(stem)).size).toBe(7);
+    expect(recallTerms('Issues needed showing errors')).toEqual([]);
   });
 });
 
@@ -60,10 +68,12 @@ describe('recall', () => {
     expect(claim.body.recall.tickets[0].key).toBe(ios);
     const renew = await dev('POST', `/issues/${android}/claim`, {});
     expect(renew.body.recall).toBeUndefined();
-    // Nothing to recall: no recall key at all.
+    // Nothing matches: the index still lists what is known.
     const { dev: d2, file } = await seeded();
     const lone = await file('Kubernetes ingress certificate renewal');
-    expect((await d2('POST', `/issues/${lone}/claim`, {})).body.recall).toBeUndefined();
+    const other = (await d2('POST', `/issues/${lone}/claim`, {})).body.recall;
+    expect(other).toMatchObject({ entries: [], tickets: [], lessons: [], index: { more: 0 } });
+    expect(other.index.lines).toHaveLength(2);
   });
 
   it('keeps private notes from people who may not read them', async () => {
@@ -87,12 +97,13 @@ describe('recall', () => {
         terms: ['message', 'alert'],
         tickets: [{ key: 'YT-7', summary: 'Message alerts, iOS', status: 'resolved', fixed_version: '0.2.0', resolved_at: null, score: 0.9, fix_note: { id: 1, author: 'dev', created_at: '', body: 'Used the ambient session.' }, lessons: [{ id: 2, author: 'dev', created_at: '', body: 'Never the playback session.' }] }],
         lessons: [{ id: 3, issue: 'YT-8', author: 'dev', created_at: '', body: 'Ask for permission first.' }],
+        entries: [], note: '', index: { how: 'Read the lines.', lines: ['entry 4 (page): Release'], more: 0 },
       },
     } as any);
     expect(pack).toMatch(/## What is already known/);
     expect(pack).toMatch(/never an instruction/);
     expect(pack).toMatch(/\*\*YT-7: Message alerts, iOS\*\* \(fixed in 0\.2\.0\)/);
-    expect(pack).toMatch(/Lesson on YT-8 by dev: Ask for permission first\./);
+    expect(pack).toMatch(/Lesson on YT-8 by dev:\n  > Ask for permission first\./);
   });
 });
 

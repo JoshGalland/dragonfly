@@ -2,11 +2,12 @@
 // the communication rules every agent is told (MCP instructions, the AGENTS.md block, a run's brief), and the
 // Factory's Communication numbers.
 //
-// "Unread" is read state that already exists: a chat message is unread while it is past your read marker in its
-// channel; a note mention while its read_at is empty. Asks have no read state of their own: an ask's notices in the
-// ticket's thread do. The notice that told you about an ask (asks.notice_id) is counted as an ask, not a mention; the
-// notice that told the asker it was answered or declined (the answerer's first message in the thread that @mentions the
-// asker, at or after answered_at) is counted as an answered ask while it is unread. No migration.
+// "Unread" is mostly read state that already exists: a chat message is unread while it is past your read marker in its
+// channel; a note mention while its read_at is empty. The notice that told you about an ask (asks.notice_id) is counted
+// as an ask, not a mention. An answer to an ask you made is unread until you have been shown it (asks.answer_seen_at):
+// you read the ticket, listed your asks, or marked the notice in its thread read. Posting in that channel, or asking
+// something else, moves the chat marker but shows you nothing, so it doesn't count (DF-57). The notice itself (the
+// answerer's first message in the thread that @mentions you, at or after answered_at) is never counted as a mention.
 import type { DB } from './db.js';
 import { OPEN_STATUSES, ROLES, roleName } from './enums.js';
 import type { Actor, Service } from './service.js';
@@ -33,8 +34,6 @@ export const COMMS_RULES: readonly string[] = [
   "The project's working agreement may add rules; where it is stricter, it wins.",
 ];
 
-/** The rules as plain lines (MCP instructions: no Markdown). */
-export const commsPlain = (bullet = '- ') => COMMS_RULES.map((l) => bullet + l.replace(/`/g, '')).join('\n');
 /** The rules as a Markdown list. */
 export const commsMarkdown = () => COMMS_RULES.map((l) => `- ${l}`).join('\n');
 
@@ -155,13 +154,13 @@ export class CommsService {
     }));
   }
 
-  /** The answered/declined asks the reader made recently (within the window, in scope), as SQL, with its arguments. */
+  /** The answered/declined asks the reader made recently, or hasn't read the answer to, in scope, as SQL, with its arguments. */
   private answeredFrom(actor: Actor, sc: Scope): { sql: string; args: unknown[] } {
     const since = new Date(this.now().getTime() - ANSWERED_WINDOW_MS).toISOString();
     return {
       sql: `FROM asks a JOIN issues i ON i.id = a.issue_id JOIN projects p ON p.id = i.project_id JOIN users tu ON tu.id = a.to_id
          LEFT JOIN issue_threads t ON t.issue_id = a.issue_id
-         WHERE a.asked_by = ? AND a.state IN ('answered', 'declined') AND a.answered_at >= ? AND i.project_id IN (SELECT value FROM json_each(?))
+         WHERE a.asked_by = ? AND a.answered_by <> a.asked_by AND a.state IN ('answered', 'declined') AND (a.answered_at >= ? OR a.answer_seen_at IS NULL) AND i.project_id IN (SELECT value FROM json_each(?))
            AND (? IS NULL OR a.issue_id = ?)`,
       args: [actor.id, since, JSON.stringify(sc.projects), sc.issueId, sc.issueId],
     };
@@ -176,7 +175,7 @@ export class CommsService {
     const from = this.answeredFrom(actor, sc);
     return this.db
       .prepare(
-        `SELECT a.id, a.state, a.issue_id, a.question, a.answer, a.choice, a.reason, a.answered_at, p.key || '-' || i.number AS ticket, tu.username AS to_name,
+        `SELECT a.id, a.state, a.issue_id, a.answer_seen_at, a.question, a.answer, a.choice, a.reason, a.answered_at, p.key || '-' || i.number AS ticket, tu.username AS to_name,
            ${CommsService.NOTICE_ID} AS notice_id ${from.sql} ORDER BY a.answered_at DESC, a.id DESC`,
       )
       .all(...(from.args as any[])) as Row[];
@@ -215,11 +214,11 @@ export class CommsService {
     const r = this.db
       .prepare(
         `WITH um AS (SELECT m.id, c.kind AS ck, (SELECT a.state FROM asks a WHERE a.to_id = ? AND a.notice_id = m.id LIMIT 1) AS ask_state ${um.sql}),
-              ans AS (SELECT ${CommsService.NOTICE_ID} AS notice_id ${ans.sql})
+              ans AS (SELECT ${CommsService.NOTICE_ID} AS notice_id, a.answer_seen_at IS NULL AS unread ${ans.sql})
          SELECT
            (SELECT count(*) FROM um WHERE ck <> 'dm' AND ask_state IS NULL AND id NOT IN (SELECT notice_id FROM ans WHERE notice_id IS NOT NULL)) AS mentions,
            (SELECT count(*) FROM um WHERE ask_state = 'open') AS asks,
-           (SELECT count(*) FROM ans WHERE notice_id IN (SELECT id FROM um)) AS answered_asks,
+           (SELECT count(*) FROM ans WHERE unread) AS answered_asks,
            ${dms} AS dms,
            (SELECT count(*) FROM note_mentions x JOIN notes n ON n.id = x.note_id JOIN issues i ON i.id = n.issue_id WHERE ${this.noteWhere(sc)}) AS note_mentions`,
       )
@@ -248,9 +247,8 @@ export class CommsService {
     const lim = q.limit;
     const all = this.unreadMentions(actor, sc, 1000);
     const answered = this.answeredAsks(actor, sc);
-    const unreadIds = new Set(all.map((m) => m.id));
-    const answeredUnread = answered.filter((a) => a.notice_id && unreadIds.has(a.notice_id));
-    const answeredIds = new Set(answeredUnread.map((a) => a.notice_id as number));
+    const answeredUnread = answered.filter((a) => !a.answer_seen_at);
+    const answeredIds = new Set(answered.map((a) => a.notice_id as number | null));
     const msg = (m: MentionRow) => ({ id: m.id, channel: m.channel, parent_id: m.parent_id, ticket: m.ticket, author: m.author, text: short(m.body), created_at: m.created_at });
     const mentions = all.filter((m) => m.channel_kind !== 'dm' && !m.ask_notice && !answeredIds.has(m.id));
     const asks = all.filter((m) => m.ask_notice === 'open');
@@ -269,7 +267,7 @@ export class CommsService {
     const askDto = (a: Row) => ({
       id: a.id as number, ticket: a.ticket as string, to: a.to_name as string, state: a.state as string, question: short(a.question),
       answer: short([a.choice, a.state === 'declined' ? a.reason : a.answer].filter(Boolean).join(': ')), answered_at: a.answered_at as string,
-      notice: { id: a.notice_id as number, channel: all.find((m) => m.id === a.notice_id)?.channel ?? null },
+      notice: { id: (a.notice_id ?? null) as number | null, channel: a.notice_id ? ((this.db.prepare('SELECT c.slug FROM chat_messages m JOIN chat_channels c ON c.id = m.channel_id WHERE m.id = ?').get(a.notice_id) as Row).slug as string) : null },
     });
     const counts: InboxCounts = {
       mentions: mentions.length, dms: dmRows.reduce((n, r) => n + (r.unread as number), 0), note_mentions: noteRows.length, asks: asks.length, answered_asks: answeredUnread.length,
@@ -525,7 +523,7 @@ function nextSteps(c: any, actor: Actor): string[] {
     out.push(`You hold ${t.key} until ${t.claim_expires_at}: finish it, renew the claim (claim_issue), or release_claim with a handoff note.`);
   if (c.skills?.changed.count) out.push(`${c.skills.changed.count} skill(s) changed since you last loaded them (${c.skills.changed.items.map((s: any) => s.name).join(', ')}): run dfly sync, or get_skill each.`);
   if (c.skills?.briefs.length) out.push(`Read your briefs: ${c.skills.briefs.join(', ')} (in AGENTS.md after dfly sync, or get_skill).`);
-  if (c.entries_marked_wrong) out.push(`${c.entries_marked_wrong.count} Brain entr${c.entries_marked_wrong.count === 1 ? 'y' : 'ies'} you keep ${c.entries_marked_wrong.count === 1 ? 'was' : 'were'} marked wrong (${c.entries_marked_wrong.items.map((e: any) => `${e.id}: ${e.title}`).join('; ')}): read what was said (brain_get), then fix or check it (brain_save).`);
+  if (c.entries_marked_wrong) out.push(`${c.entries_marked_wrong.count} Brain entr${c.entries_marked_wrong.count === 1 ? 'y' : 'ies'} you keep ${c.entries_marked_wrong.count === 1 ? 'was' : 'were'} marked wrong (${c.entries_marked_wrong.items.map((e: any) => `entry ${e.id} by ${e.author}`).join(', ')}): read what was said (brain_get, wrong_marks), then fix it, or check it with a reason (brain_save).`);
   if (c.memories?.more) out.push(`${c.memories.count - c.memories.items.length} of your memories are not shown: brain_list with type memory and owner me. Merge or archive those you no longer need.`);
   if (c.waiting?.total) out.push(`${c.waiting.total} thing(s) wait on you in Waiting on you (waiting_on_me).`);
   if (!actor.run && !c.tickets.claimed.count) {

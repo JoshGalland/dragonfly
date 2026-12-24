@@ -72,15 +72,15 @@ ${PROPOSALS_USAGE}
   dfly search ... [--ready | --not-ready]    only Ready tickets (acceptance criteria, no open blockers, not feedback), or the rest
   dfly gates KEY [--done-mode off|warn|enforce] [--rule tests_verified=on,docs_linked=off,...] [--signoff-tags release,security] [--signoff-categories Billing]
               shows (and, as a manager, changes) the Definition of Done the server checks and the tags/categories needing sign-off
-  dfly request-review YT-12 [--note "what changed and how it was tested"] [--lesson "what to know next time" | --lesson "none: why"]
-              [--helped 12,13] [--wrong 14]   ids of Brain entries that helped you, or were wrong
+  dfly request-review YT-12 [--note "what changed and how it was tested"] [--lesson "what to know next time" --read-when "the symptom someone would report" | --lesson "none: why"]
+              [--helped 12,13] [--wrong 14="why"]...   ids of Brain entries that helped you, or were wrong
   dfly approve YT-12 [--note ..] [--lesson ..] [--resolution fixed] [--commit SHA] [--version 0.3.2] [--override "why, if rules fail"]
   dfly request-changes YT-12 --note "what must change"
   dfly claim YT-12 [--ttl 1800] | dfly release YT-12 [--note "handoff"]
-  dfly note YT-12 "text" [--kind analysis|fix|handoff|comment] [--private] [--file F]...
+  dfly note YT-12 "text" [--kind analysis|fix|handoff|comment|lesson [--read-when ..] [--replaces NOTE]] [--private] [--file F]...
   dfly transition YT-12 confirmed [--note ..]
   dfly resolve YT-12 [--resolution fixed] [--commit SHA] [--version 0.3.2] [--note ..] [--lesson ".." | --lesson "none: why"]
-              [--helped 12,13] [--wrong 14] [--override "why"]
+              [--helped 12,13] [--wrong 14="why"]... [--override "why"]
               --override: a person who manages the project resolves although Definition of Done rules fail (recorded)
   dfly signoff YT-12 [--note "what to check"] [--close]     ask a person to approve resolving (or closing) the ticket
   dfly approve-signoff YT-12 [--note ..] | dfly decline-signoff YT-12 --note "why"   (people who manage the project)
@@ -100,9 +100,9 @@ ${PROPOSALS_USAGE}
   dfly recall YT-12 | dfly recall "words" --project YT [--limit 5]
               what the project already learned: related fixed tickets with their fix notes, and lessons
   dfly brain [--space company|YT] [--type page|decision|lesson|finding|memory] [--tag t] [--function web] [--owner me] [--folder F]
-              [--reviewed|--unreviewed]
+              [--reviewed|--unreviewed] [--full] [--limit 50] [--offset N]
               Brain entries you can read (titles and read_when lines); dfly brain overview: every space with its counts
-  dfly brain search "words" [--space company|YT] [--kinds entry,skill,agreement,ask,ticket,note,chat] [--tag t] [--function web] [--limit 30]
+  dfly brain search "words" [--space company|YT] [--kinds entry,skill,agreement,ask,ticket,note,chat] [--tag t] [--function web] [--memories] [--limit 30]
               one search over entries, skills, working agreements, asks, tickets, notes and chat
   dfly brain show ID [--revisions]
   dfly brain save --space company|YT --type lesson --title "..." (--body "..." | --body-file F) [--read-when ".."] [--folder A/B]
@@ -113,17 +113,17 @@ ${PROPOSALS_USAGE}
               agents give --reason and --revision (the revision you read); an edit to a reviewed entry by anyone but a
               reviewer waits as a proposal unless the space takes direct edits
   dfly brain changes [--space company|YT] [--agent NAME|me] [--type page|decision|lesson|finding|memory|skill|brief] [--tag t]
-              [--issue YT-12] [--diff] [--limit 30] [--cursor C]
+              [--function web] [--issue YT-12] [--diff] [--limit 30] [--cursor C]
               every change to skills, briefs, memories and entries, newest first (--diff: with what each changed)
   dfly brain compare ID --from 1 [--to 3] | dfly brain compare --skill ID --from 1 [--to 3]
   dfly brain revert ID --to 2 [--reason ..] [--revision CURRENT] | dfly brain revert --skill ID --to 2 ...
               brings back revision 2 as a new revision
   dfly brain mark ID helped|wrong [--issue YT-12] [--reason "what is wrong"]
-              two wrong marks stop an entry being handed out until someone edits or checks it
+              with --issue, two agents saying wrong stop an entry being handed out until someone edits or checks it
   dfly brain tags ["text"] [--space ..]      tags in use, with counts
   dfly brain edits company|YT [direct|review]
               shows or (a person who manages it) sets whether developers' edits to skills and entries apply at once
-  dfly brain proposals [--space ..] | dfly brain approve ID [--proposal N] [--note ..] | dfly brain reject PROPOSAL --reason ".."
+  dfly brain proposals [--space ..] | dfly brain approve ID --revision N [--proposal P [--current N]] [--note ..] | dfly brain reject PROPOSAL --reason ".."
   dfly thread YT-12 ["reply text"] [--key IDEMPOTENCY_KEY] [--file F]...
               gets or starts the ticket's chat thread; with text, posts it as a reply there
   dfly doc YT-12 --title "..." [--url https://..] [--path docs/x.md] [--kind user|api|runbook|changelog|design|other] [--note ..]
@@ -147,7 +147,7 @@ Code (projects with a linked repo; git runs on this machine, Dragonfly hands it 
   dfly work YT-12 [--here] [--repo name] [--ttl 1800]
               claims the ticket, fetches its branch and checks it out in .dragonfly/work/YT-12 (--here: in this folder);
               sets your commit name and the Dragonfly-Agent / Dragonfly-Issue trailers
-  dfly submit [--draft | --ready] [--review [--note ..] [--lesson ..]] [--merge]
+  dfly submit [--draft | --ready] [--review [--note ..] [--lesson ..] [--read-when ..] [--helped ..] [--wrong ..]] [--merge]
               in a ticket branch: pushes it and opens (or updates) its change; --review asks for a review, --merge queues the merge
   dfly change [ID | YT-12]                   a change and its gate (default: this branch's)
   dfly changes [--project YT] [--waiting] [--state open|merged|closed]
@@ -204,7 +204,7 @@ const { values: o, positionals } = parseArgs({
     to: { type: 'string' }, option: { type: 'string', multiple: true }, recommended: { type: 'string' }, choice: { type: 'string' }, until: { type: 'string' }, asked: { type: 'boolean' },
     file: { type: 'string', multiple: true }, cursor: { type: 'string' }, desc: { type: 'boolean' }, channel: { type: 'string' }, newest: { type: 'boolean' }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
     functions: { type: 'string' }, role: { type: 'string' }, audience: { type: 'string' }, revision: { type: 'string' },
-    lesson: { type: 'string' }, helped: { type: 'string' }, wrong: { type: 'string' },
+    current: { type: 'string' }, lesson: { type: 'string' }, helped: { type: 'string' }, wrong: { type: 'string', multiple: true }, replaces: { type: 'string' }, full: { type: 'boolean' }, memories: { type: 'boolean' },
     from: { type: 'string' }, for: { type: 'string' }, function: { type: 'string' }, diff: { type: 'boolean' }, 'always-load': { type: 'boolean' }, 'on-demand': { type: 'boolean' },
     skill: { type: 'string' }, evidence: { type: 'string' },
     unread: { type: 'boolean' }, 'mark-read': { type: 'boolean' }, 'no-hooks': { type: 'boolean' },
@@ -267,7 +267,14 @@ function profiles() {
 const csv = (v: string) => v.split(',').map((x) => x.trim()).filter(Boolean);
 
 /** What the work taught, and the Brain entries that helped or were wrong: the same flags wherever work is finished. */
-const learned = () => ({ lesson: o.lesson, helped: ids(o.helped, '--helped'), wrong: ids(o.wrong, '--wrong') });
+const lesson = () => (o.lesson === undefined ? undefined : o['read-when'] || o.replaces ? clean({ text: o.lesson, read_when: o['read-when'], replaces: num(o.replaces) }) : o.lesson);
+const learned = () => ({ lesson: lesson(), helped: ids(o.helped, '--helped'), wrong: o.wrong?.map(wrongMark) });
+/** --wrong 14="what is wrong" */
+const wrongMark = (v: string) => {
+  const m = /^(\d+)\s*(?:[=:]\s*([\s\S]*))?$/.exec(v.trim());
+  if (!m) throw new Error('--wrong takes an entry id and what is wrong with it, e.g. --wrong 14="the port changed"');
+  return { id: Number(m[1]), reason: m[2]?.trim() || undefined };
+};
 const ids = (v: string | undefined, flag: string) =>
   v === undefined ? undefined : csv(v).map((x) => (/^\d+$/.test(x) ? Number(x) : (() => { throw new Error(`${flag} takes entry ids, e.g. ${flag} 12,13`); })()));
 
@@ -299,13 +306,13 @@ async function brainCommand(call: Caller): Promise<CallResult> {
   const item = () => (o.skill ? `skills/${enc(o.skill)}` : `brain/entries/${enc(need(a2, 'entry id, or --skill ID'))}`);
   switch (sub) {
     case 'list':
-      return call('GET', `/api/v1/brain/entries${qs({ space: o.space, type: o.type, tag: o.tag?.[0], function: o.function, owner: o.owner, folder: o.folder, reviewed: o.reviewed ? true : o.unreviewed ? false : undefined, archived: o.archived, limit: o.limit })}`);
+      return call('GET', `/api/v1/brain/entries${qs({ space: o.space, type: o.type, tag: o.tag?.[0], function: o.function, owner: o.owner, folder: o.folder, reviewed: o.reviewed ? true : o.unreviewed ? false : undefined, archived: o.archived, full: o.full, limit: o.limit, offset: o.offset })}`);
     case 'overview':
       return call('GET', `/api/v1/brain${qs({ space: o.space })}`);
     case 'search':
-      return call('GET', `/api/v1/brain/search${qs({ q: need(a2, 'words to search for'), space: o.space, kinds: o.kinds, tag: o.tag?.[0], function: o.function, limit: o.limit })}`);
+      return call('GET', `/api/v1/brain/search${qs({ q: need(a2, 'words to search for'), space: o.space, kinds: o.kinds, tag: o.tag?.[0], function: o.function, include_memories: o.memories, limit: o.limit })}`);
     case 'changes':
-      return call('GET', `/api/v1/brain/changes${qs({ space: o.space, agent: o.agent, type: o.type, tag: o.tag?.[0], issue: o.issue?.[0], diff: o.diff, cursor: o.cursor, limit: o.limit })}`);
+      return call('GET', `/api/v1/brain/changes${qs({ space: o.space, agent: o.agent, type: o.type, tag: o.tag?.[0], audience: o.function, issue: o.issue?.[0], diff: o.diff, cursor: o.cursor, limit: o.limit })}`);
     case 'compare':
       return call('GET', `/api/v1/${item()}/compare${qs({ from: need(o.from, '--from (a revision)'), to: o.to })}`);
     case 'revert':
@@ -338,7 +345,7 @@ async function brainCommand(call: Caller): Promise<CallResult> {
     case 'proposals':
       return call('GET', `/api/v1/brain/proposals${qs({ space: o.space, state: o.state, limit: o.limit })}`);
     case 'approve':
-      return call('POST', `/api/v1/brain/entries/${enc(need(a2, 'entry id'))}/approve`, clean({ proposal: num(o.proposal), note: o.note }));
+      return call('POST', `/api/v1/brain/entries/${enc(need(a2, 'entry id'))}/approve`, clean({ proposal: num(o.proposal), revision: Number(need(o.revision, '--revision (the revision you read)')), current_revision: num(o.current), note: o.note }));
     case 'reject':
       return call('POST', `/api/v1/brain/proposals/${enc(need(a2, 'proposal id'))}/reject`, { reason: need(o.reason, '--reason') });
     case 'withdraw':
@@ -551,7 +558,7 @@ async function main() {
   };
 
   const ttl = num(o.ttl);
-  const gitOpts = { profile: o.profile, here: o.here, ready: o.ready, draft: o.draft, review: o.review, merge: o.merge, note: o.note, lesson: o.lesson, name: o.name, repo: o.repo, dryRun: o['dry-run'], ttl };
+  const gitOpts = { profile: o.profile, here: o.here, ready: o.ready, draft: o.draft, review: o.review, merge: o.merge, note: o.note, learned: o.review ? learned() : undefined, name: o.name, repo: o.repo, dryRun: o['dry-run'], ttl };
   const req: Record<string, () => Promise<CallResult>> = {
     whoami: () => call('GET', '/api/v1/me'),
     projects: () => call('GET', '/api/v1/projects'),
@@ -647,7 +654,7 @@ async function main() {
     'request-review': () => call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/review`, clean({ note: o.note, ...learned() })),
     approve: () =>
       call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/review/submit`,
-        clean({ verdict: 'approve', note: o.note, lesson: o.lesson, resolution: o.resolution, commit_sha: o.commit, fixed_version: o.version, override_reason: o.override })),
+        clean({ verdict: 'approve', note: o.note, ...learned(), resolution: o.resolution, commit_sha: o.commit, fixed_version: o.version, override_reason: o.override })),
     'request-changes': () =>
       call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/review/submit`, { verdict: 'request_changes', note: need(o.note, '--note (what must change)') }),
     claim: () => call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/claim`, clean({ ttl_seconds: ttl })),
@@ -655,7 +662,7 @@ async function main() {
     note: () =>
       withFiles((ids) =>
         call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/notes`,
-          clean({ body: ids?.length ? (a2 ?? '') : need(a2, 'note text'), kind: o.kind, visibility: o.private ? 'private' : undefined, attachment_ids: ids }),
+          clean({ body: ids?.length ? (a2 ?? '') : need(a2, 'note text'), kind: o.kind, read_when: o['read-when'], replaces: num(o.replaces), visibility: o.private ? 'private' : undefined, attachment_ids: ids }),
           o.key ? { 'idempotency-key': o.key } : undefined),
       ),
     attach: async () => {

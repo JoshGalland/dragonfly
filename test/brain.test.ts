@@ -106,10 +106,10 @@ describe('brain review', () => {
     const edit = await agent('PATCH', `/brain/entries/${e.id}`, { body: 'Use the ambient session.', expected_revision: 1, note: 'shorter' });
     expect(edit.body).toMatchObject({ applied: true, revision: 2, reviewed: false });
     // Agents never approve, even with the manager role.
-    const no = await lead('POST', `/brain/entries/${e.id}/approve`, {});
+    const no = await lead('POST', `/brain/entries/${e.id}/approve`, { revision: 2 });
     expect(no.status).toBe(403);
     expect(no.body.error.message).toMatch(/agents never/);
-    const ok = await sam('POST', `/brain/entries/${e.id}/approve`, {});
+    const ok = await sam('POST', `/brain/entries/${e.id}/approve`, { revision: 2 });
     expect(ok.body).toMatchObject({ approved: true, reviewed: true, reviewed_by: 'sam' });
 
     const p = await agent('PATCH', `/brain/entries/${e.id}`, { body: 'Wrong text from an agent', tags: ['audio'], reason: 'retagged', expected_revision: 2 });
@@ -126,8 +126,8 @@ describe('brain review', () => {
     expect((await sam('GET', '/brain/proposals?space=YT')).body.proposals.map((x: any) => x.id)).toEqual([p2.body.proposal.id]);
     expect((await sam('GET', '/brain/proposals?state=superseded')).body.proposals.map((x: any) => x.id)).toEqual([p.body.proposal.id]);
     // Agents can't decide proposals; the manager approves it as a new reviewed revision.
-    expect((await lead('POST', `/brain/entries/${e.id}/approve`, { proposal: p2.body.proposal.id })).status).toBe(403);
-    const ap = await sam('POST', `/brain/entries/${e.id}/approve`, { proposal: p2.body.proposal.id });
+    expect((await lead('POST', `/brain/entries/${e.id}/approve`, { revision: 2, proposal: p2.body.proposal.id })).status).toBe(403);
+    const ap = await sam('POST', `/brain/entries/${e.id}/approve`, { revision: 2, proposal: p2.body.proposal.id });
     expect(ap.body).toMatchObject({ approved: true, revision: 3, reviewed: true, body: 'Better text from the agent' });
     const revs = (await agent('GET', `/brain/entries/${e.id}/revisions`)).body.revisions;
     expect(revs.map((r: any) => [r.revision, r.edited_by, r.reviewed])).toEqual([[3, 'sam', true], [2, 'bot', true], [1, 'bot', false]]);
@@ -170,8 +170,8 @@ describe('brain review', () => {
   it('a Company entry is approved only by an administrator', async () => {
     const { agent, sam, asAdmin } = await brain();
     const e = (await agent('POST', '/brain/entries', { space: 'company', type: 'lesson', title: 'Times are local', body: 'Use the company time zone.' })).body;
-    expect((await sam('POST', `/brain/entries/${e.id}/approve`, {})).status).toBe(403);
-    expect((await asAdmin('POST', `/brain/entries/${e.id}/approve`, {})).body.reviewed).toBe(true);
+    expect((await sam('POST', `/brain/entries/${e.id}/approve`, { revision: 1 })).status).toBe(403);
+    expect((await asAdmin('POST', `/brain/entries/${e.id}/approve`, { revision: 1 })).body.reviewed).toBe(true);
   });
 });
 
@@ -201,7 +201,7 @@ describe('brain search', () => {
     for (const k of ['entry', 'skill', 'agreement', 'ask', 'ticket', 'note', 'chat']) expect(kinds).toContain(k);
     const by = (k: string) => r.body.results.find((h: any) => h.kind === k);
     // The answered decision ask is an entry too (DF-57), reviewed since a manager answered.
-    expect(r.body.results.find((h: any) => h.subtype === 'decision')).toMatchObject({ trust: 'reviewed', title: 'Ship the zebrafish fix today?' });
+    expect(r.body.results.find((h: any) => h.subtype === 'decision')).toMatchObject({ trust: 'reviewed', title: 'Zebrafish crash on start: Yes, zebrafish ships today.' });
     expect(r.body.results.find((h: any) => h.kind === 'entry' && h.subtype === 'lesson')).toMatchObject({ trust: 'unreviewed', subtype: 'lesson', space: 'YT', source: { url: expect.stringMatching(/^\/brain\/entries\/\d+$/) } });
     expect(by('skill')).toMatchObject({ trust: 'curated', title: 'zebrafish-release', space: 'company', source: { label: 'Global skill' } });
     expect(by('agreement')).toMatchObject({ trust: 'curated', source: { url: '/projects/YT?tab=agents' }, subtype: 'instructions' });

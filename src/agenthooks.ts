@@ -24,7 +24,7 @@ export interface InboxResult {
   dms: { channel: string; last: { id: number } }[];
   note_mentions: { note_id: number }[];
   asks: { id: number; channel: string }[];
-  answered_asks: { id: number; notice: { id: number; channel: string | null } }[];
+  answered_asks: { id: number; ticket: string; notice: { id: number | null; channel: string | null } }[];
   [k: string]: unknown;
 }
 
@@ -37,7 +37,10 @@ export async function markShown(call: Caller, u: InboxResult) {
   };
   for (const m of [...u.mentions, ...u.asks]) bump(m.channel, m.id);
   for (const d of u.dms) bump(d.channel, d.last.id);
-  for (const a of u.answered_asks) bump(a.notice.channel, a.notice.id);
+  for (const a of u.answered_asks) {
+    if (a.notice.id) bump(a.notice.channel, a.notice.id);
+    else await call('GET', `/api/v1/issues/${enc(a.ticket)}/asks`); // no notice in chat to mark: reading the ask marks it
+  }
   const channels: { channel: string; last_read_id: number; ok: boolean }[] = [];
   for (const [channel, id] of upTo) {
     const r = await call('POST', `/api/v1/chat/channels/${enc(channel)}/read`, { last_read_id: id });

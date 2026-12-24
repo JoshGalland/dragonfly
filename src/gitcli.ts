@@ -108,7 +108,8 @@ interface Opts {
   ready?: boolean;
   draft?: boolean;
   review?: boolean;
-  lesson?: string;
+  /** The lesson, helped and wrong, as request_review takes them. */
+  learned?: Record<string, unknown>;
   merge?: boolean;
   note?: string;
   name?: string;
@@ -254,7 +255,7 @@ export async function submit(call: Caller, o: Opts): Promise<CallResult> {
     if (r.status >= 400) return r;
   }
   if (o.review) {
-    const r = await call('POST', `/api/v1/issues/${enc(here.key)}/review`, { note: o.note ?? '', ...(o.lesson ? { lesson: o.lesson } : {}) });
+    const r = await call('POST', `/api/v1/issues/${enc(here.key)}/review`, { note: o.note ?? '', ...o.learned });
     out.review = r.status >= 400 ? r.json : { requested: true, status: r.json.status, ...(r.json.warnings?.length ? { warnings: r.json.warnings } : {}) };
   }
   if (o.merge) {

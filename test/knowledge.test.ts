@@ -165,7 +165,7 @@ describe('direct edits to skills', () => {
     expect((await w.rita('POST', '/brain/entries', { space: 'YT', type: 'page', title: 't' })).status).toBe(403);
     // Agents still decide no proposals and approve no entries.
     const e = await w.entry({}, w.web);
-    expect((await w.botBoss('POST', `/brain/entries/${e.id}/approve`, {})).status).toBe(403);
+    expect((await w.botBoss('POST', `/brain/entries/${e.id}/approve`, { revision: 1 })).status).toBe(403);
   });
 
   it('a run only proposes, even where its agent edits directly', async () => {
@@ -209,7 +209,7 @@ describe('direct edits to entries', () => {
     expect(cmp).toMatchObject({ kind: 'entry', from: { revision: 1, reviewed: true }, to: { revision: 2, edited_by: 'web-bot', reason: 'the check was missing', reviewed: false }, changed: ['body'] });
     expect(cmp.body.patch).toContain('-Tag, then build.\n+Tag, build, then check the live site.');
     // Approving the edit makes it the reviewed one; an agent's archive is a revision like any other.
-    expect((await w.sam('POST', `/brain/entries/${e.id}/approve`, {})).body.last_reviewed.revision).toBe(2);
+    expect((await w.sam('POST', `/brain/entries/${e.id}/approve`, { revision: 2 })).body.last_reviewed.revision).toBe(2);
     expect((await w.web('PATCH', `/brain/entries/${e.id}`, { archived: true, ...why(2) })).body).toMatchObject({ applied: true, archived: true, reviewed: false, last_reviewed: { revision: 2 } });
     // The Company space has its own setting.
     const co = await w.entry({ space: 'company', title: 'How we write' }, w.asAdmin);
@@ -254,7 +254,7 @@ describe('memories', () => {
     expect((await w.ios('GET', `/brain/entries/${m.body.id}`)).body).toMatchObject({ body: 'It listens on 8100.', can_edit: false, can_write: false });
     expect((await w.outsider('GET', `/brain/entries/${m.body.id}`)).status).toBe(404);
     expect((await w.sam('PATCH', `/brain/entries/${m.body.id}`, { body: 'It listens on 8101.' })).body).toMatchObject({ applied: true, reviewed: false, owner: { user: 'web-bot' } });
-    expect((await w.sam('POST', `/brain/entries/${m.body.id}/approve`, {})).body.error.code).toBe('NOT_REVIEWED');
+    expect((await w.sam('POST', `/brain/entries/${m.body.id}/approve`, { revision: 3 })).body.error.code).toBe('NOT_REVIEWED');
     // What a memory can't be.
     const bad = async (as: any, extra: Record<string, unknown>) => (await as('POST', '/brain/entries', { space: 'YT', type: 'memory', title: 'x', body: 'y', ...extra })).body.error;
     expect((await bad(w.web, { space: 'company' })).field).toBe('space');
@@ -332,7 +332,7 @@ describe('comparing and reverting', () => {
     expect(r.body).toMatchObject({ applied: true, revision: 3, title: 'How a release works', tags: ['release'], audience: ['web'], reviewed: true, last_reviewed: { revision: 3 } });
     await w.web('PATCH', `/brain/entries/${e.id}`, { body: 'Wrong again.', ...why(3) });
     expect((await w.web('POST', `/brain/entries/${e.id}/revert`, { revision: 3, ...why(4) })).body).toMatchObject({ applied: true, revision: 5, reviewed: false, last_reviewed: { revision: 3 } });
-    await w.sam('POST', `/brain/entries/${e.id}/approve`, {});
+    await w.sam('POST', `/brain/entries/${e.id}/approve`, { revision: 5 });
     await w.sam('PATCH', '/projects/YT', { knowledge_edits: 'review' });
     const p = await w.web('POST', `/brain/entries/${e.id}/revert`, { revision: 2, ...why(5, 'try it') });
     expect(p.body).toMatchObject({ applied: false, revision: 5, proposal: { note: 'try it', changes: { title: 'Oops' } } });
@@ -487,7 +487,7 @@ describe('over MCP', () => {
     const client = new Client({ name: 'test', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(w.app.server.address() as any).port}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tok}` } } }));
     const use = async (name: string, args: Record<string, unknown>) => JSON.parse(((await client.callTool({ name, arguments: args })) as any).content[0].text);
-    expect(client.getInstructions()).toMatch(/Keep your own knowledge current/);
+    expect(client.getInstructions()).toMatch(/KEEP KNOWLEDGE CURRENT/);
     expect((await use('save_skill', { name: 'web-brief', project: 'YT', body: 'v2' })).error.field).toBe('expected_revision');
     expect(await use('save_skill', { name: 'web-brief', project: 'YT', body: 'v2', tags: ['web'], ...why(1) })).toMatchObject({ revision: 2, tags: ['web'] });
     expect(await use('brain_save', { space: 'YT', type: 'memory', title: 'Port', body: '1' })).toMatchObject({ type: 'memory' });

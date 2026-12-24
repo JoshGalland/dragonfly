@@ -218,7 +218,7 @@ describe('the inbox notice', () => {
     const port = (w.app.server.address() as any).port;
     const client = new Client({ name: 'test', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), { requestInit: { headers: { authorization: `Bearer ${await w.tokenOf('bot')}` } } }));
-    expect(client.getInstructions()).toContain('Call check_in at the start of a session');
+    expect(client.getInstructions()).toContain('at the start of a session and between tickets');
     const quiet: any = await client.callTool({ name: 'whoami', arguments: {} });
     expect(quiet.content).toHaveLength(1);
     await w.lane('POST', '/chat/channels/general/messages', { body: 'ping @bot' });

@@ -42,7 +42,12 @@ export async function setup(opts: Partial<AppOptions> = {}) {
 
 /** SQL that undoes the DF-57 migration (lessons on resolve, decisions from asks, deliveries and marks). */
 export const UNDO_FLOW =
-  'DROP TABLE brain_marks; DROP TABLE knowledge_deliveries; DROP TABLE no_lessons; ALTER TABLE asks DROP COLUMN entry_id; ';
+  'DROP TABLE brain_marks; DROP TABLE knowledge_deliveries; DROP TABLE no_lessons; DROP INDEX asks_entry; ALTER TABLE asks DROP COLUMN entry_id; ALTER TABLE asks DROP COLUMN answer_seen_at; ' +
+  'DROP TRIGGER note_fts_ai; DROP TRIGGER note_fts_au; DROP TRIGGER note_fts_ad; DROP TABLE note_fts; ALTER TABLE notes DROP COLUMN superseded_by; ALTER TABLE notes DROP COLUMN read_when; ' +
+  "CREATE VIRTUAL TABLE note_fts USING fts5(body, content = 'notes', content_rowid = 'id', tokenize = 'unicode61 remove_diacritics 2'); " +
+  'CREATE TRIGGER note_fts_ai AFTER INSERT ON notes BEGIN INSERT INTO note_fts (rowid, body) VALUES (new.id, new.body); END; ' +
+  "CREATE TRIGGER note_fts_au AFTER UPDATE OF body ON notes BEGIN INSERT INTO note_fts (note_fts, rowid, body) VALUES ('delete', old.id, old.body); INSERT INTO note_fts (rowid, body) VALUES (new.id, new.body); END; " +
+  "CREATE TRIGGER note_fts_ad AFTER DELETE ON notes BEGIN INSERT INTO note_fts (note_fts, rowid, body) VALUES ('delete', old.id, old.body); END; INSERT INTO note_fts (note_fts) VALUES ('rebuild'); ";
 
 /** SQL that undoes the DF-56 migration (knowledge_edits, tags on skills, what a revision records), and the later ones. The Brain's own tables go with UNDO_BRAIN. */
 export const UNDO_KNOWLEDGE =
