@@ -171,7 +171,7 @@ In one step, the ticket moves to `feedback` (its status is remembered as `prev_s
 
 **Withdrawing.** Whoever asked, or a project manager, can withdraw an open ask that no longer matters. The ticket goes back the same way.
 
-**Decisions are kept.** Answering an ask of kind `decision` also saves it as a decision entry (titled from the ticket and the answer, with the answer first and the question quoted, and the ticket's tags except `owner-` and `needs-` ones) in the project's [Brain](brain.md), linked to the ticket, so the next ticket on the same thing gets it. It is reviewed at once when the person who answered manages the project. The ask links to it (`entry_id`). Other kinds, and asks that are withdrawn or sent back, save nothing.
+**Decisions are kept.** Answering an ask of kind `decision` also saves it as a decision entry (titled with the answer, then the ticket's summary as it was when the question was asked; the question is quoted, and the ticket's tags except `owner-` and `needs-` ones) in the project's [Brain](brain.md), linked to the ticket, so the next ticket on the same thing gets it. It is reviewed at once when the person who answered manages the project. The ask links to it (`entry_id`). Other kinds, and asks that are withdrawn or sent back, save nothing.
 
 **Unblocks.** An ask counts the open tickets that are blocked by its ticket (`blocked_by` links). Waiting on you lists asks that unblock the most first, then the oldest.
 

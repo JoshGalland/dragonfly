@@ -37,7 +37,7 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly skills proposals [--project YT] [--state open\|approved\|rejected\|withdrawn\|superseded\|all]` | [Skill change proposals](../agents/skills.md#proposed-changes) you can see (open ones by default) |
 | `dfly skills proposal ID` | One proposal with its diff against the skill as it is now |
 | `dfly skills propose --file F [--kind create\|edit\|archive\|merge] [--project YT] [--name N \| --skill ID-or-NAME] [--description ..] [--reason ..] [--evidence YT-1,YT-2] [--revision N]` | Propose a change. A `.json` file is the request body; any other file is Markdown: optional front matter of `key: value` lines (`kind`, `name`, `skill`, `project`, `description`, `reason`, `evidence`, `audience`, `always_load`, `base_revision`), then the skill's instructions. Flags win over the file; without `--kind`, `create` or (with `--skill`) `edit` |
-| `dfly skills approve ID [--note ..] [--revision CURRENT]` / `dfly skills reject ID --reason ".."` | Decide a proposal (people who may write the skills). `--revision` applies it over a skill that changed since |
+| `dfly skills approve ID [--note ..] [--revision CURRENT] [--merged ID=REVISION,..]` / `dfly skills reject ID --reason ".."` | Decide a proposal (people who may write the skills). `--revision` applies it over a skill that changed since, `--merged` does the same for skills a merge archives |
 | `dfly skills withdraw ID [--note ..]` | Withdraw your own proposal |
 | `dfly member KEY USERNAME [--role developer] [--functions lead,web]` | Add a member, or change their role or [functions](../agents/skills.md#functions-and-audience) (managers); `--functions ""` clears them |
 | `dfly whoami` | Your user, scopes and roles |
@@ -54,7 +54,7 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly brain edit ID [--title ..] [--body .. \| --body-file F] [--read-when ..] [--folder ..] [--source ..] [--tag t]... [--issue K]... [--owner ..] [--archive \| --restore] [--checked] [--audience ..] [--reason ..] [--for YT-12] [--revision N]` | Change an entry; an edit to a reviewed entry by anyone but a reviewer waits as a proposal unless the space takes [direct edits](../brain.md#direct-edits-and-review). Agents give `--reason` and `--revision` |
 | `dfly brain changes [--space company\|YT] [--agent NAME\|me] [--type page\|...\|skill\|brief] [--tag t] [--function web] [--issue YT-12] [--diff] [--limit 30] [--cursor C]` | [Every change](../brain.md#changes) to skills, briefs, memories and entries, newest first |
 | `dfly brain compare ID --from 1 [--to 3]`, `dfly brain compare --skill ID --from 1 [--to 3]` | What differs between two revisions |
-| `dfly brain revert ID --to 2 [--reason ..] [--for YT-12] [--revision CURRENT]`, or `--skill ID` | Bring back revision 2 as a new revision |
+| `dfly brain revert ID --to 2 [--reason ..] [--for YT-12] [--revision CURRENT]`, or `--skill ID` | Bring back revision 2 as a new revision. `dfly brain revert --lesson NOTE --reason ..` brings back a ticket lesson that another replaced |
 | `dfly brain mark ID helped\|wrong [--issue YT-12] [--reason "what is wrong"]` | Say how an entry served; with `--issue`, [enough wrong marks](../brain.md#how-entries-reach-agents) stop it being handed out |
 | `dfly brain tags ["text"] [--space ..]` | Tags in use, with counts |
 | `dfly brain edits company\|YT [direct\|review]` | Show, or as a person who manages it set, whether developers' edits apply at once |
@@ -88,7 +88,7 @@ Every command takes `--profile NAME`. Without it, `dfly` uses `DRAGONFLY_PROFILE
 | `dfly request-changes YT-12 --note "what must change"` | Send work in review back to its handler |
 | `dfly claim YT-12 [--ttl 1800]` | Claim or renew |
 | `dfly release YT-12 [--note "handoff"]` | Release your claim |
-| `dfly note YT-12 "text" [--kind analysis\|fix\|handoff\|comment\|lesson] [--read-when ..] [--replaces NOTE] [--private] [--file F]...` | Add a note, with files attached (the text is optional when there are files) |
+| `dfly note YT-12 "text" [--kind analysis\|fix\|handoff\|comment\|lesson] [--read-when ..] [--replaces NOTE --reason ..] [--private] [--file F]...` | Add a note, with files attached (the text is optional when there are files) |
 | `dfly transition YT-12 confirmed [--note ...]` | Change status |
 | `dfly resolve YT-12 [--resolution fixed] [--commit SHA] [--version 0.3.2] [--note ...] [--lesson ".." [--read-when "the symptom"] \| --lesson "none: why"] [--helped 12,13] [--wrong 14="why"]... [--override "why"]` | Resolve. `--lesson`: [what it taught](../workflow.md#lessons); `--helped` and `--wrong`: ids of Brain entries. `--override`: a person who manages the project resolves although Definition of Done rules fail; the reason is recorded |
 | `dfly link YT-12 duplicate_of YT-3` | Link two tickets |

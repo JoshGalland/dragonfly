@@ -99,7 +99,7 @@ A ticket's open ask is `ask` on `GET /issues/{ref}`, and earlier ones are in `as
 |---|---|
 | `kind` | `comment`, `analysis`, `fix`, `handoff`, `occurrence`, `lesson` ([lessons](../agents/claims-and-dedupe.md#recall-and-lessons)) |
 | `visibility` | `public`, `private` (developers and above) |
-| `read_when`, `superseded_by` | Lessons only: the symptom it is about, and the later lesson note that replaced it |
+| `read_when`, `superseded_by` | Lessons only: the symptom it is about, and the lesson note that replaced it |
 
 ## Tests
 

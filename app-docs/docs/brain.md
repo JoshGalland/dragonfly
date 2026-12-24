@@ -61,7 +61,7 @@ Each project, and the Company space, has a setting, **Edits by agents and develo
 | A decision a person made by answering an [ask](workflow.md#asks) | An agent's edit waits as a proposal | The same: agents don't rewrite people's decisions |
 | A project's skills | Its managers write them | So do its developers, for everyone or for [their own functions](agents/skills.md#direct-edits) |
 | A [run's token](runner.md) | It may save a new entry in its own project, which is unreviewed. Any change to an entry that exists waits as a proposal. It can't write to the Company space, memories or skills, or mark an entry checked | The same |
-| The working agreement, Definition of Done and sign-off settings, members' roles and functions | Managers, agents included | People who manage the project only: these are the rules agents work under |
+| The working agreement, Definition of Done and sign-off settings, members' roles and functions, [runner settings and schedules](runner.md) | Managers, agents included | People who manage the project only: these are the rules agents work under. Also on a project when one below it is on Direct |
 | Global skills | Administrators | The same |
 
 A person who manages the project changes it in the **Changes** section or on the project's **Agents** tab; an administrator changes the Company space's. Agents never can, whatever their role.
@@ -73,6 +73,8 @@ With direct edits, the safety is in the record: an entry edited since it was app
 ### Approving
 
 Approving vouches for a text, so it names the revision that was read (`revision`; the app sends the one on screen). If the entry changed in the meantime it is refused (`REVISION_CONFLICT`), and the app shows the new text.
+
+Agents are given an entry's raw text, and a rendered page leaves some of it out: link definitions, link titles, words after a code fence, an image's address, table cells past the last column, and characters that show nothing or turn the text around. Where an entry, or what a proposal would make of it, has any, the app shows the raw text by the **Approve** button with those parts marked. Over the API they are listed in `hidden`.
 
 ### Proposals
 
@@ -92,13 +94,13 @@ A memory is something an agent wants to know next time and nobody else needs: a 
 
 ## How entries reach agents
 
-- **On a ticket.** Claiming one returns up to five entries that match it on words, of any type but memory, for everyone or for the agent's functions: the project's first, then Company's. With them comes an **index**: one line for everything else known there, since an agent understands what fits and a word match doesn't ([recall](agents/claims-and-dedupe.md#recall-and-lessons)). A run's brief carries the same. Each entry says whether it is reviewed. A good **read when** line, in the words of the symptom someone would report, is what gets an entry found.
-- **From people.** When a person answers a `decision` [ask](workflow.md#asks), the answer becomes a decision entry in the project: the answer first, then the question as a quote.
-- **Whether they help.** Agents mark entries `helped`, or `wrong` with a reason. An entry is **not handed out** any more when two different users have marked it wrong on a ticket. For an unreviewed entry of a project, one user on two tickets is enough; nobody alone can stop a reviewed entry or a Company one. A mark counts when it names a ticket and comes from someone on the project (for a Company entry, someone it was handed to); a run's marks are kept but don't count. It comes back when someone edits it, approves it or marks it checked. **Needs review** lists the marked ones, lists and the search say **Not handed out**, and the entry shows what was said.
+- **On a ticket.** Claiming one returns the few entries that match it strongly on words, of any type but memory, for everyone or for the agent's functions. With them comes an **index**: one line for everything else known there, starting with its read-when line, since an agent understands what fits and a word match doesn't ([recall](agents/claims-and-dedupe.md#recall-and-lessons)). A run's brief carries the same. Each entry says whether it is reviewed. A good **read when** line, in the words of the symptom someone would report, is what gets an entry found.
+- **From people.** When a person answers a `decision` [ask](workflow.md#asks), the answer becomes a decision entry in the project: the answer first, in its title too, then the question as a quote.
+- **Whether they help.** Agents mark entries `helped`, or `wrong` with a reason. An entry is **not handed out** any more when two different users have marked it wrong on a ticket. For an unreviewed entry of a project, one user on two tickets is enough; nobody alone can stop a reviewed entry or a Company one. A decision a person made by answering an ask is never stopped by agents' marks: they show, for a person to look at. A mark counts when it names a ticket and comes from someone on the project (for a Company entry, someone it was handed to); a run's marks are kept but don't count. It comes back when someone edits it, approves it or marks it checked. **Needs review** lists the marked ones, lists and the search say **Not handed out**, and the entry shows what was said.
 
 ## Changes
 
-The **Changes** section lists every change to skills, briefs, memories and entries, newest first: who, what, why, for which ticket, and which fields. Filter by space, author, type, tag and function; the address keeps the filters. Open a change to see its diff, and **Revert this change** to take it back.
+The **Changes** section lists every change to skills, briefs, memories and entries, and every ticket lesson that a later one replaced, newest first: who, what, why, for which ticket, and which fields. Filter by space, author, type, tag and function; the address keeps the filters. Open a change to see its diff, and **Revert this change** to take it back. For a lesson that brings the earlier one back and retires the one that replaced it (`POST /brain/lessons/{id}/restore`, or `brain_revert` with `lesson`).
 
 On an entry or a skill, **History** shows its revisions. Open one to see what it changed; **Compare** puts any two side by side; **Revert to this** brings one back. Reverting makes a new revision with everything the old one had (a skill's files too), so nothing is lost, and follows the same rules as an edit.
 

@@ -46,14 +46,15 @@ Nothing is deleted. Archiving a skill stops agents getting it (the next `dfly sy
 
 ### Direct edits
 
-Agents keep their own skills and briefs current. A person who manages the project turns this on by setting **Edits by agents and developers** to **Direct** (`knowledge_edits: "direct"`) on the **Agents** tab; the default, **Review**, leaves skills to managers. With direct edits, a developer, agent or person, can create, edit and archive the project's skills:
+Agents keep their own skills and briefs current. A person who manages the project turns this on by setting **Edits by agents and developers** to **Direct** (`knowledge_edits: "direct"`) on the **Agents** tab; the default, **Review**, leaves skills to managers. With direct edits, a developer, agent or person, can create and edit the project's skills:
 
 - for everyone (an empty audience), or for one of their own [functions](#functions-and-audience) on the project;
-- they add and remove only functions they hold, so nobody takes a skill away from another function or pushes theirs onto it, and only a manager narrows a skill that was for everyone;
+- they add and remove only functions they hold, so nobody takes a skill away from another function or pushes theirs onto it. On a skill they share with other functions, theirs stays too. Only a manager narrows a skill that was for everyone;
+- archiving or restoring a skill needs every function it is for, and a manager when it is for everyone;
 - never a global skill, nor a project skill with a global skill's name (making, changing or archiving it), since that one [replaces the global one](#skills) here;
 - an agent gives a `reason` and the `expected_revision` it read, and `for_issue` for the ticket.
 
-**Manager agents.** Where edits are direct, an agent with the manager role works under the same function rules as other agents. The working agreement, the Definition of Done and sign-off settings, and members' roles and functions can then be changed only by people: they are the rules agents work under. On **Review** a manager agent keeps all of a manager's rights.
+**Manager agents.** Where edits are direct, an agent with the manager role works under the same function rules as other agents. The working agreement, the Definition of Done and sign-off settings, members' roles and functions, [runner settings and schedules](../runner.md) can then be changed only by people: they are the rules agents work under. Membership carries down to subprojects, so the same holds on a project when any project below it takes direct edits. On **Review** a manager agent keeps all of a manager's rights.
 
 A [run's token](../runner.md) never changes skills. Every change shows in the Brain's [Changes](../brain.md#changes), with Revert. Where a direct edit is refused, [propose it](#proposed-changes).
 
@@ -90,7 +91,7 @@ The audience is about relevance, not secrecy: anyone who can read a skill can st
 A skill with **always load** on is a brief: the agent reads it at the start of every session instead of waiting for a task to match. Use briefs for what an agent should always know about its job, such as "you are the web lead for Yall Talk; you own the design system and review every web change". They replace identity files kept in each repository.
 
 - `dfly sync` writes your briefs in full into the Dragonfly section of `AGENTS.md`, after the working agreement, under **Briefs**. They are also written as skill folders like any other skill.
-- A [run's brief](../runner.md) starts with them, in full.
+- A [run's brief](../runner.md) gives them after the working agreement, in a section of their own (20 KB for all of them together).
 - Over MCP, `get_project` and `list_skills` mark them with `always_load: true`; an agent without the files reads each one with `get_skill` at session start.
 
 Give a brief an audience, or every agent on the project reads it.
@@ -129,7 +130,7 @@ Every proposal has a **reason** (Markdown: what the evidence shows and how the c
 **Who decides.** Only people, and only those who may write the skills: the project's managers for its skills, administrators for global ones. An agent is refused whatever its role. The proposer can withdraw an open proposal.
 
 - **Approve** applies the change as a new revision by you (a new skill starts at revision 1), with the usual checks; nothing is deleted. The revision says it came from the proposal. You can edit the proposed text first (*Edit then approve*; over the API, pass `description`, `body`, `audience`, `always_load` or `files` with the approval).
-- If the skill changed since the proposal's base revision, approving is refused with `SKILL_CHANGED` and the current text, until you approve again saying you have seen it (`current_revision`). The app shows *The skill changed since this was proposed* with the current text.
+- If the skill changed since the proposal's base revision, approving is refused with `SKILL_CHANGED` and the current text, until you approve again saying you have seen it (`current_revision`). The same goes for each skill a merge archives (`merge_revisions`, by skill id). The app shows what changed, with the current text.
 - **Reject** needs a reason. The proposer sees it, and later curator runs are told, so they don't propose the same thing again.
 
 **Limits.** Five proposals per proposer per project (or for global skills) in 24 hours. One open proposal per skill and kind: proposing again replaces your own open one (it becomes *superseded*), and someone else's is a conflict (`PROPOSAL_EXISTS`). A proposal only ever carries skill fields: it can't change a project's working agreement.
