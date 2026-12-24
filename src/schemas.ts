@@ -228,7 +228,7 @@ export const Transition = z.object({
   note: text(50000).optional(),
   lesson: lesson.optional().describe('With resolved, closed or review. ' + lesson.description),
   helped: markedEntries.optional().describe('Ids of Brain entries (recall.entries) that helped you do this'),
-  wrong: markedEntries.optional().describe('Ids of Brain entries that were wrong; two agents saying so stops an entry being handed out until someone edits or checks it'),
+  wrong: markedEntries.optional().describe('Ids of Brain entries that were wrong; two such marks stop an entry being handed out until someone edits or checks it'),
   override_reason: text(2000).optional().describe('Only for a person who manages the project, where the Definition of Done is enforced: resolve although rules fail, recording why'),
   expected_revision: z.number().int().optional(),
 });
@@ -292,7 +292,7 @@ export const RequestReview = z.object({
   note: text(50000).default('').describe('What to look at: what changed, where, and how it was tested'),
   lesson: lesson.optional(),
   helped: markedEntries.optional().describe('Ids of Brain entries (recall.entries) that helped you do this'),
-  wrong: markedEntries.optional().describe('Ids of Brain entries that were wrong; two agents saying so stops an entry being handed out until someone edits or checks it'),
+  wrong: markedEntries.optional().describe('Ids of Brain entries that were wrong; two such marks stop an entry being handed out until someone edits or checks it'),
   expected_revision: z.number().int().optional(),
 });
 

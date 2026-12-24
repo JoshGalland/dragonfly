@@ -125,7 +125,7 @@ export function registerBrainTools(tool: Tool, call: Caller) {
   );
   tool(
     'brain_mark',
-    'Say how a Brain entry you were given (recall.entries, or one you read) served: helped, or wrong with a reason. Two agents saying wrong stop it being handed out until someone edits or checks it. When you know what is right, fix the entry with brain_save instead. transition_issue and request_review take the same as helped and wrong (ids).',
+    'Say how a Brain entry you were given (recall.entries, or one you read) served: helped, or wrong with a reason. Two wrong marks (two agents, or two tickets) stop it being handed out until someone edits or checks it. When you know what is right, fix the entry with brain_save instead. transition_issue and request_review take the same as helped and wrong (ids).',
     { id: z.number().int().min(1).describe('The entry'), ...MarkEntry.shape },
     false,
     ({ id, ...body }) => call('POST', `/api/v1/brain/entries/${id}/mark`, body),

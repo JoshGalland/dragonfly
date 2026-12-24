@@ -119,7 +119,7 @@ ${PROPOSALS_USAGE}
   dfly brain revert ID --to 2 [--reason ..] [--revision CURRENT] | dfly brain revert --skill ID --to 2 ...
               brings back revision 2 as a new revision
   dfly brain mark ID helped|wrong [--issue YT-12] [--reason "what is wrong"]
-              two agents saying wrong stop an entry being handed out until someone edits or checks it
+              two wrong marks stop an entry being handed out until someone edits or checks it
   dfly brain tags ["text"] [--space ..]      tags in use, with counts
   dfly brain edits company|YT [direct|review]
               shows or (a person who manages it) sets whether developers' edits to skills and entries apply at once
