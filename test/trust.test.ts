@@ -236,7 +236,7 @@ describe('wrong marks', () => {
     const [a, b] = [await w.ticket('Ticket a'), await w.ticket('Ticket b')];
     for (const as of [w.web, w.ios, w.lead]) for (const t of [a, b]) await mark(as, id, t);
     const e = (await w.sam('GET', `/brain/entries/${id}`)).body;
-    expect(e.use).toMatchObject({ wrong: 6, stopped: false });
+    expect(e).toMatchObject({ from_ask: true, use: { wrong: 6, stopped: false } });
     expect((await w.sam('GET', '/brain/entries?space=YT&marked_wrong=true')).body.total).toBe(1);
     await mark(w.dee, id, a);
     await mark(w.sam, id, a);

@@ -97,7 +97,7 @@ function LessonPair(props: { change: KnowledgeChange }) {
     <Show when={notes()} fallback={<p class="text-sm text-ink-3">{notes.error ? errText(notes.error) : 'Loading…'}</p>}>
       <div class="flex flex-col gap-2">
         <Text label={restored() ? 'Brought back' : 'Before'} id={props.change.id} />
-        <Text label={restored() ? 'In place of' : 'Replaced by'} id={props.change.note!.by} />
+        <Text label={restored() ? 'No longer given' : 'In its place'} id={props.change.note!.by} />
       </div>
     </Show>
   );

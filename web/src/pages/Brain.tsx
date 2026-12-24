@@ -806,7 +806,7 @@ export function BrainEntryView() {
                     </For>
                   </ul>
                   <p class="mt-2 text-sm text-ink-2">
-                    {e().use.stopped ? 'Agents are no longer given it on tickets, until someone edits it or marks it checked.' : `Agents are still given it on tickets. ${e().reviewed || e().space === COMPANY ? 'When two agents say so on tickets' : 'When two agents say so, or one on two tickets'}, that stops until someone edits it or marks it checked.`}
+                    {e().use.stopped ? 'Agents are no longer given it on tickets, until someone edits it or marks it checked.' : e().from_ask ? 'Agents are still given it on tickets: it is what a person decided, so their marks alone never stop that. Edit it if it no longer holds, or mark it checked.' : `Agents are still given it on tickets. ${e().reviewed || e().space === COMPANY ? 'When two agents say so on tickets' : 'When two agents say so, or one on two tickets'}, that stops until someone edits it or marks it checked.`}
                   </p>
                 </section>
               </Show>

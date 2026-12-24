@@ -87,6 +87,8 @@ export interface EntryDto {
   can_edit: boolean;
   /** Whether you may save to its space at all (an edit you make may still wait as a proposal: see can_edit). */
   can_write: boolean;
+  /** What a person answered on a ticket (a decision from an ask): agents' edits to it wait, and their wrong marks don't stop it. */
+  from_ask: boolean;
   /** How it has served: times handed to an agent, marks from those who were, and whether two "wrong" marks stopped it. */
   use: { delivered: number; helped: number; wrong: number; stopped: boolean };
   /** Whether you may approve it and decide proposals for it. */
@@ -347,6 +349,7 @@ export class BrainService {
         updated_at: r.updated_at,
         can_edit: this.mayChange(actor, r, roles) && !this.mustPropose(actor, r, roles),
         can_write: this.mayChange(actor, r, roles),
+        from_ask: !!r.from_ask,
         use: use.get(r.id)!,
         can_review: review && !this.isMemory(r),
         open_proposals: open.get(r.id) ?? 0,

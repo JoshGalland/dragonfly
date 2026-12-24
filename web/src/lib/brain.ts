@@ -57,6 +57,8 @@ export interface BrainEntry {
   can_edit: boolean;
   can_write: boolean;
   can_review: boolean;
+  /** What a person answered on a ticket: agents' wrong marks don't stop it. */
+  from_ask: boolean;
   open_proposals: number;
   /** Times handed to agents, their marks, and whether two "wrong" marks stopped it being handed out. */
   use: { delivered: number; helped: number; wrong: number; stopped: boolean };
