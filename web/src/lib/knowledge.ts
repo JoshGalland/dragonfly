@@ -32,7 +32,7 @@ export interface KnowledgeChange {
   url: string;
   revision: number;
   current: boolean;
-  action: 'created' | 'edited' | 'archived' | 'restored' | 'reverted';
+  action: 'created' | 'edited' | 'archived' | 'restored' | 'reverted' | 'checked';
   reverted_from: number | null;
   by: string;
   by_kind: 'human' | 'agent';

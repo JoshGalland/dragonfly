@@ -61,6 +61,10 @@ function sentence(e: DfEvent): string {
       return `archived Brain entry “${e.new}”`;
     case 'brain_marked':
       return `marked Brain entry “${e.new}” ${e.data?.mark === 'wrong' ? 'wrong' : 'helpful'}`;
+    case 'brain_checked':
+      return `checked Brain entry “${e.new}” and cleared what was said against it`;
+    case 'lesson_replaced':
+      return 'replaced an earlier lesson with a new one';
     case 'no_lesson':
       return `said it holds no lesson: ${e.new}`;
     case 'brain_restored':

@@ -75,7 +75,7 @@ function EntryRow(props: { entry: BrainEntry; indent?: number; showSpace?: boole
           </Show>
           <Show when={e().use?.wrong}>
             <span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-900 dark:bg-red-400/15 dark:text-red-300">
-              <TriangleAlert class="size-3" aria-hidden="true" /> Marked wrong
+              <TriangleAlert class="size-3" aria-hidden="true" /> {e().use.stopped ? 'Not handed out' : 'Marked wrong'}
             </span>
           </Show>
           <Show when={e().open_proposals}>
@@ -158,6 +158,11 @@ function HitRow(props: { hit: BrainHit }) {
       <span class="flex items-center gap-2">
         <span class="shrink-0 rounded-full bg-fill-strong px-2 py-0.5 text-xs font-medium text-ink-2">{KIND_LABEL[h().kind]}{h().kind === 'entry' && h().subtype ? ` · ${TYPE_LABEL[h().subtype as EntryType]?.one ?? h().subtype}` : ''}</span>
         <span class="min-w-0 flex-1 truncate text-[15px] font-medium">{h().title}</span>
+        <Show when={h().stopped}>
+          <span class="shrink-0 rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-900 dark:bg-red-400/15 dark:text-red-300" title="Marked wrong: agents are no longer given it on tickets">
+            Not handed out
+          </span>
+        </Show>
         <span class={cx('shrink-0 rounded-full px-2 py-0.5 text-xs font-medium', TRUST_STYLE[h().trust])} title={trustHint[h().trust]}>
           {trust()}
         </span>
@@ -176,8 +181,8 @@ function HitRow(props: { hit: BrainHit }) {
 }
 const trustHint: Record<BrainHit['trust'], string> = {
   reviewed: 'A Brain entry a reviewer approved',
-  unreviewed: 'A Brain entry nobody has reviewed yet',
-  curated: 'A skill or working agreement, written by managers or administrators',
+  unreviewed: 'A Brain entry nobody has reviewed yet, or a skill an agent last changed',
+  curated: 'A skill or working agreement a person last wrote or approved',
   record: 'What happened: a ticket, note, ask or chat message',
 };
 
@@ -402,6 +407,9 @@ export function Brain() {
                             </Show>
                           </span>
                           <span class="line-clamp-3 text-[15px]">{l.body}</span>
+                          <Show when={l.read_when}>
+                            <span class="text-sm text-ink-3">Read when: {l.read_when}</span>
+                          </Show>
                           <span class="text-xs text-ink-3">
                             {l.author} · {ago(l.created_at, now())}
                           </span>
@@ -415,7 +423,8 @@ export function Brain() {
             <Match when={section() === 'changes'}>
               <Changes
                 space={space()}
-                filters={{ by: params.by, kind: params.kind, tag: params.tag, all: params.all }}
+                filters={{ by: params.by, kind: params.kind, tag: params.tag, for: params.for, all: params.all }}
+                functions={fnOpts()}
                 onFilter={(f) => setParams(f)}
                 canRevert={(c) => (c.kind === 'entry' ? !!ov()?.spaces.find((s) => s.space === c.space)?.can_write : canEditSkills(c.space, ov()?.spaces.find((s) => s.space === c.space)))}
                 setting={<Show when={here()}>{(h) => <EditsSetting space={h().space} value={h().knowledge_edits} canSet={h().can_review} onChange={() => void refetchOv()} />}</Show>}
@@ -690,7 +699,7 @@ export function BrainEntryView() {
   const headerActions = () => (
     <Show when={entry() && !editing()}>
       <Show when={entry()!.can_review && !entry()!.reviewed}>
-        <Button size="sm" variant="primary" busy={busy()} icon={<BadgeCheck class="size-4" aria-hidden="true" />} onClick={() => act(() => brain.approve(entry()!.id), 'Approved: it is reviewed now')}>
+        <Button size="sm" variant="primary" busy={busy()} icon={<BadgeCheck class="size-4" aria-hidden="true" />} onClick={() => act(() => brain.approve(entry()!.id, entry()!.revision), 'Approved: it is reviewed now')}>
           Approve
         </Button>
       </Show>
@@ -790,7 +799,7 @@ export function BrainEntryView() {
                     </For>
                   </ul>
                   <p class="mt-2 text-sm text-ink-2">
-                    {e().use.stopped ? 'Agents are no longer given it on tickets, until someone edits it or marks it checked.' : 'A second one stops agents being given it on tickets, until someone edits it or marks it checked.'}
+                    {e().use.stopped ? 'Agents are no longer given it on tickets, until someone edits it or marks it checked.' : `Agents are still given it on tickets. ${e().reviewed || e().space === COMPANY ? 'When two agents say so on tickets' : 'When two agents say so, or one on two tickets'}, that stops until someone edits it or marks it checked.`}
                   </p>
                 </section>
               </Show>
@@ -921,8 +930,9 @@ function ProposalCard(props: { p: BrainProposal; entry: BrainEntryDetail; me: st
         Proposed edit by {p().proposed_by} <span class="font-normal text-ink-3">· {ago(p().proposed_at, now())}</span>
       </h2>
       <p class="mt-1 text-sm text-ink-2">
-        Changes {changedList(p())}. The entry keeps its reviewed text until a reviewer decides.
-        {p().stale ? ` Written against revision ${p().base_revision}; approving applies its changed fields over the newer text.` : ''}
+        Changes {changedList(p())}. The entry keeps its text until a reviewer decides.
+        {p().stale ? ` The entry changed since: this was written against revision ${p().base_revision}. The diff below is against the text now, and approving applies the proposed fields over it.` : ''}
+        {p().reverted_from ? ` It goes back to revision ${p().reverted_from}.` : ''}
       </p>
       <Show when={p().note}>
         <p class="mt-2 text-[15px]">“{p().note}”</p>
@@ -955,8 +965,8 @@ function ProposalCard(props: { p: BrainProposal; entry: BrainEntryDetail; me: st
                 <Button size="sm" busy={props.busy} onClick={() => setRejecting(true)}>
                   Reject
                 </Button>
-                <Button size="sm" variant="primary" busy={props.busy} onClick={() => props.onAct(() => brain.approve(props.entry.id, p().id), 'Approved and applied')}>
-                  Approve edit
+                <Button size="sm" variant="primary" busy={props.busy} onClick={() => props.onAct(() => brain.approve(props.entry.id, props.entry.revision, p().id, p().stale), 'Approved and applied')}>
+                  {p().stale ? `Approve over revision ${props.entry.revision}` : 'Approve edit'}
                 </Button>
               </>
             }

@@ -683,7 +683,15 @@ function NoteItem(props: { note: Note; project: string; onChange: () => void }) 
           </span>
         </div>
         <Show when={n().body.trim()}>
+          <Show when={n().superseded_by}>
+            <p class="mb-1.5 text-sm text-ink-3">
+              Replaced by <a href={`#note-${n().superseded_by}`} class="text-accent-text hover:underline">a later lesson</a>; agents are no longer given it.
+            </p>
+          </Show>
           <MentionMarkdown text={n().body} />
+          <Show when={n().read_when}>
+            <p class="mt-1.5 text-sm text-ink-3">Read when: {n().read_when}</p>
+          </Show>
         </Show>
         <AttachmentList items={n().attachments} canHide={canHideOn(props.project)} onHidden={props.onChange} />
       </div>
@@ -1113,6 +1121,8 @@ function describeEvent(e: IssueDetail['history'][number]): string {
       return e.data?.until ? `put the question off until ${dateTime(String(e.data.until))}` : 'brought the question back';
     case 'ask_declined':
       return 'sent the question back (not theirs)';
+    case 'lesson_replaced':
+      return 'replaced an earlier lesson with a new one';
     case 'no_lesson':
       return `said it holds no lesson: ${e.new}`;
     case 'done_overridden':
@@ -1324,6 +1334,7 @@ function TransitionSheet(props: {
   const [commit, setCommit] = createSignal('');
   const [note, setNote] = createSignal('');
   const [lesson, setLesson] = createSignal('');
+  const [lessonWhen, setLessonWhen] = createSignal('');
   const [override, setOverride] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
@@ -1340,6 +1351,7 @@ function TransitionSheet(props: {
     setCommit('');
     setNote('');
     setLesson('');
+    setLessonWhen('');
     setOverride('');
     setError(null);
   };
@@ -1363,7 +1375,7 @@ function TransitionSheet(props: {
       }
       if (t === 'assigned' && handler()) body.handler = handler();
       if (note().trim()) body.note = note().trim();
-      if (asksLesson() && lesson().trim()) body.lesson = lesson().trim();
+      if (asksLesson() && lesson().trim()) body.lesson = lessonBody(lesson(), lessonWhen());
       if (done() && override().trim()) body.override_reason = override().trim();
       const d = await api.post<IssueDetail>(`/issues/${enc(props.issue.key)}/transition`, body);
       reset();
@@ -1461,7 +1473,7 @@ function TransitionSheet(props: {
           <TextArea id="t-note" value={note()} onInput={(e) => setNote(e.currentTarget.value)} placeholder="Why the change?" />
         </Field>
         <Show when={asksLesson()}>
-          <LessonField id="t-lesson" value={lesson()} onInput={setLesson} />
+          <LessonField id="t-lesson" value={lesson()} onInput={setLesson} when={lessonWhen()} onWhen={setLessonWhen} />
         </Show>
         <Show when={done() && (overrideOffered(error(), props.issue) || override())}>
           <OverrideField value={override()} onInput={setOverride} />
@@ -1483,12 +1495,20 @@ function TransitionSheet(props: {
 /** Whether the project still asks this ticket for a lesson (a bug with none recorded since it was last reopened). */
 const lessonMissing = (i: IssueDetail) => i.done.rules.some((r) => r.rule === 'lesson_recorded' && !r.ok);
 
+/** A lesson as the API takes it, or nothing when none was written. */
+const lessonBody = (text: string, when: string) => (text.trim() ? (when.trim() ? { text: text.trim(), read_when: when.trim() } : text.trim()) : undefined);
+
 /** What the work taught, asked for where it is finished; "none: why" is an answer too. */
-function LessonField(props: { id: string; value: string; onInput: (v: string) => void }) {
+function LessonField(props: { id: string; value: string; onInput: (v: string) => void; when: string; onWhen: (v: string) => void }) {
   return (
+    <>
     <Field label="Lesson" id={props.id} hint='What someone working on something similar should know. Agents get it back on related tickets. Nothing to pass on? Write "none: why".'>
       <TextArea id={props.id} value={props.value} onInput={(e) => props.onInput(e.currentTarget.value)} placeholder="Check the socket before writing: it closes on a route change" />
     </Field>
+    <Field label="Read the lesson when" id={`${props.id}-when`} hint="The symptom someone would report, in their words. Later tickets are matched on it.">
+      <Input id={`${props.id}-when`} value={props.when} onInput={(e) => props.onWhen(e.currentTarget.value)} maxLength={300} placeholder="a call goes silent when headphones are plugged in" autocomplete="off" />
+    </Field>
+    </>
   );
 }
 
@@ -1505,6 +1525,7 @@ function ReviewSheet(props: {
   const [verdict, setVerdict] = createSignal<'approve' | 'request_changes'>('approve');
   const [note, setNote] = createSignal('');
   const [lesson, setLesson] = createSignal('');
+  const [lessonWhen, setLessonWhen] = createSignal('');
   const [fixedVersion, setFixedVersion] = createSignal('');
   const [commit, setCommit] = createSignal('');
   const [override, setOverride] = createSignal('');
@@ -1515,6 +1536,7 @@ function ReviewSheet(props: {
     setOverride('');
     setNote('');
     setLesson('');
+    setLessonWhen('');
     setFixedVersion('');
     setCommit('');
     setError(null);
@@ -1532,7 +1554,7 @@ function ReviewSheet(props: {
       let d: IssueDetail;
       let what: string;
       if (props.mode === 'request') {
-        d = await api.post<IssueDetail>(`/issues/${key}/review`, { note: note().trim(), lesson: (asksLesson() && lesson().trim()) || undefined, expected_revision: props.issue.revision });
+        d = await api.post<IssueDetail>(`/issues/${key}/review`, { note: note().trim(), lesson: asksLesson() ? lessonBody(lesson(), lessonWhen()) : undefined, expected_revision: props.issue.revision });
         what = `${props.issue.key} is waiting for review`;
       } else {
         const body: Record<string, unknown> = { verdict: verdict(), note: note().trim(), expected_revision: props.issue.revision };
@@ -1540,7 +1562,7 @@ function ReviewSheet(props: {
           if (fixedVersion()) body.fixed_version = fixedVersion();
           if (commit().trim()) body.commit_sha = commit().trim();
           if (override().trim()) body.override_reason = override().trim();
-          if (asksLesson() && lesson().trim()) body.lesson = lesson().trim();
+          if (asksLesson() && lesson().trim()) body.lesson = lessonBody(lesson(), lessonWhen());
         }
         d = await api.post<IssueDetail>(`/issues/${key}/review/submit`, body);
         what = verdict() === 'approve' ? `Approved: ${props.issue.key} is resolved` : `Changes requested: ${props.issue.key} is back with ${d.handler ?? 'its handler'}`;
@@ -1633,7 +1655,7 @@ function ReviewSheet(props: {
           <TextArea id="r-note" value={note()} onInput={(e) => setNote(e.currentTarget.value)} />
         </Field>
         <Show when={asksLesson()}>
-          <LessonField id="r-lesson" value={lesson()} onInput={setLesson} />
+          <LessonField id="r-lesson" value={lesson()} onInput={setLesson} when={lessonWhen()} onWhen={setLessonWhen} />
         </Show>
         <Show when={approving() && (overrideOffered(error(), props.issue) || override())}>
           <OverrideField value={override()} onInput={setOverride} />

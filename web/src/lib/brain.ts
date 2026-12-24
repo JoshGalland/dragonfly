@@ -70,6 +70,7 @@ export interface BrainProposal {
   space: string;
   state: string;
   base_revision: number;
+  reverted_from: number | null;
   stale: boolean;
   note: string;
   proposed_by: string;
@@ -86,7 +87,7 @@ export interface BrainEntryDetail extends BrainEntry {
   body: string;
   proposals: BrainProposal[];
   /** Open "wrong" marks, newest first; editing or checking the entry clears them. */
-  wrong_marks: { by: string; at: string; reason: string; issue: string | null; revision: number; from_run: boolean }[];
+  wrong_marks: { by: string; at: string; reason: string; issue: string | null; revision: number; from_run: boolean; counts: boolean }[];
 }
 
 export interface TicketLesson {
@@ -97,6 +98,7 @@ export interface TicketLesson {
   author: string;
   created_at: string;
   private: boolean;
+  read_when: string;
   body: string;
 }
 
@@ -152,6 +154,8 @@ export interface BrainHit {
   match: { snippet: string; highlights: [number, number][] };
   at: string | null;
   ref: Record<string, unknown>;
+  /** An entry agents are no longer given on tickets: it was marked wrong. */
+  stopped?: boolean;
 }
 
 export const KIND_LABEL: Record<SearchKind, string> = {
@@ -168,12 +172,14 @@ export const spaceLabel = (space: string, name?: string) => (space === COMPANY ?
 
 export const brain = {
   overview: () => api.get<{ spaces: BrainSpace[] }>('/brain'),
-  list: (q: Record<string, string | number | boolean | undefined>) => api.get<EntryList>('/brain/entries', q),
-  get: (id: number | string) => api.get<BrainEntryDetail>(`/brain/entries/${enc(String(id))}`),
+  list: (q: Record<string, string | number | boolean | undefined>) => api.get<EntryList>('/brain/entries', { ...q, full: true }),
+  get: (id: number | string) => api.get<BrainEntryDetail>(`/brain/entries/${enc(String(id))}`, { track: false }),
   revisions: (id: number) => api.get<{ revisions: BrainRevision[] }>(`/brain/entries/${id}/revisions`),
   create: (body: Record<string, unknown>) => api.post<BrainEntry>('/brain/entries', body),
   update: (id: number, body: Record<string, unknown>) => api.patch<BrainEntry & { applied: boolean; proposal?: BrainProposal; hint?: string }>(`/brain/entries/${id}`, body),
-  approve: (id: number, proposal?: number) => api.post<BrainEntry & { approved: boolean }>(`/brain/entries/${id}/approve`, proposal ? { proposal } : {}),
+  /** Approve the text at `revision` (the one shown), or a proposal; over: the entry changed since it was proposed, and the reviewer has seen that. */
+  approve: (id: number, revision: number, proposal?: number, over = false) =>
+    api.post<BrainEntry & { approved: boolean }>(`/brain/entries/${id}/approve`, { revision, ...(proposal ? { proposal } : {}), ...(over ? { current_revision: revision } : {}) }),
   reject: (proposal: number, reason: string) => api.post<BrainEntryDetail>(`/brain/proposals/${proposal}/reject`, { reason }),
   withdraw: (proposal: number) => api.post<BrainEntryDetail>(`/brain/proposals/${proposal}/withdraw`, {}),
   proposals: (space?: string) => api.get<{ proposals: BrainProposal[] }>('/brain/proposals', { space }),

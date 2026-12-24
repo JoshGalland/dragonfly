@@ -251,6 +251,9 @@ export interface Note {
   visibility: 'public' | 'private';
   body: string;
   created_at: string;
+  /** Lessons: the symptom it is about, and the later lesson that replaced it. */
+  read_when?: string;
+  superseded_by?: number | null;
   /** Files on this note (a private note's files are as private as the note). */
   attachments?: Attachment[];
 }

@@ -49,7 +49,10 @@ export function RevisionDiffView(props: { diff: RevisionDiff }) {
             </For>
           </dl>
         </Show>
-        <Show when={props.diff.body}>{(b) => file('Text', b())}</Show>
+        {/* keyed: the diff is drawn from the value once, so another comparison must draw it again */}
+        <Show when={props.diff.body} keyed>
+          {(b) => file('Text', b)}
+        </Show>
         <For each={props.diff.files}>{(f) => file(f.path, f, f.status)}</For>
       </Show>
     </div>
@@ -336,7 +339,7 @@ export function TagField(props: { id: string; value: string; onInput: (v: string
   );
 }
 
-const ACTION: Record<KnowledgeChange['action'], string> = { created: 'added', edited: 'edited', archived: 'archived', restored: 'restored', reverted: 'reverted' };
+const ACTION: Record<KnowledgeChange['action'], string> = { created: 'added', edited: 'edited', archived: 'archived', restored: 'restored', reverted: 'reverted', checked: 'checked' };
 const TYPE_WORD: Record<ChangeType, string> = { page: 'Page', decision: 'Decision', lesson: 'Lesson', finding: 'Finding', memory: 'Memory', skill: 'Skill', brief: 'Brief' };
 
 function ChangeRow(props: { change: KnowledgeChange; showSpace: boolean; onRevert: (c: KnowledgeChange) => void; canRevert: boolean }) {
@@ -405,8 +408,10 @@ function ChangeRow(props: { change: KnowledgeChange; showSpace: boolean; onRever
 /** Every change to the space's skills, briefs, memories and entries, newest first, with filters, diffs and Revert. */
 export function Changes(props: {
   space: string;
-  filters: { by?: string; kind?: string; tag?: string; all?: string };
-  onFilter: (f: { by?: string; kind?: string; tag?: string; all?: string }) => void;
+  filters: { by?: string; kind?: string; tag?: string; for?: string; all?: string };
+  /** Member functions to filter by, as select options (the first: any). */
+  functions: { value: string; label: string }[];
+  onFilter: (f: { by?: string; kind?: string; tag?: string; for?: string; all?: string }) => void;
   canRevert: (c: KnowledgeChange) => boolean;
   setting: JSX.Element;
   onReverted: () => void;
@@ -414,20 +419,23 @@ export function Changes(props: {
   // The Company space alone is mostly quiet, so without a picked project the list starts with every space.
   const everywhere = () => (props.filters.all ?? (props.space === 'company' ? '1' : '0')) === '1';
   const q = createMemo(
-    () => ({ space: everywhere() ? undefined : props.space, agent: props.filters.by || undefined, type: props.filters.kind || undefined, tag: props.filters.tag || undefined }),
+    () => ({ space: everywhere() ? undefined : props.space, agent: props.filters.by || undefined, type: props.filters.kind || undefined, tag: props.filters.tag || undefined, audience: props.filters.for || undefined }),
     undefined,
     { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
   );
-  const [rows, setRows] = createSignal<KnowledgeChange[]>([]);
-  const [cursor, setCursor] = createSignal<string | null>(null);
   const [more, setMore] = createSignal(false);
-  const [res, { refetch }] = createResource(q, async (k) => {
-    const r = await knowledge.changes({ ...k, limit: 30 });
-    setRows(r.changes);
-    setCursor(r.next_cursor);
-    return true;
-  });
+  // The first page is the resource's own value, so an answer to older filters that comes late is dropped with it. The
+  // pages after it remember which first page they follow, and count only while that is still the one shown.
+  type Page = { changes: KnowledgeChange[]; next_cursor: string | null };
+  const [res, { refetch }] = createResource(q, (k): Promise<Page> => knowledge.changes({ ...k, limit: 30 }));
   const loaded = safe(res);
+  const [tail, setTail] = createSignal<{ after: Page; pages: Page[] } | null>(null);
+  const pages = (): Page[] => {
+    const first = loaded();
+    return first ? [first, ...(tail()?.after === first ? tail()!.pages : [])] : [];
+  };
+  const rows = () => pages().flatMap((p) => p.changes);
+  const cursor = () => pages().at(-1)?.next_cursor ?? null;
   const [tagRes] = createResource(() => (everywhere() ? '' : props.space), (s) => knowledge.tags(s || undefined));
   const tags = safe(tagRes);
   const [target, setTarget] = createSignal<{ kind: ItemKind; id: number; title: string; revision: number; current: number } | null>(null);
@@ -441,11 +449,13 @@ export function Changes(props: {
     }
   };
   const loadMore = async () => {
+    const first = loaded();
+    if (!first || res.loading) return;
+    const before = pages().slice(1);
     setMore(true);
     try {
       const r = await knowledge.changes({ ...q(), cursor: cursor()!, limit: 30 });
-      setRows([...rows(), ...r.changes]);
-      setCursor(r.next_cursor);
+      setTail({ after: first, pages: [...before, r] });
     } catch (e) {
       toast(errText(e), 'error');
     } finally {
@@ -459,7 +469,7 @@ export function Changes(props: {
     const all = props.filters.tag && !used.includes(props.filters.tag) ? [props.filters.tag, ...used] : used;
     return [{ value: '', label: 'Any tag' }, ...all.map((t) => ({ value: t, label: `#${t}` }))];
   };
-  const filtered = () => !!(props.filters.by || props.filters.kind || props.filters.tag);
+  const filtered = () => !!(props.filters.by || props.filters.kind || props.filters.tag || props.filters.for);
   return (
     <>
       <p class="max-w-2xl px-1 text-[15px] leading-relaxed text-ink-2">
@@ -480,6 +490,9 @@ export function Changes(props: {
         <SelectChip label="By" value={props.filters.by ?? ''} options={users()} onChange={(v) => props.onFilter({ by: v || undefined })} />
         <SelectChip label="Type" value={props.filters.kind ?? ''} options={types} onChange={(v) => props.onFilter({ kind: v || undefined })} />
         <SelectChip label="Tag" value={props.filters.tag ?? ''} options={tagOpts()} onChange={(v) => props.onFilter({ tag: v || undefined })} />
+        <Show when={props.functions.length > 1}>
+          <SelectChip label="For" value={props.filters.for ?? ''} options={props.functions} onChange={(v) => props.onFilter({ for: v || undefined })} />
+        </Show>
       </div>
       <Show when={loaded.error}>
         <ErrorBox error={loaded.error} />
