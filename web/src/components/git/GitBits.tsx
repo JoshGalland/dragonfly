@@ -89,6 +89,7 @@ const RULE_TEXT: Record<string, string> = {
   reviewed: 'Reviewed',
   tests_verified: 'Tests verified',
   docs_linked: 'Docs linked',
+  lesson_recorded: 'Lesson recorded',
   signoff: 'Sign-off',
 };
 export const gateRuleText = (rule: string) => (rule.startsWith('check:') ? `Check: ${rule.slice(6)}` : (RULE_TEXT[rule] ?? label(rule)));

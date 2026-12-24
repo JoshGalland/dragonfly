@@ -5,7 +5,7 @@ import { For, Match, Show, Switch, createMemo, createResource, createSignal, onC
 import { A, useNavigate, useParams, useSearchParams } from '@solidjs/router';
 import {
   Archive, ArchiveRestore, BadgeCheck, Brain as BrainIcon, ChevronLeft, ChevronRight, CircleDashed, FileText, Folder, GitCompareArrows, Handshake, NotebookPen, Lightbulb, Pencil, Plus, Scale, Search,
-  Sparkles, Telescope, X,
+  Sparkles, Telescope, TriangleAlert, X,
 } from 'lucide-solid';
 import { ApiError, api, enc, type Project, type Skill } from '../lib/api';
 import {
@@ -72,6 +72,11 @@ function EntryRow(props: { entry: BrainEntry; indent?: number; showSpace?: boole
           <span class="truncate text-[15px] font-medium">{e().title}</span>
           <Show when={!e().reviewed && e().type !== 'memory'}>
             <ReviewBadge reviewed={false} />
+          </Show>
+          <Show when={e().use?.wrong}>
+            <span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-900 dark:bg-red-400/15 dark:text-red-300">
+              <TriangleAlert class="size-3" aria-hidden="true" /> Marked wrong
+            </span>
           </Show>
           <Show when={e().open_proposals}>
             <span class="shrink-0 rounded-full bg-fill px-2 py-0.5 text-xs text-ink-2">{plural(e().open_proposals, 'proposal')}</span>
@@ -319,7 +324,7 @@ export function Brain() {
                   size="sm"
                   options={[
                     { value: 'all', label: 'Everything' },
-                    { value: 'space', label: space() === COMPANY ? 'Company space' : `${space()} only` },
+                    { value: 'space', label: space() === COMPANY ? 'Company space' : `${space()} and Company` },
                   ]}
                   value={searchAll() ? 'all' : 'space'}
                   onChange={(v) => setSearchAll(v === 'all')}
@@ -385,7 +390,7 @@ export function Brain() {
                   </Show>
                 </Show>
                 <Show when={type() === 'lesson' && list()!.ticket_lessons?.length}>
-                  <Group title="Lessons on tickets" footer="Lesson notes agents wrote on tickets. Recall hands them, and the lesson entries above, to whoever works on something similar.">
+                  <Group title="Lessons on tickets" footer="Lesson notes from tickets. Whoever works on something similar is given them, and matching entries.">
                     <For each={list()!.ticket_lessons}>
                       {(l) => (
                         <A href={`/issues/${l.issue}#note-${l.note_id}`} class="flex flex-col gap-1 px-4 py-3 transition-colors hover:bg-fill/60" data-ticket-lesson={l.note_id}>
@@ -582,6 +587,8 @@ function SpaceAgreement(props: { space: string }) {
 /** Unreviewed entries and proposed edits in the space. */
 function ReviewQueue(props: { space: string; onChange: () => void }) {
   const [entriesRes] = createResource(() => props.space, (s) => brain.list({ space: s, reviewed: false, limit: 200 }));
+  const [wrongRes] = createResource(() => props.space, (s) => brain.list({ space: s, marked_wrong: true, limit: 200 }));
+  const wrong = safe(wrongRes);
   const [propsRes] = createResource(() => props.space, (s) => brain.proposals(s));
   const entries = safe(entriesRes);
   const proposals = safe(propsRes);
@@ -595,13 +602,18 @@ function ReviewQueue(props: { space: string; onChange: () => void }) {
       </Show>
       <Show when={entries() && proposals()} fallback={<Skeleton rows={3} />}>
         <Show
-          when={entries()!.entries.length || proposals()!.proposals.length}
+          when={entries()!.entries.length || proposals()!.proposals.length || wrong()?.entries.length}
           fallback={
             <Group>
               <EmptyState icon={<BadgeCheck class="size-7" aria-hidden="true" />} title="Nothing waits for review" body="Every entry here is reviewed, and no edits are waiting." />
             </Group>
           }
         >
+          <Show when={wrong()?.entries.length}>
+            <Group title="Marked wrong by agents" footer="Fix the entry, or mark it checked if it is right.">
+              <For each={wrong()!.entries}>{(e) => <EntryRow entry={e} />}</For>
+            </Group>
+          </Show>
           <Show when={proposals()!.proposals.length}>
             <Group title="Proposed edits">
               <For each={proposals()!.proposals}>
@@ -758,6 +770,30 @@ export function BrainEntryView() {
               <Show when={e().archived}>
                 <p class="rounded-2xl bg-fill px-4 py-3 text-[15px] text-ink-2">Archived: it no longer shows in lists or search. Nothing is deleted; it can be restored.</p>
               </Show>
+              <Show when={e().wrong_marks?.length}>
+                <section class="rounded-2xl bg-red-50 p-4 ring-1 ring-red-200 dark:bg-red-400/10 dark:ring-red-400/20" data-testid="wrong-marks" aria-label="Marked wrong">
+                  <h2 class="flex items-center gap-2 text-[15px] font-semibold">
+                    <TriangleAlert class="size-4 text-red-700 dark:text-red-300" aria-hidden="true" /> Marked wrong
+                  </h2>
+                  <ul class="mt-2 flex flex-col gap-1.5 text-[15px]">
+                    <For each={e().wrong_marks}>
+                      {(m) => (
+                        <li>
+                          {m.reason || 'No reason given'}{' '}
+                          <span class="text-sm text-ink-3">
+                            {m.by}
+                            {m.from_run ? "'s run" : ''}
+                            {m.issue ? ` on ${m.issue}` : ''}, {ago(m.at, now())}
+                          </span>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                  <p class="mt-2 text-sm text-ink-2">
+                    {e().use.stopped ? 'Agents are no longer given it on tickets, until someone edits it or marks it checked.' : 'A second one stops agents being given it on tickets, until someone edits it or marks it checked.'}
+                  </p>
+                </section>
+              </Show>
               <For each={e().proposals}>
                 {(p) => <ProposalCard p={p} entry={e()} me={me()} busy={busy()} onAct={act} />}
               </For>
@@ -780,6 +816,12 @@ export function BrainEntryView() {
                       </Show>
                     </span>
                   </Meta>
+                  <Show when={e().use?.delivered || e().use?.helped}>
+                    <Meta label="Given to agents">
+                      {plural(e().use.delivered, 'time')}
+                      {e().use.helped ? `, helped ${plural(e().use.helped, 'time')}` : ''}
+                    </Meta>
+                  </Show>
                   <Show when={e().folder}>
                     <Meta label="Folder">{e().folder.replace(/\//g, ' / ')}</Meta>
                   </Show>

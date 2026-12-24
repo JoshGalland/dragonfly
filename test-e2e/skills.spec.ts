@@ -245,7 +245,7 @@ test('DF-51 skills are grouped by project, with a group for skills not tied to o
   await expect(shared).toBeVisible();
   await expect(yt).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.getByTestId('skill-filters').getByRole('combobox').selectOption('');
+  await page.getByTestId('skill-filters').getByLabel('Project').selectOption('');
   await expect(page).toHaveURL(/\/skills$/);
   await expect(yt).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/skills-groups-390.png`, animations: 'disabled', fullPage: true });

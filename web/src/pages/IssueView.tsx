@@ -1113,6 +1113,8 @@ function describeEvent(e: IssueDetail['history'][number]): string {
       return e.data?.until ? `put the question off until ${dateTime(String(e.data.until))}` : 'brought the question back';
     case 'ask_declined':
       return 'sent the question back (not theirs)';
+    case 'no_lesson':
+      return `said it holds no lesson: ${e.new}`;
     case 'done_overridden':
       return `resolved it although Definition of Done rules failed (${e.new})`;
     case 'project_updated':
@@ -1321,9 +1323,11 @@ function TransitionSheet(props: {
   const [fixedVersion, setFixedVersion] = createSignal('');
   const [commit, setCommit] = createSignal('');
   const [note, setNote] = createSignal('');
+  const [lesson, setLesson] = createSignal('');
   const [override, setOverride] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
+  const asksLesson = () => lessonMissing(props.issue) && (target() === 'review' || (done() && resolution() === 'fixed'));
   const target = () => to() ?? props.initial ?? props.issue.allowed_transitions[0] ?? null;
   const done = () => target() === 'resolved' || target() === 'closed';
 
@@ -1335,6 +1339,7 @@ function TransitionSheet(props: {
     setFixedVersion('');
     setCommit('');
     setNote('');
+    setLesson('');
     setOverride('');
     setError(null);
   };
@@ -1358,6 +1363,7 @@ function TransitionSheet(props: {
       }
       if (t === 'assigned' && handler()) body.handler = handler();
       if (note().trim()) body.note = note().trim();
+      if (asksLesson() && lesson().trim()) body.lesson = lesson().trim();
       if (done() && override().trim()) body.override_reason = override().trim();
       const d = await api.post<IssueDetail>(`/issues/${enc(props.issue.key)}/transition`, body);
       reset();
@@ -1454,6 +1460,9 @@ function TransitionSheet(props: {
         >
           <TextArea id="t-note" value={note()} onInput={(e) => setNote(e.currentTarget.value)} placeholder="Why the change?" />
         </Field>
+        <Show when={asksLesson()}>
+          <LessonField id="t-lesson" value={lesson()} onInput={setLesson} />
+        </Show>
         <Show when={done() && (overrideOffered(error(), props.issue) || override())}>
           <OverrideField value={override()} onInput={setOverride} />
         </Show>
@@ -1471,6 +1480,18 @@ function TransitionSheet(props: {
   );
 }
 
+/** Whether the project still asks this ticket for a lesson (a bug with none recorded since it was last reopened). */
+const lessonMissing = (i: IssueDetail) => i.done.rules.some((r) => r.rule === 'lesson_recorded' && !r.ok);
+
+/** What the work taught, asked for where it is finished; "none: why" is an answer too. */
+function LessonField(props: { id: string; value: string; onInput: (v: string) => void }) {
+  return (
+    <Field label="Lesson" id={props.id} hint='What someone working on something similar should know. Agents get it back on related tickets. Nothing to pass on? Write "none: why".'>
+      <TextArea id={props.id} value={props.value} onInput={(e) => props.onInput(e.currentTarget.value)} placeholder="Check the socket before writing: it closes on a route change" />
+    </Field>
+  );
+}
+
 /** Ask for a review (mode request), or decide one (mode review): approve to resolve, or request changes. */
 function ReviewSheet(props: {
   open: boolean;
@@ -1483,6 +1504,7 @@ function ReviewSheet(props: {
 }) {
   const [verdict, setVerdict] = createSignal<'approve' | 'request_changes'>('approve');
   const [note, setNote] = createSignal('');
+  const [lesson, setLesson] = createSignal('');
   const [fixedVersion, setFixedVersion] = createSignal('');
   const [commit, setCommit] = createSignal('');
   const [override, setOverride] = createSignal('');
@@ -1492,6 +1514,7 @@ function ReviewSheet(props: {
     setVerdict('approve');
     setOverride('');
     setNote('');
+    setLesson('');
     setFixedVersion('');
     setCommit('');
     setError(null);
@@ -1509,7 +1532,7 @@ function ReviewSheet(props: {
       let d: IssueDetail;
       let what: string;
       if (props.mode === 'request') {
-        d = await api.post<IssueDetail>(`/issues/${key}/review`, { note: note().trim(), expected_revision: props.issue.revision });
+        d = await api.post<IssueDetail>(`/issues/${key}/review`, { note: note().trim(), lesson: (asksLesson() && lesson().trim()) || undefined, expected_revision: props.issue.revision });
         what = `${props.issue.key} is waiting for review`;
       } else {
         const body: Record<string, unknown> = { verdict: verdict(), note: note().trim(), expected_revision: props.issue.revision };
@@ -1517,6 +1540,7 @@ function ReviewSheet(props: {
           if (fixedVersion()) body.fixed_version = fixedVersion();
           if (commit().trim()) body.commit_sha = commit().trim();
           if (override().trim()) body.override_reason = override().trim();
+          if (asksLesson() && lesson().trim()) body.lesson = lesson().trim();
         }
         d = await api.post<IssueDetail>(`/issues/${key}/review/submit`, body);
         what = verdict() === 'approve' ? `Approved: ${props.issue.key} is resolved` : `Changes requested: ${props.issue.key} is back with ${d.handler ?? 'its handler'}`;
@@ -1530,6 +1554,7 @@ function ReviewSheet(props: {
     }
   };
   const approving = () => props.mode === 'review' && verdict() === 'approve';
+  const asksLesson = () => lessonMissing(props.issue) && (props.mode === 'request' || approving());
   return (
     <Sheet
       open={props.open}
@@ -1607,6 +1632,9 @@ function ReviewSheet(props: {
         >
           <TextArea id="r-note" value={note()} onInput={(e) => setNote(e.currentTarget.value)} />
         </Field>
+        <Show when={asksLesson()}>
+          <LessonField id="r-lesson" value={lesson()} onInput={setLesson} />
+        </Show>
         <Show when={approving() && (overrideOffered(error(), props.issue) || override())}>
           <OverrideField value={override()} onInput={setOverride} />
         </Show>
@@ -1684,6 +1712,7 @@ const RULE_LABELS: Record<DoneRule, string> = {
   docs_linked: 'Docs linked',
   change_merged: 'Change merged',
   checks_passing: 'Checks passing',
+  lesson_recorded: 'Lesson recorded',
 };
 
 /** The project's Definition of Done, checked by the server against this issue: one line per rule that applies. */
@@ -1994,6 +2023,11 @@ function PastAsks(props: { asks: Ask[] }) {
                 </p>
                 <Show when={a.choice}>
                   <p class="mt-1 font-semibold">{a.choice}</p>
+                </Show>
+                <Show when={a.entry_id}>
+                  <A href={`/brain/entries/${a.entry_id}`} class="text-sm text-accent-text hover:underline">
+                    Kept as a decision in the Brain
+                  </A>
                 </Show>
                 <Show when={a.state === 'answered' ? a.answer : a.reason}>
                   {(t) => (

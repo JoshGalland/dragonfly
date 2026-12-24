@@ -804,6 +804,7 @@ const DONE_RULE_TEXT: Record<DoneRule, { label: string; hint: string }> = {
   docs_linked: { label: 'Docs linked', hint: 'At least one documentation link' },
   change_merged: { label: 'Change merged', hint: "The ticket's change is merged" },
   checks_passing: { label: 'Checks passing', hint: "Every CI check on the change's latest commit passes" },
+  lesson_recorded: { label: 'Lesson recorded (bugs)', hint: 'A bug has a lesson for the next agent, or says why there is none' },
 };
 
 /** Comma-separated text to a list. */

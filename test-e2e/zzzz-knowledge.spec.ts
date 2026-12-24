@@ -1,7 +1,8 @@
 // Self-maintained knowledge (DF-56): a manager lets agents edit directly; an agent's edit to a reviewed page shows in
 // Changes with its reason, ticket and diff; the page says what changed since it was approved; filters by tag, type and
 // author; Revert brings the reviewed text back. A skill keeps its files through a revert. Tags in use are suggested.
-// Own project, KNW, and last in order, so its entries don't change other specs' counts.
+// Knowledge flow (DF-57): resolving a bug asks what it taught; an answered decision shows as a Brain entry; a claim hands
+// an agent the entry, and two "wrong" marks show on it until it is checked. Own project, KNW, and last in order, so its entries don't change other specs' counts.
 import { test, expect, type Browser, type Page } from '@playwright/test';
 
 const TOKEN = process.env.E2E_TOKEN!;
@@ -164,6 +165,59 @@ test('Lists filter by tag and function; the form suggests tags in use; memories 
   await page.getByRole('button', { name: 'Save entry' }).click();
   await expect(page.getByRole('heading', { name: `Tagged ${run}`, level: 1 })).toBeVisible();
   await expect(page.getByText('#release')).toBeVisible();
+  expect(problems).toEqual([]);
+  await ctx.close();
+  await setup.close();
+});
+
+test('Resolving a bug asks for its lesson, an answered decision becomes an entry, and wrong marks show until it is checked', async ({ browser }) => {
+  const { admin, setup, boss, bot } = await world(browser);
+  const run = Date.now().toString(36);
+  const summary = `Quokka upload stalls ${run}`;
+  const key = (await api(admin, 'POST', '/issues', { project: 'KNW', summary }, bot)).body.issue.key as string;
+  await api(admin, 'POST', `/issues/${key}/asks`, { to: 'knw-boss', kind: 'decision', question: `Retry a stalled quokka upload ${run}?`, options: ['Retry', 'Give up'] }, bot);
+  const { ctx, page, problems } = await asPerson(browser, boss);
+  await page.goto(`/issues/${key}`);
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  const past = page.locator('[data-past-ask]');
+  await expect(past).toContainText('Retry');
+  await past.getByRole('link', { name: 'Kept as a decision in the Brain' }).click();
+  await expect(page.getByRole('heading', { name: `Retry a stalled quokka upload ${run}?`, level: 1 })).toBeVisible();
+  await expect(page.getByTestId('entry-status')).toContainText('Approved by knw-boss');
+  await expect(page.locator('.md')).toContainText('decided by knw-boss');
+  const id = Number(page.url().split('/').pop());
+
+  // Resolving the bug asks for a lesson, and keeps it as a lesson note.
+  await page.goto(`/issues/${key}`);
+  await page.getByRole('button', { name: 'Change status' }).first().click();
+  const sheet = page.locator('dialog[open]');
+  await sheet.getByRole('radio', { name: 'Resolved' }).click();
+  await sheet.getByLabel('Lesson').fill(`Uploads need a timeout (${run}).`);
+  await page.screenshot({ path: `${SHOTS}/knowledge-lesson-1440.png`, animations: 'disabled' });
+  await sheet.getByRole('button', { name: 'Move to Resolved' }).click();
+  await expect(page.locator('header').getByText('Resolved', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Definition of Done')).toContainText('Lesson recorded');
+  await expect(page.getByText(`Uploads need a timeout (${run}).`).first()).toBeVisible();
+
+  // A new ticket on the same thing: the claim hands over the decision; the agent marks it wrong, twice over two tickets.
+  for (const n of [1, 2]) {
+    const next = (await api(admin, 'POST', '/issues', { project: 'KNW', summary: `Stalled quokka upload retry ${run} ${n}` }, bot)).body.issue.key as string;
+    const claim = (await api(admin, 'POST', `/issues/${next}/claim`, {}, bot)).body;
+    expect(claim.recall.entries.map((x: any) => x.id)).toContain(id);
+    await api(admin, 'POST', `/brain/entries/${id}/mark`, { mark: 'wrong', issue: next, reason: `Retrying twice fails (${n})` }, bot);
+  }
+  await page.goto(`/brain/entries/${id}`);
+  await expect(page.getByTestId('wrong-marks')).toContainText('Retrying twice fails (2)');
+  await expect(page.getByTestId('wrong-marks')).toContainText('no longer given it');
+  await page.screenshot({ path: `${SHOTS}/knowledge-wrong-1440.png`, animations: 'disabled', fullPage: true });
+  await page.setViewportSize(PHONE);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.screenshot({ path: `${SHOTS}/knowledge-wrong-390-dark.png`, animations: 'disabled', fullPage: true });
+  await page.goto('/brain?space=KNW&section=review');
+  await expect(page.getByRole('heading', { name: 'Marked wrong by agents' })).toBeVisible();
+  await page.goto(`/brain/entries/${id}`);
+  await page.getByRole('button', { name: 'Mark checked' }).click();
+  await expect(page.getByTestId('wrong-marks')).toHaveCount(0);
   expect(problems).toEqual([]);
   await ctx.close();
   await setup.close();

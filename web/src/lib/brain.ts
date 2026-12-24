@@ -58,6 +58,8 @@ export interface BrainEntry {
   can_write: boolean;
   can_review: boolean;
   open_proposals: number;
+  /** Times handed to agents, their marks, and whether two "wrong" marks stopped it being handed out. */
+  use: { delivered: number; helped: number; wrong: number; stopped: boolean };
   body?: string;
 }
 
@@ -83,6 +85,8 @@ export interface BrainProposal {
 export interface BrainEntryDetail extends BrainEntry {
   body: string;
   proposals: BrainProposal[];
+  /** Open "wrong" marks, newest first; editing or checking the entry clears them. */
+  wrong_marks: { by: string; at: string; reason: string; issue: string | null; revision: number; from_run: boolean }[];
 }
 
 export interface TicketLesson {

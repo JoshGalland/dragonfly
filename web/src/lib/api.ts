@@ -91,7 +91,7 @@ export interface Issue {
   created_at: string;
   updated_at: string;
 }
-export const DONE_RULES = ['tests_verified', 'commit_recorded', 'reviewed', 'docs_linked', 'change_merged', 'checks_passing'] as const;
+export const DONE_RULES = ['tests_verified', 'commit_recorded', 'reviewed', 'docs_linked', 'change_merged', 'checks_passing', 'lesson_recorded'] as const;
 export type DoneRule = (typeof DONE_RULES)[number];
 export type DoneMode = 'off' | 'warn' | 'enforce';
 export interface DoneState {
@@ -139,6 +139,8 @@ export interface Ask {
   answer: string;
   choice: string | null;
   answered_by: string | null;
+  /** The decision entry the answer was saved as in the Brain. */
+  entry_id?: number | null;
   answered_at: string | null;
   note_id: number | null;
   withdrawn_by: string | null;
