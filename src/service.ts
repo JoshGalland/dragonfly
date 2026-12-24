@@ -28,6 +28,7 @@ import { RecallService, hasRecall } from './recall.js';
 import { KnowledgeService } from './knowledge.js';
 import { lessonAdvice, parseLesson } from './lessons.js';
 import { BrainService } from './brain.js';
+import { oneLine } from './text.js';
 import { compareVersions, failureSummary, insertFailure, isFailureReport, type FailureOutcome } from './failures.js';
 
 /** An Idempotency-Key bound to the request it came with. */
@@ -2261,7 +2262,7 @@ export class Service {
       );
       this.event(actor, project.id, row.id, 'signoff_requested', 'signoff', null, actor.username, { signoff_id: id, action: input.action, note: input.note });
       const who = this.signoffApprovers(project.id).filter((u) => u.id !== actor.id).map((u) => `@${u.username}`);
-      const note = input.note.trim() ? ` "${input.note.trim().replace(/\s+/g, ' ').slice(0, 280)}${input.note.trim().length > 280 ? '…' : ''}"` : '';
+      const note = input.note.trim() ? ` "${oneLine(input.note, 280)}"` : '';
       this.signoffNotice(actor, key, `Sign-off needed to ${input.action} ${key} (${st.reason}), asked by ${actor.username}.${note}${who.length ? ` ${who.join(' ')}: approve or decline it on the ticket page.` : ''}`);
       this.touchUpdated(row.id);
       return this.getIssue(actor, String(row.id));
@@ -2303,7 +2304,7 @@ export class Service {
       this.event(actor, project.id, row.id, 'signoff_decided', 'signoff', null, outcome, { signoff_id: id, verdict: input.verdict, note: input.note });
       if (requester !== actor.id) {
         const asker = (this.db.prepare('SELECT username FROM users WHERE id = ?').get(requester) as Row).username;
-        const note = input.note.trim() ? `: "${input.note.trim().replace(/\s+/g, ' ').slice(0, 280)}"` : '.';
+        const note = input.note.trim() ? `: "${oneLine(input.note, 280)}"` : '.';
         this.signoffNotice(actor, key, `@${asker} sign-off on ${key} ${outcome} by ${actor.username}${note}`);
       }
       this.touchUpdated(row.id);
@@ -2983,7 +2984,7 @@ export class Service {
       else this.touchUpdated(row.id);
       const out = this.getIssue(actor, String(row.id), { seen: o.recall !== false });
       // A fresh claim on work comes with what the project already learned about it (src/recall.ts), when there is any.
-      const recalled = renew || review || o.recall === false ? null : this.recall.forIssue(actor, String(row.id), 3);
+      const recalled = renew || review || o.recall === false ? null : this.recall.forIssue(actor, String(row.id));
       const recall = recalled && hasRecall(recalled) ? { note: recalled.note, entries: recalled.entries, tickets: recalled.tickets, lessons: recalled.lessons, index: recalled.index } : null;
       if (recalled) this.brain.recordDelivery(actor, row.id, 'claim', recalled);
       // What is known comes before the ticket's history and notes: a reader who stops early has seen it.

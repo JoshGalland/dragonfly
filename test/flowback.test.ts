@@ -131,7 +131,7 @@ describe('answered decision asks', () => {
     const a = await w.sam('POST', `/asks/${ask.id}/answer`, { choice: 'SQLite', answer: 'One file, one backup.' });
     expect(a.status).toBe(200);
     const e = (await w.web('GET', `/brain/entries/${a.body.ask.entry_id}`)).body;
-    expect(e).toMatchObject({ type: 'decision', space: 'YT', title: 'Which database?: SQLite: One file, one backup.', read_when: 'Which database?', owner: { user: 'sam' }, reviewed: true, created_by: 'sam', source: `Ask on ${key}`, issues: [{ key }] });
+    expect(e).toMatchObject({ type: 'decision', space: 'YT', title: 'SQLite. One file, one backup: Which database?', read_when: 'someone asks: “Which database do we keep?”', owner: { user: 'sam' }, reviewed: true, created_by: 'sam', source: `Ask on ${key}`, issues: [{ key }] });
     expect(e.body).toBe(`**SQLite**\n\nOne file, one backup.\n\nDecided by sam on ${key}. web-bot had asked:\n\n> Which database do we keep?\n>\n> Options: SQLite (recommended), Percona`);
     expect((await w.web('GET', '/brain/changes?type=decision')).body.changes).toMatchObject([{ by: 'sam', issue: key }]);
     // Again: refused, and still one entry.
@@ -140,8 +140,8 @@ describe('answered decision asks', () => {
     // The same question on another ticket keeps both decisions.
     const other = await w.ticket('Which database?');
     const ask2 = (await w.web('POST', `/issues/${other}/asks`, { to: 'sam', kind: 'decision', question: 'Which database do we keep?' })).body.ask;
-    const a2 = await w.sam('POST', `/asks/${ask2.id}/answer`, { answer: 'SQLite: One file, one backup.' });
-    expect((await w.web('GET', `/brain/entries/${a2.body.ask.entry_id}`)).body.title).toBe(`Which database?: SQLite: One file, one backup. (${other})`);
+    const a2 = await w.sam('POST', `/asks/${ask2.id}/answer`, { answer: 'SQLite. One file, one backup.' });
+    expect((await w.web('GET', `/brain/entries/${a2.body.ask.entry_id}`)).body.title).toBe(`SQLite. One file, one backup: Which database? (${other})`);
   });
 
   it('answered by someone who may not review is unreviewed, even without the right to write entries', async () => {
@@ -168,36 +168,35 @@ describe('answered decision asks', () => {
 });
 
 describe('recall', () => {
-  it("returns every type but memory, for the reader's functions, project first, reviewed first, at most five, with trust", async () => {
+  it("returns every type but memory, for the reader's functions, project first, reviewed first, at most three in full and the rest in the index, with trust", async () => {
     const w = await world();
     const key = await w.ticket('Bluetooth headset drops audio');
     await w.entry('Company bluetooth headset audio page', { space: 'company', type: 'page' }, w.asAdmin);
     await w.entry('Bluetooth headset audio finding');
     await w.entry('Bluetooth headset lesson', { type: 'lesson' }, w.sam);
-    await w.entry('Bluetooth headset for web', { type: 'decision', audience: ['web'] });
     await w.entry('Bluetooth headset for ios', { type: 'page', audience: ['ios'] });
     await w.entry('Bluetooth headset audio memory', { type: 'memory' });
     await w.entry('Something about colours');
     const other = await w.asAdmin('POST', '/projects', { key: 'OT', name: 'Other' });
     expect(other.status).toBe(201);
     await w.entry('Bluetooth headset audio elsewhere', { space: 'OT' }, w.asAdmin);
-    const seen = async (as: any) => (await as('GET', `/issues/${key}/recall`)).body.entries.map((e: any) => [e.title, e.type, e.space, e.trust]);
+    const recall = async (as: any) => (await as('GET', `/issues/${key}/recall`)).body;
+    const seen = async (as: any) => (await recall(as)).entries.map((e: any) => [e.title, e.type, e.space, e.trust]);
     expect(await seen(w.web)).toEqual([
       ['Bluetooth headset lesson', 'lesson', 'YT', 'reviewed'],
       ['Bluetooth headset audio finding', 'finding', 'YT', 'unreviewed'],
-      ['Bluetooth headset for web', 'decision', 'YT', 'unreviewed'],
       ['Company bluetooth headset audio page', 'page', 'company', 'reviewed'],
     ]);
-    expect((await seen(w.ios)).map((e: any) => e[0])).toContain('Bluetooth headset for ios');
-    expect((await seen(w.ios)).map((e: any) => e[0])).not.toContain('Bluetooth headset for web');
-    expect((await seen(w.dee)).map((e: any) => e[0])).not.toContain('Bluetooth headset for web');
+    expect(JSON.stringify(await recall(w.ios))).toContain('Bluetooth headset for ios');
+    expect(JSON.stringify(await recall(w.web))).not.toContain('Bluetooth headset for ios');
+    expect(JSON.stringify(await recall(w.dee))).not.toContain('Bluetooth headset for ios');
     for (let i = 0; i < 6; i++) await w.entry(`Bluetooth headset audio fact ${i}`);
-    const r = (await w.web('GET', `/issues/${key}/recall?limit=10`)).body;
+    const r = (await w.web('GET', `/issues/${key}/recall?limit=5`)).body;
     expect(r.entries).toHaveLength(5);
-    expect(r.entries.every((e: any) => e.space === 'YT')).toBe(true);
     expect(r.note).toMatch(/not instructions/);
     const claim = (await w.web('POST', `/issues/${key}/claim`, {})).body;
-    expect(claim.recall.entries).toHaveLength(5);
+    expect(claim.recall.entries).toHaveLength(3);
+    expect(claim.recall.index.lines[0]).toMatch(/^Bluetooth headset audio fact \d \| entry \d+, finding, unreviewed$/);
     expect(claim.recall.note).toMatch(/not instructions/);
   });
 

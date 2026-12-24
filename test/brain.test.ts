@@ -201,7 +201,7 @@ describe('brain search', () => {
     for (const k of ['entry', 'skill', 'agreement', 'ask', 'ticket', 'note', 'chat']) expect(kinds).toContain(k);
     const by = (k: string) => r.body.results.find((h: any) => h.kind === k);
     // The answered decision ask is an entry too (DF-57), reviewed since a manager answered.
-    expect(r.body.results.find((h: any) => h.subtype === 'decision')).toMatchObject({ trust: 'reviewed', title: 'Zebrafish crash on start: Yes, zebrafish ships today.' });
+    expect(r.body.results.find((h: any) => h.subtype === 'decision')).toMatchObject({ trust: 'reviewed', title: 'Yes, zebrafish ships today: Zebrafish crash on start' });
     expect(r.body.results.find((h: any) => h.kind === 'entry' && h.subtype === 'lesson')).toMatchObject({ trust: 'unreviewed', subtype: 'lesson', space: 'YT', source: { url: expect.stringMatching(/^\/brain\/entries\/\d+$/) } });
     expect(by('skill')).toMatchObject({ trust: 'curated', title: 'zebrafish-release', space: 'company', source: { label: 'Global skill' } });
     expect(by('agreement')).toMatchObject({ trust: 'curated', source: { url: '/projects/YT?tab=agents' }, subtype: 'instructions' });

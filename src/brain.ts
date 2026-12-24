@@ -29,10 +29,12 @@ import { tx, type DB } from './db.js';
 import { ROLES } from './enums.js';
 import { conflict, forbidden, invalid, notFound } from './errors.js';
 import { MARK_CLOSE, MARK_OPEN, ftsQuery, parseSnippet, type Snippet } from './search.js';
+import { linesOf, oneLine, quote } from './text.js';
 import { unifiedDiff, type TextDiff } from './textdiff.js';
 import type * as B from './brain-schemas.js';
 import { SEARCH_KINDS, type EntryType, type SearchKind } from './brain-schemas.js';
 import type * as S from './schemas.js';
+import type { Near } from './recall.js';
 import type { Actor, IdemKey, Service, Warning } from './service.js';
 import { cleanTags, diffRevisions, parseList, sameList, takeCost, type DiffBudget, type RevisionDiff, type RevisionSide } from './knowledge.js';
 
@@ -116,26 +118,33 @@ const SELECT = `SELECT e.*, p.key AS project_key, p.name AS project_name, cu.use
   LEFT JOIN users rv ON rv.id = e.reviewed_by LEFT JOIN users ou ON ou.id = e.owner_user_id`;
 
 const cleanFolder = (f: string | undefined) => (f ?? '').split('/').map((s) => s.trim()).filter(Boolean).join('/');
-const excerpt = (s: string, n: number) => {
-  const t = s.replace(/\s+/g, ' ').trim();
-  return t.length > n ? t.slice(0, n).trimEnd() + '…' : t;
-};
 
 /**
  * Wrong marks (DF-57), as SQL over entry e. WRONG counts the open ones, for people to see. STOPPED is whether they keep
  * recall from handing the entry out: two different users say so; or, for an unreviewed entry of a project, one user on
  * two tickets. So nobody alone can switch off what a reviewer approved, or a Company entry. A mark counts (counts = 1,
  * decided when it is made) when it names a ticket and comes from someone on the entry's project or, for a Company entry,
- * someone it was handed to. A run's marks are kept but never count: it works through ticket text unattended.
+ * someone it was handed to. A run's marks are kept but never count: it works through ticket text unattended. On what a
+ * person answered (a decision from an ask), only people's marks count, whoever that person is: agents don't overrule it.
  */
 const WRONG_FROM = `FROM brain_marks wm WHERE wm.entry_id = e.id AND wm.mark = 'wrong' AND wm.cleared_at IS NULL`;
 const WRONG = `(SELECT count(*) ${WRONG_FROM})`;
-const STOPPED = `((SELECT count(DISTINCT wm.user_id) ${WRONG_FROM} AND wm.counts = 1) >= 2
-  OR (e.reviewed = 0 AND e.project_id IS NOT NULL AND (SELECT count(DISTINCT wm.user_id || ':' || wm.issue_id) ${WRONG_FROM} AND wm.counts = 1) >= 2))`;
+const COUNTING = `${WRONG_FROM} AND wm.counts = 1
+  AND (NOT EXISTS (SELECT 1 FROM asks wa WHERE wa.entry_id = e.id) OR EXISTS (SELECT 1 FROM users wu WHERE wu.id = wm.user_id AND wu.kind = 'human'))`;
+const STOPPED = `((SELECT count(DISTINCT wm.user_id) ${COUNTING}) >= 2
+  OR (e.reviewed = 0 AND e.project_id IS NOT NULL AND (SELECT count(DISTINCT wm.user_id || ':' || wm.issue_id) ${COUNTING}) >= 2))`;
 
 /** The recall index: at most this many lines, and this much text. */
-const INDEX_MAX = 40;
-const INDEX_CHARS = 4000;
+const INDEX_MAX = 60;
+const INDEX_CHARS = 9000;
+/** What an index line calls each type, for one and for several. */
+const KIND_WORD: Record<string, [string, string]> = {
+  page: ['page', 'pages'], decision: ['decision', 'decisions'], lesson: ['lesson', 'lessons'], finding: ['finding', 'findings'], note: ['ticket lesson', 'ticket lessons'],
+};
+
+/** The title of a decision from an ask: at most this long, of which the answer takes what it needs up to DECISION_SAID. */
+const DECISION_TITLE = 180;
+const DECISION_SAID = 130;
 
 /** What check_in gives back of an agent's own memories: this many, this much text each, and this much in all. */
 export const MEMORIES_MAX = 20;
@@ -393,7 +402,7 @@ export class BrainService {
     };
     if (sp) Object.assign(out, { can_write: this.canWrite(actor, sp.id, roles), can_review: this.canReview(actor, sp.id, roles), knowledge_edits: this.svc.knowledge.mode(sp.id) });
     // Lessons also live as ticket notes of kind lesson (0.21.0): list them beside the lesson entries.
-    if (q.type?.length === 1 && q.type[0] === 'lesson' && !q.issue && (!sp || sp.id !== null)) out.ticket_lessons = this.ticketLessons(actor, sp?.id ?? null, full ? 100 : 50).map((l) => (full ? l : { note_id: l.note_id, issue: l.issue, read_when: l.read_when, text: excerpt(l.body, 160) }));
+    if (q.type?.length === 1 && q.type[0] === 'lesson' && !q.issue && (!sp || sp.id !== null)) out.ticket_lessons = this.ticketLessons(actor, sp?.id ?? null, full ? 100 : 50).map((l) => (full ? l : { note_id: l.note_id, issue: l.issue, read_when: l.read_when, text: oneLine(l.body, 160) }));
     return out;
   }
 
@@ -1141,7 +1150,7 @@ export class BrainService {
         .all(MARK_OPEN, MARK_CLOSE, MARK_OPEN, MARK_CLOSE, fts, pj, per) as Row[];
       lists.push(
         rows.map((r) => ({
-          kind: 'ask' as const, subtype: r.kind, title: excerpt(r.question, 140), space: r.key, trust: 'record' as const,
+          kind: 'ask' as const, subtype: r.kind, title: oneLine(r.question, 140), space: r.key, trust: 'record' as const,
           source: { label: `Ask on ${r.key}-${r.number} (${r.state})`, url: `/issues/${r.key}-${r.number}` }, match: snip(best(r.an, r.qn)), at: r.answered_at ?? r.asked_at,
           ref: { ask: r.id, issue: `${r.key}-${r.number}`, state: r.state },
         })),
@@ -1210,36 +1219,41 @@ export class BrainService {
    * An answered decision ask as a decision entry in the ticket's project, linked to the ticket; reviewed when whoever
    * answered may review there. The server saves it on their behalf, so it needs no role beyond being allowed to answer.
    *
-   * What was decided comes first, so every excerpt carries it. The question is an agent's text inside an entry that will
-   * count as a person's word: it is quoted, so its Markdown can't pass for part of the decision, and the title comes from
-   * the ticket and the answer, never from the question.
+   * What was decided comes first, in the title and in the body, so nothing that cuts either can cut it off. The question
+   * and the ticket's summary are an agent's text inside an entry that will count as a person's word: the summary is taken
+   * as it was when the question was asked, the question is quoted, and read_when says that someone asks it.
    */
   saveDecision(actor: Actor, a: Row): number {
     const key = `${a.project_key}-${a.number}`;
-    const t = this.db.prepare('SELECT i.summary, c.name AS category FROM issues i LEFT JOIN categories c ON c.id = i.category_id WHERE i.id = ?').get(a.issue_id) as Row;
     const tags = (this.db.prepare('SELECT tg.name FROM issue_tags it JOIN tags tg ON tg.id = it.tag_id WHERE it.issue_id = ?').all(a.issue_id) as Row[]).map((x) => x.name as string);
-    const cut = (s: string, n: number) => excerpt(s, n - 1);
-    const said = [a.choice, a.answer].filter(Boolean).join(': ') || 'answered';
+    const summary = this.summaryWhenAsked(a);
+    const end = (s: string) => oneLine(s).replace(/[\s.:]+$/, '');
+    const said = oneLine([a.choice, a.answer].filter(Boolean).map((x: string) => end(x)).join('. '), DECISION_SAID) || 'Answered';
     const taken = (x: string) => !!this.db.prepare("SELECT 1 FROM brain_entries WHERE project_id = ? AND type = 'decision' AND title = ? COLLATE NOCASE AND archived_at IS NULL").get(a.project_id, x);
-    const base = `${cut(t.summary, 100)}: ${cut(said, 70)}`;
     // The same answer on the same summary is still another decision: tell them apart by ticket, then by ask.
-    let title = base;
-    if (taken(title)) title = `${base} (${key})`;
-    if (taken(title)) title = `${cut(base, 160)} (${key}, ask ${a.id})`;
-    const options = parseList<string>(a.options).map((o) => cut(o, 120));
-    const quoted = String(a.question).trim().split(/\r?\n/).map((l) => `> ${l}`.trimEnd()).join('\n');
+    const titled = (which: string) => `${said}: ${oneLine(summary, DECISION_TITLE - said.length - 2 - which.length)}${which}`;
+    const title = ['', ` (${key})`, ` (${key}, ask ${a.id})`].map(titled).find((x) => !taken(x)) ?? titled(` (${key}, ask ${a.id})`);
+    const options = parseList<string>(a.options).map((o) => oneLine(o, 120));
+    const quoted = quote(String(a.question).trim());
     const body = [
-      a.choice ? `**${cut(a.choice, 120)}**` : '',
+      a.choice ? `**${oneLine(a.choice, 120)}**` : '',
       a.answer,
       `Decided by ${actor.username} on ${key}. ${a.by_name} had asked:`,
       quoted + (options.length ? `\n>\n> Options: ${options.map((o) => (o === a.recommended ? `${o} (recommended)` : o)).join(', ')}` : ''),
     ].filter(Boolean).join('\n\n');
     return this.insert(actor, a.project_id, {
-      type: 'decision', title, folder: '', body, read_when: cut([t.summary, t.category ? `(${t.category})` : ''].filter(Boolean).join(' '), 300), source: `Ask on ${key}`,
+      type: 'decision', title, folder: '', body, read_when: `someone asks: “${oneLine(String(a.question).replace(/[“”]/g, '"'), 100)}”`, source: `Ask on ${key}`,
       // The ticket's own tags; not the ones that route it to someone (owner-sam, needs-hands), which say nothing of the subject.
       tags: cleanTags(tags.filter((x) => !/^(owner|needs)-/i.test(x) && x.length <= 50)).slice(0, 20),
       audience: [], issues: [a.issue_id], owner_user_id: actor.id, owner_function: null, reviewed: this.canReview(actor, a.project_id), note: 'Answered on the ticket', issue_id: a.issue_id,
     });
+  }
+
+  /** The ticket's summary when the question was put: a later change to it must not change what the person's answer is about. */
+  private summaryWhenAsked(a: Row): string {
+    const asked = this.db.prepare("SELECT id FROM events WHERE issue_id = ? AND type = 'ask_created' AND json_extract(data, '$.ask_id') = ?").get(a.issue_id, a.id) as Row | undefined;
+    const changed = asked && (this.db.prepare("SELECT old_value FROM events WHERE issue_id = ? AND id > ? AND type = 'updated' AND field = 'summary' ORDER BY id LIMIT 1").get(a.issue_id, asked.id) as Row | undefined);
+    return (changed?.old_value ?? a.summary) as string;
   }
 
   // ---- deliveries and marks ----------------------------------------------------------------------------------------
@@ -1367,45 +1381,62 @@ export class BrainService {
 
   /**
    * The index that goes with recall (DF-57): one line per entry and ticket lesson the reader could be handed here, apart
-   * from the ones already matched. Matching compares words; the reader understands meaning, and picks what fits. The near
-   * misses first, then reviewed ones, then the newest; capped, with how many more there are and how to list them.
+   * from the ones already matched. Matching compares words; the reader understands meaning, and picks what fits, so each
+   * line starts with when to read it. The near misses first, best first; then reviewed ones, then the newest; capped,
+   * with how many of which kind are left out and how to list them.
    */
-  recallIndex(actor: Actor, project: { id: number; key: string }, functions: string[], seePrivate: boolean, shown: { entries: Set<number>; notes: Set<number>; issueId: number | null; near: { id: number; note: boolean }[] }) {
+  recallIndex(actor: Actor, project: { id: number; key: string }, functions: string[], seePrivate: boolean, shown: { entries: number[]; notes: number[]; issueId: number | null; near: Near[] }) {
     const entryFrom = `FROM brain_entries e WHERE e.type <> 'memory' AND e.archived_at IS NULL AND (e.project_id = ? OR e.project_id IS NULL)
         AND (e.audience = '[]' OR EXISTS (SELECT 1 FROM json_each(e.audience) a JOIN json_each(?) f ON f.value = a.value)) AND NOT ${STOPPED}
         AND e.id NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`;
-    const entryArgs = [project.id, JSON.stringify(functions), JSON.stringify([...shown.entries])];
+    const entryArgs = [project.id, JSON.stringify(functions), JSON.stringify(shown.entries)];
     const noteFrom = `FROM notes n JOIN issues i ON i.id = n.issue_id WHERE n.kind = 'lesson' AND n.superseded_by IS NULL AND i.project_id = ? AND i.id <> ? AND trim(n.body) <> ''
         AND (n.visibility = 'public' OR ? OR n.author_id = ?) AND n.id NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`;
-    const noteArgs = [project.id, shown.issueId ?? 0, seePrivate ? 1 : 0, actor.id, JSON.stringify([...shown.notes])];
-    const count = (sql: string, args: any[]) => (this.db.prepare(`SELECT count(*) AS n ${sql}`).get(...args) as Row).n as number;
-    const near = (note: boolean) => JSON.stringify(shown.near.filter((x) => x.note === note).map((x) => x.id));
-    const total = count(entryFrom, entryArgs) + count(noteFrom, noteArgs);
+    const noteArgs = [project.id, shown.issueId ?? 0, seePrivate ? 1 : 0, actor.id, JSON.stringify(shown.notes)];
+    const near = (kind: 'entry' | 'note') => JSON.stringify(shown.near.flatMap((x) => (x.kind === kind ? [x.id] : [])));
     const rows = this.db
       .prepare(
         `SELECT * FROM (SELECT 'entry' AS k, e.id, e.type, e.title AS text, e.read_when, e.reviewed, e.project_id IS NULL AS company, NULL AS number, e.updated_at AS at, e.id IN (SELECT CAST(value AS INTEGER) FROM json_each(?)) AS near ${entryFrom} ORDER BY near DESC, e.reviewed DESC, e.updated_at DESC, e.id DESC LIMIT ${INDEX_MAX})
-         UNION ALL SELECT * FROM (SELECT 'note', n.id, 'lesson', n.body, n.read_when, 0, 0, i.number, n.created_at, n.id IN (SELECT CAST(value AS INTEGER) FROM json_each(?)) AS near ${noteFrom} ORDER BY near DESC, n.id DESC LIMIT ${INDEX_MAX})
-         ORDER BY near DESC, reviewed DESC, at DESC, k, id DESC LIMIT ${INDEX_MAX}`,
+         UNION ALL SELECT * FROM (SELECT 'note', n.id, 'note', n.body, n.read_when, 0, 0, i.number, n.created_at, n.id IN (SELECT CAST(value AS INTEGER) FROM json_each(?)) AS near ${noteFrom} ORDER BY near DESC, n.id DESC LIMIT ${INDEX_MAX})
+         ORDER BY near DESC, reviewed DESC, at DESC, k, id DESC`,
       )
-      .all(near(false), ...entryArgs, near(true), ...noteArgs) as Row[];
+      .all(near('entry'), ...entryArgs, near('note'), ...noteArgs) as Row[];
+    // Its own bars would pass for ours, and so for another key or another trust.
+    const plain = (s: string, n: number) => oneLine(s.replace(/\|/g, '/'), n);
+    /** When to read it, then what it says, then what to open: "entry 8" for the Brain, "ticket YT-8" for a ticket. */
+    const line = (r: Row) =>
+      [
+        r.read_when ? `read when: ${plain(r.read_when, 120)}` : '',
+        // A decision's title starts with what was decided, and is kept whole.
+        plain(r.text, r.type === 'decision' ? DECISION_TITLE : r.read_when ? 80 : 120),
+        r.k === 'entry' ? `entry ${r.id}, ${r.type}${r.company ? ', Company' : ''}, ${r.reviewed ? 'reviewed' : 'unreviewed'}` : `ticket ${project.key}-${r.number}, lesson`,
+      ].filter(Boolean).join(' | ');
+    const first = shown.near.flatMap((x): { type: string | null; text: string }[] => {
+      if (x.kind === 'ticket') return [{ type: null, text: `${plain(x.summary, 120)} | ticket ${x.key}, fixed` }];
+      const r = rows.find((y) => y.k === x.kind && y.id === x.id);
+      return r ? [{ type: r.type as string, text: line(r) }] : [];
+    });
     const lines: string[] = [];
-    let left = INDEX_CHARS;
-    for (const r of rows) {
-      const about = r.read_when ? ` | read when: ${excerpt(r.read_when, 140)}` : '';
-      const line =
-        r.k === 'entry'
-          ? `entry ${r.id} (${r.type}${r.company ? ', Company' : ''}${r.reviewed ? ', reviewed' : ''}): ${excerpt(r.text, 110)}${about}`
-          : `${project.key}-${r.number} (lesson, note ${r.id}): ${excerpt(r.text, r.read_when ? 70 : 140)}${about}`;
-      if (line.length + 1 > left) break;
-      left -= line.length + 1;
-      lines.push(line);
+    const left = new Map<string, number>();
+    for (const r of this.db.prepare(`SELECT e.type, count(*) AS n ${entryFrom} GROUP BY e.type UNION ALL SELECT 'note', count(*) ${noteFrom}`).all(...entryArgs, ...noteArgs) as Row[]) left.set(r.type, r.n);
+    let room = INDEX_CHARS;
+    for (const l of [...first, ...rows.filter((r) => !r.near).map((r) => ({ type: r.type as string, text: line(r) }))]) {
+      if (lines.length === INDEX_MAX || l.text.length + 1 > room) break;
+      room -= l.text.length + 1;
+      lines.push(l.text);
+      if (l.type) left.set(l.type, left.get(l.type)! - 1);
     }
-    const more = total - lines.length;
+    const kinds = [...left].filter(([, n]) => n > 0);
+    const more = kinds.reduce((a, [, n]) => a + n, 0);
     return {
-      how: 'Everything else known here, one line each. Read the lines and open what fits your ticket: brain_get for an entry, get_issue for a ticket.',
+      how: 'Everything else known here, one line each, nearest first. Read them all and open what fits your ticket: brain_get for an entry, get_issue for a ticket.',
       lines,
       more,
-      ...(more ? { rest: `${more} more: brain_list with space "${project.key}" or "company" (type lesson also lists lesson notes), or brain_search.` } : {}),
+      ...(more
+        ? {
+            rest: `${more} more left out: ${kinds.map(([k, n]) => `${n} ${KIND_WORD[k]![n === 1 ? 0 : 1]}`).join(', ')}. List them with brain_list, space "${project.key}" or "company" (type lesson also lists ticket lessons), or search with brain_search.`,
+          }
+        : {}),
     };
   }
 }

@@ -49,8 +49,9 @@ describe('recall', () => {
     expect(r.body.tickets[0].fix_note.body).toMatch(/ambient audio session/);
     expect(r.body.tickets[0].lessons).toHaveLength(1);
     expect(r.body.tickets[0].lessons[0].body).toMatch(/must not use the playback audio session/);
-    // A lesson on an open ticket comes back too, once, under lessons.
-    expect(r.body.lessons.map((l: any) => l.body)).toEqual([expect.stringMatching(/Notification permission on Android 13\+/)]);
+    // A lesson on an open ticket comes back too, once: here in the index.
+    expect(r.body.lessons).toEqual([]); // it shares two words of six: the index, near the top
+    expect(r.body.index.lines.filter((l: string) => l.startsWith('Notification permission on Android 13+'))).toHaveLength(1);
   });
 
   it('answers for free text, and returns nothing for words the project never used', async () => {

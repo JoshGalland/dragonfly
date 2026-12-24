@@ -91,7 +91,7 @@ async function measure(filler: number) {
     const id = at.entry ? `e${at.entry}` : at.ticket!;
     const hits = [...new Set(found(r))];
     const hit = hits.includes(id);
-    const line = (r?.index.lines ?? []).some((l: string) => (at.entry ? l.startsWith(`entry ${at.entry} `) : l.startsWith(`${at.ticket} `)));
+    const line = (r?.index.lines ?? []).some((l: string) => l.includes(at.entry ? ` | entry ${at.entry}, ` : ` | ticket ${at.ticket}, `));
     if (hit) matched++;
     if (hit || line) either++;
     if (!hit) missed.push(summary);
@@ -107,17 +107,15 @@ async function measure(filler: number) {
 
 describe('recall on reworded tickets', () => {
   // Whether the reader then picks the right line from the index is not measured here: that takes an agent.
-  it('a small store: matching finds some, the index holds the rest', async () => {
-    const m = await measure(0); // measured: 6 matched, 28 of 28 with the index, 9 other matches, 5 on controls
-    expect(m.matched).toBeGreaterThanOrEqual(5);
+  it('a small store: little comes in full and little of that is beside the point; the index holds every right one', async () => {
+    const m = await measure(0); // measured: 1 matched in full, 28 of 28 with the index, 1 other match, 1 on controls
     expect(m.either).toBe(REWORDED.length);
-    expect(m.other).toBeLessThanOrEqual(12);
-    expect(m.onControls).toBeLessThanOrEqual(7);
+    expect(m.other).toBeLessThanOrEqual(3);
+    expect(m.onControls).toBeLessThanOrEqual(2);
   });
   it('a store with more lessons than the index can list', async () => {
-    const m = await measure(80); // measured: 6 matched, 10 of 28 with the index: older lessons fall off its end unless a word is shared
-    expect(m.matched).toBeGreaterThanOrEqual(5);
+    const m = await measure(80); // measured: 1 matched in full, 10 of 28 with the index: older lessons fall off its end unless a word is shared
     expect(m.either).toBeGreaterThanOrEqual(9);
-    expect(m.other).toBeLessThanOrEqual(20);
+    expect(m.other).toBeLessThanOrEqual(3);
   });
 });
