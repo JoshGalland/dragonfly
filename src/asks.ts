@@ -341,6 +341,11 @@ export class AskService {
     });
   }
 
+  /** Tell someone in a ticket's thread what was done to something of theirs; reason is somebody's text, so it mentions nobody. */
+  tell(actor: Actor, key: string, to: string, what: string, reason: string) {
+    this.notice(actor, key, `@${to} ${actor.username} ${what}${reason.trim() ? `: ${said(reason)}` : '.'}`);
+  }
+
   private person(name: string, project: Row, key: string): Row {
     const u = this.db.prepare('SELECT * FROM users WHERE username = ? AND disabled = 0').get(name) as Row | undefined;
     if (!u) throw invalid('to', `No user '${name}'`, 'Pass the username of a person in the project; get_project lists its members.');

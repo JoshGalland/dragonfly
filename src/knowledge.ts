@@ -18,6 +18,7 @@ import { forbidden, invalid } from './errors.js';
 import type * as B from './brain-schemas.js';
 import { unifiedDiff, type TextDiff } from './textdiff.js';
 import type { Actor, Service, Warning } from './service.js';
+import { oneLine } from './text.js';
 
 type Row = Record<string, any>;
 type In<T extends z.ZodTypeAny> = z.output<T>;
@@ -145,6 +146,8 @@ export function similarTags(tag: string, inUse: Iterable<string>): string[] {
 // ---------------------------------------------------------------- the service
 
 const COMPANY_KEY = 'company_knowledge_edits';
+
+export type ChangeAction = 'created' | 'edited' | 'archived' | 'restored' | 'reverted' | 'checked' | 'replaced';
 
 export class KnowledgeService {
   constructor(
@@ -280,7 +283,7 @@ export class KnowledgeService {
 
   /**
    * GET /brain/changes: every change to the skills, briefs, memories and entries the actor can read, newest first. One
-   * row per revision, read from brain_revisions and skill_revisions.
+   * row per revision, read from brain_revisions and skill_revisions; and one per lesson note replaced or brought back.
    */
   changes(actor: Actor, q: In<typeof B.ChangesQuery>) {
     this.svc.need(actor, 'read');
@@ -290,7 +293,7 @@ export class KnowledgeService {
     const company = !sp || sp.id === null ? 1 : 0;
     const user = q.agent ? (q.agent === 'me' ? actor.id : (this.svc.userByName(q.agent).id as number)) : null;
     const issue = q.issue ? this.svc.issueRef(actor, q.issue).id : null;
-    const cur = q.cursor ? /^([0-9TZ:.-]+)~(entry|skill)~(\d+)$/.exec(q.cursor) : null;
+    const cur = q.cursor ? /^([0-9TZ:.-]+)~(entry|lesson|skill)~(\d+)$/.exec(q.cursor) : null;
     if (q.cursor && !cur) throw invalid('cursor', 'Not a cursor from this list', 'Pass next_cursor from the previous page, or leave it out to start at the newest.');
 
     /** One half of the union: its conditions, with their arguments. */
@@ -322,7 +325,22 @@ export class KnowledgeService {
     };
     const skillHalf = { ...half('skill') };
     skillHalf.sql = skillHalf.sql.replace('x.owner_user_id', 'NULL AS owner_user_id');
-    const halves = [half('entry'), skillHalf];
+    // Lessons on tickets have no revisions: a later one replaces an earlier one, which can be brought back.
+    const lessonHalf = () => {
+      const dev = JSON.stringify([...roles].filter(([, r]) => r >= ROLES.developer).map(([id]) => id));
+      const where = ['i.project_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))', "(x.visibility = 'public' OR x.author_id = ? OR i.project_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?)))"];
+      const args: any[] = [ids, actor.id, dev];
+      if (user !== null) where.push('v.changed_by = ?'), args.push(user);
+      if (issue !== null) where.push('x.issue_id = ?'), args.push(issue);
+      if (cur) where.push(`(v.changed_at, 'lesson', v.id) < (?, ?, CAST(? AS INTEGER))`), args.push(cur[1], cur[2], Number(cur[3]));
+      return {
+        sql: `SELECT 'lesson' AS kind, v.id AS rid, v.note_id AS item, 'lesson' AS type, x.body AS title, NULL AS reviewed, 0 AS checked, v.other_id AS revision, x.superseded_by AS current_revision, i.project_id,
+            '[]' AS tags, '[]' AS audience, NULL AS owner_user_id, NULL AS archived_at, v.action AS archived, v.reason AS note, x.issue_id, NULL AS reverted_from, v.changed_by AS edited_by, v.changed_at AS edited_at,
+            NULL AS proposal_id, NULL AS proposed_by FROM lesson_changes v JOIN notes x ON x.id = v.note_id JOIN issues i ON i.id = x.issue_id WHERE ${where.join(' AND ')}`,
+        args,
+      };
+    };
+    const halves = [half('entry'), skillHalf, ...(!q.tag && (!q.type?.length || q.type.includes('lesson')) ? [lessonHalf()] : [])];
     const rows = this.db
       .prepare(`${halves.map((h) => h.sql).join(' UNION ALL ')} ORDER BY edited_at DESC, kind DESC, rid DESC LIMIT ?`)
       .all(...halves.flatMap((h) => h.args), q.limit + 1) as Row[];
@@ -335,6 +353,7 @@ export class KnowledgeService {
     const last = page[page.length - 1];
     return {
       changes: page.map((r) => {
+        if (r.kind === 'lesson') return this.lessonChange(r, keys, projects, names, q.diff ? budget : null);
         const diff = (text: boolean) =>
           r.kind === 'entry' ? this.svc.brain.revisionDiff(actor, r.item, r.revision - 1, r.revision, text) : this.svc.skills.revisionDiff(r.item, r.revision - 1, r.revision, text);
         const fits = !!q.diff && (r.kind === 'entry' ? this.svc.brain.revisionCost(actor, r.item, r.revision, budget) : this.svc.skills.revisionCost(r.item, r.revision, budget));
@@ -342,7 +361,7 @@ export class KnowledgeService {
         const was = d.fields.archived;
         const editor = names.get(r.edited_by);
         return {
-          kind: r.kind as 'entry' | 'skill',
+          kind: r.kind as 'entry' | 'skill' | 'lesson',
           /** Entry type, or skill or brief. */
           type: r.type as B.ChangeType,
           id: r.item as number,
@@ -351,7 +370,7 @@ export class KnowledgeService {
           url: r.kind === 'entry' ? `/brain/entries/${r.item}` : `/skills/${r.item}`,
           revision: r.revision as number,
           current: r.revision === r.current_revision,
-          action: (r.reverted_from ? 'reverted' : r.checked ? 'checked' : r.revision === 1 ? 'created' : was ? (was.to ? 'archived' : 'restored') : 'edited') as 'created' | 'edited' | 'archived' | 'restored' | 'reverted' | 'checked',
+          action: (r.reverted_from ? 'reverted' : r.checked ? 'checked' : r.revision === 1 ? 'created' : was ? (was.to ? 'archived' : 'restored') : 'edited') as ChangeAction,
           reverted_from: (r.reverted_from ?? null) as number | null,
           by: (editor?.username ?? '?') as string,
           by_kind: (editor?.kind ?? 'agent') as 'human' | 'agent',
@@ -368,6 +387,29 @@ export class KnowledgeService {
         };
       }),
       next_cursor: rows.length > page.length && last ? `${last.edited_at}~${last.kind}~${last.rid}` : null,
+    };
+  }
+
+  /** One row of changes() for a lesson note: replaced by another on its ticket (note.by), or brought back in place of it. */
+  private lessonChange(r: Row, keys: Map<number, string>, projects: Map<number, string>, names: Map<number, Row>, budget: DiffBudget | null) {
+    const side = (id: number): RevisionSide => {
+      const n = this.db.prepare('SELECT body, read_when FROM notes WHERE id = ?').get(id) as Row;
+      return { fields: { read_when: n.read_when }, body: n.body };
+    };
+    const replaced = r.archived === 'replaced';
+    const [was, is] = replaced ? [r.item, r.revision] : [r.revision, r.item];
+    const [from, to] = [side(was), side(is)];
+    const fits = !!budget && takeCost(from, to, budget);
+    const d = diffRevisions(from, to, fits);
+    const by = names.get(r.edited_by);
+    const key = keys.get(r.issue_id) ?? null;
+    return {
+      kind: 'lesson' as const, type: 'lesson' as B.ChangeType, id: r.item as number, title: oneLine(r.title, 100), space: projects.get(r.project_id)!, url: `/issues/${key}#note-${r.item}`,
+      revision: 1, current: replaced && r.current_revision === r.revision, action: r.archived as ChangeAction, reverted_from: null as number | null,
+      /** The other lesson note: what replaced this one, or what this one was brought back in place of. */
+      note: { by: r.revision as number },
+      by: (by?.username ?? '?') as string, by_kind: (by?.kind ?? 'agent') as 'human' | 'agent', at: r.edited_at as string, reason: r.note as string, issue: key,
+      proposal: null, reviewed: null, tags: [] as string[], audience: [] as string[], changed: d.changed, ...(budget ? (fits ? { diff: d } : { diff_omitted: true as const }) : {}),
     };
   }
 

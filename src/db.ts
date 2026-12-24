@@ -1309,7 +1309,7 @@ const MIGRATIONS: string[] = [
   // Brain entry or lesson note. Marks: an agent's word on an entry it was given, helped or wrong; counts says whether it
   // may stop the entry (src/brain.ts); editing, approving or checking the entry clears its open wrong marks. A lesson note
   // has a read_when line (matched on, so note_fts is made again with it) and can be superseded by a later one on its
-  // ticket. asks.answer_seen_at: when the asker read the answer; asks whose notice they had read count as seen.
+  // ticket: lesson_changes logs each replacement, and each time one was taken back. asks.answer_seen_at: when the asker read the answer; asks whose notice they had read count as seen.
   `
   UPDATE projects SET done_rules = json_set(done_rules, '$.lesson_recorded', json('{}')) WHERE done_mode <> 'enforce' AND json_valid(done_rules);
   CREATE TABLE no_lessons (
@@ -1329,6 +1329,15 @@ const MIGRATIONS: string[] = [
     WHERE t.issue_id = asks.issue_id AND m.author_id = asks.answered_by AND m.created_at >= asks.answered_at AND m.id > COALESCE(mem.last_read_id, 0));
   ALTER TABLE notes ADD COLUMN read_when TEXT NOT NULL DEFAULT '';
   ALTER TABLE notes ADD COLUMN superseded_by INTEGER REFERENCES notes(id);
+  CREATE TABLE lesson_changes (
+    id INTEGER PRIMARY KEY,
+    note_id INTEGER NOT NULL REFERENCES notes(id),
+    other_id INTEGER NOT NULL REFERENCES notes(id),
+    action TEXT NOT NULL CHECK (action IN ('replaced','restored')),
+    reason TEXT NOT NULL DEFAULT '',
+    changed_by INTEGER NOT NULL REFERENCES users(id),
+    changed_at TEXT NOT NULL
+  );
   DROP TRIGGER note_fts_ai;
   DROP TRIGGER note_fts_au;
   DROP TRIGGER note_fts_ad;

@@ -24,7 +24,8 @@ export interface Comparison extends RevisionDiff {
   to: { revision: number; edited_by: string; edited_at: string; reason: string };
 }
 export interface KnowledgeChange {
-  kind: ItemKind;
+  /** lesson: a lesson note on a ticket, replaced by another or brought back. */
+  kind: ItemKind | 'lesson';
   type: ChangeType;
   id: number;
   title: string;
@@ -32,7 +33,9 @@ export interface KnowledgeChange {
   url: string;
   revision: number;
   current: boolean;
-  action: 'created' | 'edited' | 'archived' | 'restored' | 'reverted' | 'checked';
+  action: 'created' | 'edited' | 'archived' | 'restored' | 'reverted' | 'checked' | 'replaced';
+  /** kind lesson: the note that replaced it, or that it was brought back in place of. */
+  note?: { by: number };
   reverted_from: number | null;
   by: string;
   by_kind: 'human' | 'agent';
@@ -58,6 +61,9 @@ export const knowledge = {
   compare: (kind: ItemKind, id: number, from: number, to: number) => api.get<Comparison>(`${base(kind, id)}/compare`, { from, to }),
   revert: (kind: ItemKind, id: number, revision: number, reason: string, expected: number) =>
     api.post<{ revision: number; applied?: boolean }>(`${base(kind, id)}/revert`, { revision, reason: reason || undefined, expected_revision: expected }),
+  restoreLesson: (id: number, reason: string) => api.post<{ note_id: number; issue: string }>(`/brain/lessons/${id}/restore`, { reason: reason || undefined }),
+  /** A ticket's lesson notes, to show one beside the one that replaced it. */
+  lessonsOn: async (issue: string) => (await api.get<{ notes: { id: number; author: string; body: string; read_when?: string }[] }>(`/issues/${enc(issue)}`)).notes,
   changes: (q: Record<string, string | number | undefined>) => api.get<{ changes: KnowledgeChange[]; next_cursor: string | null }>('/brain/changes', q),
   tags: (space?: string) => api.get<{ tags: TagUse[]; total: number }>('/brain/tags', { space }),
   setEdits: (space: string, value: KnowledgeEdits) =>

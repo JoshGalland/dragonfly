@@ -77,7 +77,7 @@ ${PROPOSALS_USAGE}
   dfly approve YT-12 [--note ..] [--lesson ..] [--resolution fixed] [--commit SHA] [--version 0.3.2] [--override "why, if rules fail"]
   dfly request-changes YT-12 --note "what must change"
   dfly claim YT-12 [--ttl 1800] | dfly release YT-12 [--note "handoff"]
-  dfly note YT-12 "text" [--kind analysis|fix|handoff|comment|lesson [--read-when ..] [--replaces NOTE]] [--private] [--file F]...
+  dfly note YT-12 "text" [--kind analysis|fix|handoff|comment|lesson [--read-when ..] [--replaces NOTE --reason ..]] [--private] [--file F]...
   dfly transition YT-12 confirmed [--note ..]
   dfly resolve YT-12 [--resolution fixed] [--commit SHA] [--version 0.3.2] [--note ..] [--lesson ".." | --lesson "none: why"]
               [--helped 12,13] [--wrong 14="why"]... [--override "why"]
@@ -116,7 +116,7 @@ ${PROPOSALS_USAGE}
               [--function web] [--issue YT-12] [--diff] [--limit 30] [--cursor C]
               every change to skills, briefs, memories and entries, newest first (--diff: with what each changed)
   dfly brain compare ID --from 1 [--to 3] | dfly brain compare --skill ID --from 1 [--to 3]
-  dfly brain revert ID --to 2 [--reason ..] [--revision CURRENT] | dfly brain revert --skill ID --to 2 ...
+  dfly brain revert ID --to 2 [--reason ..] [--revision CURRENT] | dfly brain revert --skill ID --to 2 ... | dfly brain revert --lesson NOTE --reason ..
               brings back revision 2 as a new revision
   dfly brain mark ID helped|wrong [--issue YT-12] [--reason "what is wrong"]
               with --issue, two agents saying wrong stop an entry being handed out until someone edits or checks it
@@ -267,7 +267,7 @@ function profiles() {
 const csv = (v: string) => v.split(',').map((x) => x.trim()).filter(Boolean);
 
 /** What the work taught, and the Brain entries that helped or were wrong: the same flags wherever work is finished. */
-const lesson = () => (o.lesson === undefined ? undefined : o['read-when'] || o.replaces ? clean({ text: o.lesson, read_when: o['read-when'], replaces: num(o.replaces) }) : o.lesson);
+const lesson = () => (o.lesson === undefined ? undefined : o['read-when'] || o.replaces ? clean({ text: o.lesson, read_when: o['read-when'], replaces: num(o.replaces), reason: o.replaces ? o.reason : undefined }) : o.lesson);
 const learned = () => ({ lesson: lesson(), helped: ids(o.helped, '--helped'), wrong: o.wrong?.map(wrongMark) });
 /** --wrong 14="what is wrong" */
 const wrongMark = (v: string) => {
@@ -316,6 +316,7 @@ async function brainCommand(call: Caller): Promise<CallResult> {
     case 'compare':
       return call('GET', `/api/v1/${item()}/compare${qs({ from: need(o.from, '--from (a revision)'), to: o.to })}`);
     case 'revert':
+      if (o.lesson) return call('POST', `/api/v1/brain/lessons/${enc(o.lesson)}/restore`, clean({ reason: o.reason ?? o.note }));
       return call('POST', `/api/v1/${item()}/revert`, clean({ revision: Number(need(o.to, '--to (the revision to bring back)')), reason: o.reason ?? o.note, for_issue: o.for, expected_revision: num(o.revision) }));
     case 'mark':
       return call('POST', `/api/v1/brain/entries/${enc(need(a2, 'entry id'))}/mark`, clean({ mark: need(a3, 'helped or wrong'), issue: o.issue?.[0], reason: o.reason }));
@@ -662,7 +663,7 @@ async function main() {
     note: () =>
       withFiles((ids) =>
         call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/notes`,
-          clean({ body: ids?.length ? (a2 ?? '') : need(a2, 'note text'), kind: o.kind, read_when: o['read-when'], replaces: num(o.replaces), visibility: o.private ? 'private' : undefined, attachment_ids: ids }),
+          clean({ body: ids?.length ? (a2 ?? '') : need(a2, 'note text'), kind: o.kind, read_when: o['read-when'], replaces: num(o.replaces), reason: o.replaces ? o.reason : undefined, visibility: o.private ? 'private' : undefined, attachment_ids: ids }),
           o.key ? { 'idempotency-key': o.key } : undefined),
       ),
     attach: async () => {

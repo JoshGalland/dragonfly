@@ -7,6 +7,8 @@ export interface SaidLesson {
   read_when: string;
   /** An earlier lesson note on the ticket that this one replaces. */
   replaces: number | null;
+  /** What was wrong with that one. */
+  reason: string;
 }
 
 /** The ways people and agents write "nothing to pass on" ... */
@@ -15,7 +17,7 @@ const NONE = /^(?:none|no lessons?|n\/a|nothing(?:\s+(?:to\s+(?:pass on|add|lear
 const REST = [/^[\s.!]*$/, /^\s*[:;,]\s*([\s\S]*)$/, /^\s*\(([\s\S]*?)\)?[\s.]*$/, /^\s+[-–—]+\s*([\s\S]*)$/, /^[–—]\s*([\s\S]*)$/, /^\.\s+([\s\S]+)$/, /^\s+(because\b[\s\S]*)$/i];
 
 /** A lesson as sent: its text and read_when, or none and why. "none" without a reason is refused: that is the answer nobody thought about. */
-export function parseLesson(v: string | { text: string; read_when?: string; replaces?: number }): SaidLesson | { none: string } {
+export function parseLesson(v: string | { text: string; read_when?: string; replaces?: number; reason?: string }): SaidLesson | { none: string } {
   const said = typeof v === 'string' ? { text: v } : v;
   const text = said.text.trim();
   const head = NONE.exec(text);
@@ -25,8 +27,8 @@ export function parseLesson(v: string | { text: string; read_when?: string; repl
     if (!why) throw invalid('lesson', '"none" needs a reason', 'Send "none: <why>", e.g. "none: a typo in a label"; or the lesson in a sentence or two.');
     return { none: why };
   }
-  const o = said as { read_when?: string; replaces?: number };
-  return { text, read_when: o.read_when ?? '', replaces: o.replaces ?? null };
+  const o = said as { read_when?: string; replaces?: number; reason?: string };
+  return { text, read_when: o.read_when ?? '', replaces: o.replaces ?? null, reason: o.reason ?? '' };
 }
 
 /** A lesson this short rarely tells the next agent anything. */
@@ -36,7 +38,7 @@ export const LESSON_SHORT = 20;
 export function lessonAdvice(l: { text: string; read_when: string }) {
   const out: { code: string; message: string; hint: string }[] = [];
   if (l.text.length < LESSON_SHORT)
-    out.push({ code: 'LESSON_SHORT', message: `The lesson is only ${l.text.length} characters long`, hint: 'Say what to do and why, so it helps someone who was not here. Replace it with add_note (kind lesson, replaces).' });
+    out.push({ code: 'LESSON_SHORT', message: `The lesson is only ${l.text.length} characters long`, hint: 'Say what to do and why, so it helps someone who was not here. Replace it with add_note (kind lesson, replaces, reason).' });
   if (!l.read_when)
     out.push({
       code: 'LESSON_NO_READ_WHEN',

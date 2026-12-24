@@ -10,6 +10,7 @@ import { spaceLabel } from '../../lib/brain';
 import { ago, dateTime, plural } from '../../lib/format';
 import { now, store, toast } from '../../lib/store';
 import { safe } from '../../lib/resource';
+import { visible } from '../../lib/invisible';
 import { DiffFile } from '../git/GitBits';
 import { Button, EmptyState, ErrorBox, Field, Group, Input, Segmented, SelectChip, Sheet, Skeleton, cx } from '../ui';
 
@@ -18,7 +19,7 @@ const errText = (e: unknown) => (e instanceof ApiError ? `${e.message}${e.hint ?
 const show = (field: string, v: unknown): string => {
   if (Array.isArray(v)) return v.length ? v.join(', ') : field === 'audience' ? 'everyone' : 'none';
   if (typeof v === 'boolean') return v ? 'yes' : 'no';
-  return v === null || v === undefined || v === '' ? 'none' : String(v);
+  return v === null || v === undefined || v === '' ? 'none' : visible(String(v));
 };
 
 /** What differs between two revisions: short fields as before and after, the text and each file as a diff. */
@@ -73,8 +74,37 @@ export function Compare(props: { kind: ItemKind; id: number; from: number; to: n
   );
 }
 
-/** Asks why, then brings an earlier revision back as a new one. */
-export function RevertSheet(props: { target: { kind: ItemKind; id: number; title: string; revision: number; current: number } | null; onClose: () => void; onDone: () => void }) {
+/** A lesson that was replaced, and the one in its place, as they read on the ticket. */
+function LessonPair(props: { change: KnowledgeChange }) {
+  const [res] = createResource(() => props.change.issue, (k) => knowledge.lessonsOn(k));
+  const notes = safe(res);
+  const restored = () => props.change.action === 'restored';
+  const Text = (p: { label: string; id: number }) => {
+    const n = () => notes()?.find((x) => x.id === p.id);
+    return (
+      <div class="rounded-xl bg-fill/60 px-3 py-2.5 text-sm" data-lesson={p.id}>
+        <p class="text-ink-3">
+          {p.label}, by {n()?.author}
+        </p>
+        <p class="mt-1 break-words whitespace-pre-wrap">{visible(n()?.body ?? '')}</p>
+        <Show when={n()?.read_when}>
+          <p class="mt-1 text-ink-3">Read when: {visible(n()!.read_when!)}</p>
+        </Show>
+      </div>
+    );
+  };
+  return (
+    <Show when={notes()} fallback={<p class="text-sm text-ink-3">{notes.error ? errText(notes.error) : 'Loading…'}</p>}>
+      <div class="flex flex-col gap-2">
+        <Text label={restored() ? 'Brought back' : 'Before'} id={props.change.id} />
+        <Text label={restored() ? 'In place of' : 'Replaced by'} id={props.change.note!.by} />
+      </div>
+    </Show>
+  );
+}
+
+/** Asks why, then brings an earlier revision back as a new one (or a lesson that another replaced). */
+export function RevertSheet(props: { target: { kind: ItemKind | 'lesson'; id: number; title: string; revision: number; current: number; lesson?: KnowledgeChange } | null; onClose: () => void; onDone: () => void }) {
   const [reason, setReason] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
@@ -85,6 +115,12 @@ export function RevertSheet(props: { target: { kind: ItemKind; id: number; title
     setBusy(true);
     setError(null);
     try {
+      if (t.kind === 'lesson') {
+        await knowledge.restoreLesson(t.id, reason().trim());
+        toast('Brought back: agents are given it again, and not the lesson that replaced it');
+        props.onDone();
+        return props.onClose();
+      }
       const r = await knowledge.revert(t.kind, t.id, t.revision, reason().trim(), t.current);
       toast(r.applied === false ? 'Saved as a proposal: a reviewer decides whether it goes back' : `Back to revision ${t.revision}, saved as revision ${r.revision}`);
       props.onDone();
@@ -100,7 +136,7 @@ export function RevertSheet(props: { target: { kind: ItemKind; id: number; title
       open={!!props.target}
       onClose={props.onClose}
       wide
-      title={props.target ? `Revert to revision ${props.target.revision}` : 'Revert'}
+      title={props.target?.lesson ? 'Bring back the lesson' : props.target ? `Revert to revision ${props.target.revision}` : 'Revert'}
       footer={
         <>
           <Button onClick={props.onClose}>Cancel</Button>
@@ -114,15 +150,17 @@ export function RevertSheet(props: { target: { kind: ItemKind; id: number; title
         {(t) => (
           <form id="revert-form" class="flex flex-col gap-4" onSubmit={go}>
             <p class="text-[15px] text-ink-2">
-              “{t().title}” goes back to how it read at revision {t().revision}, as a new revision. Nothing is lost: revision {t().current} stays in the history.
+              {t().lesson
+                ? `Agents are given the earlier lesson on ${t().lesson!.issue} again, and no longer the one that replaced it. Nothing is lost: both stay on the ticket.`
+                : `“${t().title}” goes back to how it read at revision ${t().revision}, as a new revision. Nothing is lost: revision ${t().current} stays in the history.`}
             </p>
             <Show when={error()}>
               <ErrorBox error={error()} />
             </Show>
-            <Field label="Why" id="rv-reason" hint="Kept with the new revision, so whoever made the change can see it">
+            <Field label="Why" id="rv-reason" hint={t().lesson ? 'Whoever wrote the lesson that goes is told' : 'Kept with the new revision, so whoever made the change can see it'}>
               <Input id="rv-reason" value={reason()} onInput={(e) => setReason(e.currentTarget.value)} maxLength={1000} autocomplete="off" />
             </Field>
-            <Compare kind={t().kind} id={t().id} from={t().current} to={t().revision} />
+            {t().lesson ? <LessonPair change={t().lesson!} /> : <Compare kind={t().kind as ItemKind} id={t().id} from={t().current} to={t().revision} />}
           </form>
         )}
       </Show>
@@ -339,14 +377,14 @@ export function TagField(props: { id: string; value: string; onInput: (v: string
   );
 }
 
-const ACTION: Record<KnowledgeChange['action'], string> = { created: 'added', edited: 'edited', archived: 'archived', restored: 'restored', reverted: 'reverted', checked: 'checked' };
+const ACTION: Record<KnowledgeChange['action'], string> = { created: 'added', edited: 'edited', archived: 'archived', restored: 'restored', reverted: 'reverted', checked: 'checked', replaced: 'replaced' };
 const TYPE_WORD: Record<ChangeType, string> = { page: 'Page', decision: 'Decision', lesson: 'Lesson', finding: 'Finding', memory: 'Memory', skill: 'Skill', brief: 'Brief' };
 
 function ChangeRow(props: { change: KnowledgeChange; showSpace: boolean; onRevert: (c: KnowledgeChange) => void; canRevert: boolean }) {
   const c = () => props.change;
   const [seen, setSeen] = createSignal(false);
   return (
-    <details class="group/change" data-change={`${c().kind}-${c().id}-${c().revision}`} onToggle={(e) => e.currentTarget.open && setSeen(true)}>
+    <details class="group/change" data-change={`${c().kind}-${c().id}-${c().note?.by ?? c().revision}`} onToggle={(e) => e.currentTarget.open && setSeen(true)}>
       <summary class="flex cursor-pointer list-none items-start gap-3 px-4 py-3 transition-colors hover:bg-fill/60">
         <span class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-fill text-ink-2" title={c().by_kind === 'agent' ? 'An agent' : 'A person'}>
           {c().by_kind === 'agent' ? <Bot class="size-4" aria-hidden="true" /> : <User class="size-4" aria-hidden="true" />}
@@ -364,7 +402,9 @@ function ChangeRow(props: { change: KnowledgeChange; showSpace: boolean; onRever
             <Show when={props.showSpace}>
               <span>· {spaceLabel(c().space)}</span>
             </Show>
-            <span>· revision {c().revision}</span>
+            <Show when={c().kind !== 'lesson'}>
+              <span>· revision {c().revision}</span>
+            </Show>
             <Show when={c().changed.length}>
               <span>· {changedText(c().changed)}</span>
             </Show>
@@ -388,12 +428,12 @@ function ChangeRow(props: { change: KnowledgeChange; showSpace: boolean; onRever
       </summary>
       <Show when={seen()}>
         <div class="flex flex-col gap-3 px-4 pb-4">
-          <Compare kind={c().kind} id={c().id} from={c().revision - 1} to={c().revision} />
+          {c().kind === 'lesson' ? <LessonPair change={c()} /> : <Compare kind={c().kind as ItemKind} id={c().id} from={c().revision - 1} to={c().revision} />}
           <div class="flex flex-wrap items-center justify-end gap-2">
             <A href={c().url} class="mr-auto text-sm text-accent-text hover:underline">
               Open {TYPE_WORD[c().type].toLowerCase()}
             </A>
-            <Show when={props.canRevert && c().revision > 1}>
+            <Show when={props.canRevert && (c().kind === 'lesson' ? c().current : c().revision > 1)}>
               <Button size="sm" icon={<Undo2 class="size-4" aria-hidden="true" />} onClick={() => props.onRevert(c())}>
                 {c().current ? 'Revert this change' : `Go back to before it (revision ${c().revision - 1})`}
               </Button>
@@ -438,8 +478,9 @@ export function Changes(props: {
   const cursor = () => pages().at(-1)?.next_cursor ?? null;
   const [tagRes] = createResource(() => (everywhere() ? '' : props.space), (s) => knowledge.tags(s || undefined));
   const tags = safe(tagRes);
-  const [target, setTarget] = createSignal<{ kind: ItemKind; id: number; title: string; revision: number; current: number } | null>(null);
+  const [target, setTarget] = createSignal<Parameters<typeof RevertSheet>[0]['target']>(null);
   const revert = async (c: KnowledgeChange) => {
+    if (c.kind === 'lesson') return setTarget({ kind: 'lesson', id: c.id, title: c.title, revision: 0, current: 0, lesson: c });
     // The revision the item is at now: the list may be older than the item.
     try {
       const now_ = await knowledge.compare(c.kind, c.id, c.revision - 1, c.revision);
@@ -473,7 +514,7 @@ export function Changes(props: {
   return (
     <>
       <p class="max-w-2xl px-1 text-[15px] leading-relaxed text-ink-2">
-        Every change to skills, briefs, memories and entries: who made it, why and for which ticket. Open one to see what it changed, or take it back.
+        Every change to skills, briefs, memories and entries, and every lesson on a ticket that was replaced: who made it, why and for which ticket. Open one to see what it changed, or take it back.
       </p>
       <Group>{props.setting}</Group>
       <div class="flex flex-wrap items-center gap-2" data-testid="change-filters">

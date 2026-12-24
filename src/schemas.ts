@@ -218,9 +218,10 @@ const readWhen = z
   .max(300)
   .transform((s) => oneLine(s))
   .describe('When to read it, in the words of the symptom someone would report ("photos stop sending when the app is in the background"), not of the cause: it is what a later ticket is matched on');
-const replaces = z.number().int().min(1).describe('The id of an earlier lesson note on the same ticket that this one replaces: it is no longer handed out');
+const replaces = z.number().int().min(1).describe('The id of an earlier lesson note on the same ticket that this one replaces: it is no longer handed out. Needs reason; a lesson a person wrote is a person\'s to replace');
+const replaceReason = z.string().trim().max(1000).describe('With replaces: what was wrong with the earlier lesson. Its author is told, and it can be brought back');
 const lesson = z
-  .union([z.string().trim().min(1).max(5000), z.object({ text: z.string().trim().min(1).max(5000), read_when: readWhen.optional(), replaces: replaces.optional() })])
+  .union([z.string().trim().min(1).max(5000), z.object({ text: z.string().trim().min(1).max(5000), read_when: readWhen.optional(), replaces: replaces.optional(), reason: replaceReason.optional() })])
   .describe(
     'What the next agent working on something similar should know, in one or two sentences with the reason: {text, read_when}, read_when being the symptom someone would report. A plain string works too. "none: <why>" when there is nothing to pass on. Bugs are asked for one',
   );
@@ -253,8 +254,10 @@ export const AddNote = z
     attachment_ids: attachmentIds.optional().describe('Files you uploaded, attached to this note (a private note keeps its files private)'),
     read_when: readWhen.optional().describe('For a lesson. ' + readWhen.description),
     replaces: replaces.optional().describe('For a lesson. ' + replaces.description),
+    reason: replaceReason.optional(),
   })
   .refine((n) => n.kind === 'lesson' || (n.read_when === undefined && n.replaces === undefined), { message: 'read_when and replaces go with kind lesson', path: ['read_when'] })
+  .refine((n) => n.reason === undefined || n.replaces !== undefined, { message: 'reason goes with replaces', path: ['reason'] })
   .refine((n) => n.body.length > 0 || (n.attachment_ids?.length ?? 0) > 0, { message: 'a note needs some text or an attachment', path: ['body'] });
 
 export const AttachFiles = z.object({ attachment_ids: attachmentIds.min(1) });
@@ -689,6 +692,8 @@ export const RevertRevision = z.object({
   for_issue: changeIssue.optional(),
   expected_revision: z.number().int().min(1).optional().describe('The current revision you read (agents must give it): refused if it has moved on'),
 });
+/** POST /brain/lessons/:id/restore: bring back a lesson note a later one replaced. */
+export const RestoreLesson = z.object({ reason: changeReason.optional().describe('Why (agents must give it)') });
 /** GET .../compare on a skill or a Brain entry. */
 export const CompareRevisions = z.object({
   from: z.coerce.number().int().min(0).describe('The older revision (0: nothing, so everything shows as added)'),

@@ -1744,7 +1744,7 @@ export class Service {
         if (input.visibility === 'private' && role < ROLES.developer)
           throw forbidden('Private notes need the developer role', 'Post with visibility "public".');
         const id = this.insertNote(actor, row as any, input.kind, input.visibility, input.body, true, input.read_when ?? '');
-        if (input.replaces) this.supersedeLesson(actor, row, input.replaces, id);
+        if (input.replaces) this.supersedeLesson(actor, row, input.replaces, id, input.visibility, input.reason);
         const advice = input.kind === 'lesson' && input.body ? lessonAdvice({ text: input.body, read_when: input.read_when ?? '' }) : [];
         const attached = this.attachments.attach(actor, input.attachment_ids, { issue: row.id, note: id });
         if (attached?.length) this.attachmentsAdded(actor, row, attached, id);
@@ -1825,22 +1825,69 @@ export class Service {
     if (this.db.prepare("SELECT 1 FROM notes WHERE issue_id = ? AND kind = 'lesson' AND trim(body) = ? AND created_at >= ?").get(row.id, said.text, this.cycleStart(row).at))
       return { recorded: false, warnings };
     const id = this.insertNote(actor, row as any, 'lesson', 'public', said.text, true, said.read_when);
-    if (said.replaces) this.supersedeLesson(actor, row, said.replaces, id);
+    if (said.replaces) this.supersedeLesson(actor, row, said.replaces, id, 'public', said.reason);
     return { recorded: true, warnings: [...warnings, ...lessonAdvice(said)] };
   }
 
   /**
    * A later lesson on the same ticket replaces an earlier one: recall and the index stop handing the old one out, and it
-   * stays on the ticket, saying what replaced it. Developers only, never a run: a run works from ticket text unattended.
+   * stays on the ticket, saying what replaced it. Developers only, with a reason, and never a run (it works from ticket
+   * text unattended). An agent doesn't replace what a person wrote, and a private lesson never stands in for a public one,
+   * which everyone could read. The old lesson's author is told; the log of changes shows it, and restoreLesson undoes it.
    */
-  private supersedeLesson(actor: Actor, row: Row, oldId: number, newId: number) {
+  private supersedeLesson(actor: Actor, row: Row, oldId: number, newId: number, visibility: string, reason = '') {
     this.refuseRunToken(actor, 'replace an earlier lesson');
     this.requireRole(actor, row.project_id, 'developer', 'replace a lesson');
-    const old = this.db.prepare("SELECT id, visibility, superseded_by FROM notes WHERE id = ? AND issue_id = ? AND kind = 'lesson' AND id <> ?").get(oldId, row.id, newId) as Row | undefined;
-    if (!old) throw invalid('replaces', `Note ${oldId} is not a lesson on ${row.project_key}-${row.number}`, 'Give the id of a lesson note on this ticket (get_issue lists them).');
+    const key = `${row.project_key}-${row.number}`;
+    const old = this.lessonRow(oldId);
+    if (!old || old.issue_id !== row.id || oldId === newId) throw invalid('replaces', `Note ${oldId} is not a lesson on ${key}`, 'Give the id of a lesson note on this ticket (get_issue lists them).');
     if (old.superseded_by) throw conflict('LESSON_REPLACED', `Lesson ${oldId} was already replaced by note ${old.superseded_by}`, `Replace that one instead (replaces: ${old.superseded_by}).`);
+    if (!reason.trim()) throw invalid('reason', 'Replacing a lesson needs a reason', 'Say what was wrong with it: whoever wrote it is told, and can bring it back.');
+    this.refuseRetiring(actor, old);
+    if (visibility === 'private' && old.visibility === 'public') throw invalid('visibility', `Lesson ${oldId} is public: a private one can't replace it`, 'Post yours as public, or add it beside the old one without replaces.');
     this.db.prepare('UPDATE notes SET superseded_by = ? WHERE id = ?').run(newId, oldId);
-    this.event(actor, row.project_id, row.id, 'lesson_replaced', null, null, null, { note_id: oldId, by: newId });
+    this.lessonChanged(actor, row, 'replaced', oldId, newId, reason, old, `replaced your lesson on ${key} (note ${oldId}) with note ${newId}`);
+  }
+
+  private lessonRow(id: number): Row | undefined {
+    return this.db.prepare("SELECT n.id, n.issue_id, n.visibility, n.superseded_by, n.author_id, u.username AS author, u.kind AS author_kind FROM notes n JOIN users u ON u.id = n.author_id WHERE n.id = ? AND n.kind = 'lesson'").get(id) as Row | undefined;
+  }
+
+  private refuseRetiring(actor: Actor, note: Row) {
+    if (actor.kind === 'agent' && note.author_kind === 'human')
+      throw forbidden(`${note.author} wrote lesson ${note.id}, and agents don't replace what a person wrote`, 'Add your lesson beside it (without replaces), or ask them on the ticket (ask_person).');
+  }
+
+  /** Log a lesson replaced or brought back, and tell whoever wrote the one that is no longer handed out. */
+  private lessonChanged(actor: Actor, row: Row, action: 'replaced' | 'restored', noteId: number, otherId: number, reason: string, retired: Row, told: string) {
+    this.db.prepare('INSERT INTO lesson_changes (note_id, other_id, action, reason, changed_by, changed_at) VALUES (?, ?, ?, ?, ?, ?)').run(noteId, otherId, action, reason.trim(), actor.id, this.ts());
+    this.event(actor, row.project_id, row.id, `lesson_${action}`, null, null, null, { note_id: noteId, by: otherId });
+    // The thread is open to everyone on the project, a private lesson isn't: then only that it happened.
+    if (retired.author_id !== actor.id) this.asks.tell(actor, `${row.project_key}-${row.number}`, retired.author, told, retired.visibility === 'public' ? reason : '');
+  }
+
+  /** POST /brain/lessons/:id/restore: take a replacement back. The lesson is handed out again, and what replaced it isn't. */
+  restoreLesson(actor: Actor, id: number, input: In<typeof S.RestoreLesson>) {
+    this.need(actor, 'write');
+    this.refuseRunToken(actor, 'bring back a lesson');
+    return tx(this.db, () => {
+      const missing = () => notFound('Lesson', String(id), 'Give the id of a lesson note (get_issue lists them, brain_changes the ones replaced).');
+      const old = Number.isInteger(id) && id > 0 ? this.lessonRow(id) : undefined;
+      if (!old) throw missing();
+      const { row, role } = this.issueRow(actor, String(old.issue_id));
+      if (old.visibility === 'private' && role < ROLES.developer && old.author_id !== actor.id) throw missing();
+      this.requireRole(actor, row.project_id, 'developer', 'bring back a lesson');
+      if (!old.superseded_by) throw conflict('NO_CHANGE', `Lesson ${id} is not replaced`, 'It is handed out as it is.');
+      if (actor.kind === 'agent' && !input.reason?.trim()) throw invalid('reason', "An agent's edit needs a reason", 'Say why the earlier lesson is right after all.');
+      const by = this.lessonRow(old.superseded_by)!;
+      if (by.superseded_by) throw conflict('LESSON_REPLACED', `Lesson ${by.id}, which replaced it, was replaced by note ${by.superseded_by} itself`, `Bring back lesson ${by.id} first, or add a lesson that replaces note ${by.superseded_by}.`);
+      this.refuseRetiring(actor, by);
+      this.db.prepare('UPDATE notes SET superseded_by = NULL WHERE id = ?').run(old.id);
+      this.db.prepare('UPDATE notes SET superseded_by = ? WHERE id = ?').run(old.id, by.id);
+      this.lessonChanged(actor, row as Row, 'restored', old.id, by.id, input.reason ?? '', by, `brought back lesson ${old.id} on ${row.project_key}-${row.number}, which yours (note ${by.id}) had replaced`);
+      this.touchUpdated(row.id);
+      return { note_id: old.id as number, issue: `${row.project_key}-${row.number}`, replaced: by.id as number };
+    });
   }
 
   /** A result with more warnings in front of its own. */

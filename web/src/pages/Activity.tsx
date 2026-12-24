@@ -65,6 +65,8 @@ function sentence(e: DfEvent): string {
       return `checked Brain entry “${e.new}” and cleared what was said against it`;
     case 'lesson_replaced':
       return 'replaced an earlier lesson with a new one';
+    case 'lesson_restored':
+      return 'brought back a lesson that another had replaced';
     case 'no_lesson':
       return `said it holds no lesson: ${e.new}`;
     case 'brain_restored':

@@ -115,18 +115,22 @@ export function registerBrainTools(tool: Tool, call: Caller) {
   );
   tool(
     'brain_revert',
-    'Bring back an earlier revision of a Brain entry or a skill, files included, as a new revision (nothing is lost). Give entry or skill (its id), revision (the one to bring back), expected_revision (the current one you read) and a reason. The same rules as an edit: where your edit would wait for a reviewer, so does this.',
-    { entry: z.number().int().min(1).optional().describe('A Brain entry'), skill: z.number().int().min(1).optional().describe('Or a skill'), ...RevertRevision.shape },
+    'Bring back an earlier revision of a Brain entry or a skill, files included, as a new revision (nothing is lost). Give entry or skill (its id), revision (the one to bring back), expected_revision (the current one you read) and a reason; or lesson (a lesson note another one replaced) and a reason. The same rules as an edit: where your edit would wait for a reviewer, so does this.',
+    {
+      entry: z.number().int().min(1).optional().describe('A Brain entry'), skill: z.number().int().min(1).optional().describe('Or a skill'),
+      lesson: z.number().int().min(1).optional().describe('Or the lesson note to bring back in place of the one that replaced it'), ...RevertRevision.partial().shape,
+    },
     false,
-    async ({ entry, skill, ...body }) => {
-      if ((entry === undefined) === (skill === undefined))
-        return { status: 400, json: { error: { code: 'INVALID_INPUT', message: 'Give entry or skill, one of them', hint: 'entry is a Brain entry id; skill is a skill id.', field: 'entry' } } };
+    async ({ entry, skill, lesson, ...body }) => {
+      if (lesson !== undefined && entry === undefined && skill === undefined) return call('POST', `/api/v1/brain/lessons/${lesson}/restore`, { reason: body.reason });
+      if (lesson !== undefined || (entry === undefined) === (skill === undefined))
+        return { status: 400, json: { error: { code: 'INVALID_INPUT', message: 'Give entry, skill or lesson, one of them', hint: 'entry is a Brain entry id; skill is a skill id; lesson is a lesson note id.', field: 'entry' } } };
       return call('POST', `/api/v1/${entry !== undefined ? `brain/entries/${entry}` : `skills/${skill}`}/revert`, body);
     },
   );
   tool(
     'brain_mark',
-    'Say how a Brain entry you were given (recall.entries, or one you read) served: helped, or wrong with a reason. Give issue, the ticket you are on: only then does a wrong mark count. Two agents saying wrong (for an unreviewed project entry, one agent on two tickets) stop it being handed out until someone edits or checks it. When you know what is right, fix the entry with brain_save instead. transition_issue and request_review take the same as helped (ids) and wrong ([{id, reason}]). A lesson note that is wrong: add_note a better one on its ticket with replaces.',
+    'Say how a Brain entry you were given (recall.entries, or one you read) served: helped, or wrong with a reason. Give issue, the ticket you are on: only then does a wrong mark count. Two agents saying wrong (for an unreviewed project entry, one agent on two tickets) stop it being handed out until someone edits or checks it. When you know what is right, fix the entry with brain_save instead. transition_issue and request_review take the same as helped (ids) and wrong ([{id, reason}]). A lesson note that is wrong: add_note a better one on its ticket with replaces and a reason.',
     { id: z.number().int().min(1).describe('The entry'), ...MarkEntry.shape },
     false,
     ({ id, ...body }) => call('POST', `/api/v1/brain/entries/${id}/mark`, body),

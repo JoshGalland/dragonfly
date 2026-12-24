@@ -80,7 +80,7 @@ describe('lesson on resolve and review', () => {
     ])
       expect(parseLesson(v!), v).toEqual({ none: why });
     for (const v of ['None of the retries wait for the network.', 'None-blocking IO is needed', 'Nothing else closes the socket, so close it on route change', 'Nonetheless flush first'])
-      expect(parseLesson(v), v).toEqual({ text: v, read_when: '', replaces: null });
+      expect(parseLesson(v), v).toEqual({ text: v, read_when: '', replaces: null, reason: '' });
     for (const v of ['none', 'None.', 'none:', ' none : ', 'n/a', 'nothing', 'Nothing to add', 'none ()', 'none because']) expect(() => parseLesson(v), v).toThrow(/needs a reason/);
   });
 

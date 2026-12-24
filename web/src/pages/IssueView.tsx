@@ -685,7 +685,7 @@ function NoteItem(props: { note: Note; project: string; onChange: () => void }) 
         <Show when={n().body.trim()}>
           <Show when={n().superseded_by}>
             <p class="mb-1.5 text-sm text-ink-3">
-              Replaced by <a href={`#note-${n().superseded_by}`} class="text-accent-text hover:underline">a later lesson</a>; agents are no longer given it.
+              Replaced by <a href={`#note-${n().superseded_by}`} class="text-accent-text hover:underline">another lesson</a>; agents are no longer given it.
             </p>
           </Show>
           <MentionMarkdown text={n().body} />
@@ -1123,6 +1123,8 @@ function describeEvent(e: IssueDetail['history'][number]): string {
       return 'sent the question back (not theirs)';
     case 'lesson_replaced':
       return 'replaced an earlier lesson with a new one';
+    case 'lesson_restored':
+      return 'brought back a lesson that another had replaced';
     case 'no_lesson':
       return `said it holds no lesson: ${e.new}`;
     case 'done_overridden':
