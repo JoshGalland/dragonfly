@@ -8,7 +8,7 @@
 import type { DB } from './db.js';
 import { ROLES } from './enums.js';
 import type { BrainService } from './brain.js';
-import { oneLine } from './schemas.js';
+import { oneLine } from './text.js';
 import type { Actor, Service } from './service.js';
 
 type Row = Record<string, any>;

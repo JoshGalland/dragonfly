@@ -22,6 +22,7 @@ import { tx, type DB } from './db.js';
 import { ROLES } from './enums.js';
 import { DfError, conflict, forbidden, invalid, notFound } from './errors.js';
 import { runAbility } from './runs/jobs.js';
+import { oneLine } from './text.js';
 import { unifiedDiff, type TextDiff } from './textdiff.js';
 import { REJECTED_DAYS, gatherCuratorData } from './curator.js';
 import type { Actor, Service } from './service.js';
@@ -489,7 +490,7 @@ export class ProposalService {
       const d = this.dto(r, actor);
       return {
         id: d.id, kind: d.kind, name: d.name, scope: d.scope, project: d.project, proposed_by: d.proposed_by, proposed_at: d.proposed_at,
-        reason: clamp(d.reason.trim().replace(/\s+/g, ' '), 280), evidence: d.evidence, stale: d.stale, from_run: d.from_run,
+        reason: oneLine(d.reason, 280), evidence: d.evidence, stale: d.stale, from_run: d.from_run,
       };
     });
   }

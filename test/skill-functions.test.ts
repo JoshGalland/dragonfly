@@ -136,17 +136,18 @@ describe('skill audience', () => {
     ]);
   });
 
-  it('runner briefs: briefsFor gives always-load skills for the agent; the work pack puts them first and lists the rest', async () => {
+  it('runner briefs: briefsFor gives always-load skills for the agent; the work pack gives them after the working agreement and lists the rest', async () => {
     const { svc } = await world();
     const lily = svc.actorForUser(svc.userByName('lily'));
     const briefs = svc.skills.briefsFor(lily, 'YT');
     expect(briefs.map((b) => b.name)).toEqual(['p-lead']);
     const project = svc.getProject(lily, 'YT');
+    (project as any).working_agreement.instructions = 'Be kind.';
     const issue = { key: 'YT-1', summary: 'S', severity: 'minor', priority: 'normal', status: 'assigned', notes: [], reviews: [] };
     const pack = workPack({ run: { id: 1, attempt: 1, minutes: 30, adapter: 'fake', agent: 'lily' }, issue, project, neverTouch: [], earlierRuns: [], repo: null, briefs });
-    expect(pack).toContain('## Briefs (read these first)');
+    expect(pack).toContain('## Briefs: skills always loaded for you');
     expect(pack).toContain('Steps for p-lead.');
-    expect(pack.indexOf('Briefs')).toBeLessThan(pack.indexOf('## Task'));
+    expect(pack.indexOf('## Briefs')).toBeGreaterThan(pack.indexOf('## Working agreement: instructions'));
     expect(pack).toContain('- `p-all`');
     expect(pack).not.toContain('- `p-lead`'); // given in full, not listed again
     expect(pack).not.toContain('g-web');

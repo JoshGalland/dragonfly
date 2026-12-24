@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { DB } from './db.js';
 import type { Actor, Service } from './service.js';
+import { linesOf, oneLine } from './text.js';
 import { VERSION } from './version.js';
 
 type Row = Record<string, any>;
@@ -36,7 +37,7 @@ export interface ClientError {
   app_version?: string | undefined;
 }
 
-const line = (s: unknown, n: number) => String(s ?? '').split('\n')[0]!.replace(/\s+/g, ' ').trim().slice(0, n);
+const line = (s: unknown, n: number) => oneLine(linesOf(String(s ?? ''))[0]).slice(0, n);
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
 /** Write a fatal error where the next start finds it. Synchronous, and never throws: the process is about to exit. */

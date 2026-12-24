@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { FileChange } from './agentinit.js';
 import type { Caller } from './mcp.js';
+import { oneLine } from './text.js';
 
 const enc = encodeURIComponent;
 
@@ -91,7 +92,7 @@ export function checkInText(c: any, extra: string[] = []): string {
   const mem = c.memories;
   if (mem?.count) {
     lines.push(`Your memories (${mem.count}; change one with brain_save, its id and expected_revision):`);
-    for (const m of mem.items) lines.push(`- ${c.project ? '' : `[${m.project}] `}${m.title}${m.body ? `: ${m.body.replace(/\s*\n\s*/g, ' ')}` : ''} (id ${m.id}, revision ${m.revision})`);
+    for (const m of mem.items) lines.push(`- ${c.project ? '' : `[${m.project}] `}${oneLine(m.title)}${m.body ? `: ${oneLine(m.body)}` : ''} (id ${m.id}, revision ${m.revision})`);
     if (mem.more) lines.push(`- and ${mem.count - mem.items.length} more: brain_list with type memory and owner me (dfly brain --type memory --owner me).`);
   }
   const ib = c.inbox ?? {};

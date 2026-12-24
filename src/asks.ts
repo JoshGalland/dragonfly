@@ -10,6 +10,7 @@ import { DONE_STATUSES, ROLES, WORKFLOW, type AskKind, type AskState, type Statu
 import { conflict, forbidden, invalid, notFound } from './errors.js';
 import type * as S from './schemas.js';
 import type { Actor, Service, Warning } from './service.js';
+import { oneLine } from './text.js';
 
 type Row = Record<string, any>;
 type In<T extends z.ZodTypeAny> = z.output<T>;
@@ -69,10 +70,7 @@ export function withoutCode(body: string): string {
 const MENTION = /(?<![\w@.`])@([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})/g;
 
 /** One line, at most n characters, for chat messages. Quoted text mentions nobody: the notice mentions who it is for. */
-const oneLine = (s: string, n = 400) => {
-  const t = s.trim().replace(/\s+/g, ' ').replace(/(^|[^\w@.])@(?=[a-zA-Z0-9])/g, '$1');
-  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
-};
+const said = (s: string, n = 400) => oneLine(oneLine(s).replace(/(^|[^\w@.])@(?=[a-zA-Z0-9])/g, '$1'), n);
 
 export class AskService {
   constructor(
@@ -337,7 +335,7 @@ export class AskService {
       const opts = input.options?.length
         ? ` Options: ${input.options.map((o) => (o === input.recommended ? `${o} (recommended)` : o)).join(' · ')}.`
         : '';
-      const noticeId = this.notice(actor, key, `@${to.username} ${actor.username} needs ${KIND_WORDS[input.kind]} from you on ${key}: ${oneLine(input.question)}${opts} Answer it in Waiting on you or on the ticket page.`);
+      const noticeId = this.notice(actor, key, `@${to.username} ${actor.username} needs ${KIND_WORDS[input.kind]} from you on ${key}: ${said(input.question)}${opts} Answer it in Waiting on you or on the ticket page.`);
       if (noticeId) this.db.prepare('UPDATE asks SET notice_id = ? WHERE id = ?').run(noticeId, id);
       return { ask: this.dto(actor, this.row(id)!), status: 'feedback' as Status };
     });
@@ -426,7 +424,7 @@ export class AskService {
       }
       const now = this.ts();
       const answer = input.answer.trim();
-      const quoted = oneLine(r.question, 300).replace(/\n/g, ' ');
+      const quoted = said(r.question, 300);
       const body = [`**Answer to ${r.by_name}'s question** (${KIND_WORDS[r.kind as AskKind]}): ${quoted}`, choice ? `**${choice}**` : '', answer].filter(Boolean).join('\n\n');
       const { row } = this.svc.issueFor(actor, String(r.issue_id));
       const noteId = this.svc.noteAs(actor, row as any, 'comment', body);
@@ -440,7 +438,7 @@ export class AskService {
       this.svc.runEvent(actor, r.project_id, r.issue_id, 'ask_answered', { ask_id: id, choice, note_id: noteId, ...(entryId ? { entry_id: entryId } : {}) });
       const restored = this.restore(actor, r);
       if (r.asked_by !== actor.id)
-        this.notice(actor, key, `@${r.by_name} ${actor.username} answered your question on ${key}: ${oneLine([choice, answer].filter(Boolean).join(': ') || '(no text)')}${restored.restored ? ` It is back in ${r.prev_status}.` : ''}`);
+        this.notice(actor, key, `@${r.by_name} ${actor.username} answered your question on ${key}: ${said([choice, answer].filter(Boolean).join(': ') || '(no text)')}${restored.restored ? ` It is back in ${r.prev_status}.` : ''}`);
       return this.result(actor, id, restored);
     });
   }
@@ -480,11 +478,11 @@ export class AskService {
       const key = `${r.project_key}-${r.number}`;
       if (r.to_id !== actor.id || actor.kind !== 'human') throw forbidden(`Only ${r.to_name} can send this ask back`, 'Withdraw it instead if you asked it, or leave a note.');
       const { row } = this.svc.issueFor(actor, String(r.issue_id));
-      const noteId = this.svc.noteAs(actor, row as any, 'comment', `**Not mine:** ${actor.username} sent back ${r.by_name}'s question (${oneLine(r.question, 200)}).\n\n${input.reason}`);
+      const noteId = this.svc.noteAs(actor, row as any, 'comment', `**Not mine:** ${actor.username} sent back ${r.by_name}'s question (${said(r.question, 200)}).\n\n${input.reason}`);
       this.db.prepare("UPDATE asks SET state = 'declined', answered_by = ?, answered_at = ?, reason = ?, note_id = ? WHERE id = ?").run(actor.id, this.ts(), input.reason, noteId, id);
       this.svc.runEvent(actor, r.project_id, r.issue_id, 'ask_declined', { ask_id: id, reason: input.reason, note_id: noteId });
       const restored = this.restore(actor, r);
-      if (r.asked_by !== actor.id) this.notice(actor, key, `@${r.by_name} ${actor.username} says your question on ${key} isn't theirs: ${oneLine(input.reason)}`);
+      if (r.asked_by !== actor.id) this.notice(actor, key, `@${r.by_name} ${actor.username} says your question on ${key} isn't theirs: ${said(input.reason)}`);
       return this.result(actor, id, restored);
     });
   }

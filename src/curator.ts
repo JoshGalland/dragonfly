@@ -9,6 +9,7 @@
 // reviews that asked for changes, tickets reopened, failed or timed-out runs, tickets moved to feedback (grouped so
 // repeated questions show), and open and recently rejected proposals with the reasons.
 import type { DB } from './db.js';
+import { oneLine } from './text.js';
 import { registerJobKind, scheduledPack, type ScheduledPackInput } from './runs/jobs.js';
 import { CURATOR_MIN_EVIDENCE, PROPOSALS_PER_DAY } from './proposals.js';
 
@@ -21,10 +22,6 @@ export const REJECTED_DAYS = 90;
 /** Caps per block of the brief. */
 export const CURATOR_LIMITS = { resolved: 25, notesPerTicket: 3, noteChars: 600, reviews: 20, reopened: 20, runs: 20, feedback: 30, skills: 80, bodyChars: 400 } as const;
 
-const oneLine = (s: unknown, n: number) => {
-  const t = String(s ?? '').replace(/\s+/g, ' ').trim();
-  return t.length > n ? t.slice(0, n) + '…' : t;
-};
 /** Ticket keys, numbers and ids in a question replaced, so the same question about different tickets groups together. */
 const questionKey = (s: string) =>
   s.toLowerCase().replace(/\b[a-z][a-z0-9]*-\d+\b/g, 'KEY').replace(/\d+/g, '#').replace(/[^\p{L}\p{N}# ]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);

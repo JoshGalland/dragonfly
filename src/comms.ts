@@ -11,6 +11,7 @@
 import type { DB } from './db.js';
 import { OPEN_STATUSES, ROLES, roleName } from './enums.js';
 import type { Actor, Service } from './service.js';
+import { oneLine } from './text.js';
 
 type Row = Record<string, any>;
 
@@ -63,10 +64,7 @@ export const INBOX_HINT = 'Call check_in (or chat_inbox) to read them; mark them
 const ANSWERED_WINDOW_MS = 30 * 86400_000;
 const TEXT_MAX = 200;
 
-const short = (s: string, n = TEXT_MAX) => {
-  const t = String(s ?? '').trim().replace(/\s+/g, ' ');
-  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
-};
+const short = (s: string) => oneLine(s, TEXT_MAX);
 
 /** A run token sees only its project; a work run only its own ticket (a mention elsewhere waits for a normal session). */
 interface Scope {

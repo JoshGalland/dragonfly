@@ -878,7 +878,7 @@ export class RunService {
       const issue = this.svc.getIssue(agentActor, key!, { seen: false });
       const project = this.svc.getProject(agentActor, p.key);
       const earlier = this.db.prepare(`SELECT id, state, reason, outcome, summary, finished_at FROM runs WHERE issue_id = ? AND id <> ? AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 5`).all(issueRow!.id, q.id) as Row[];
-      const recall = this.svc.recall.forIssue(agentActor, key!, 4);
+      const recall = this.svc.recall.forIssue(agentActor, key!);
       this.svc.brain.recordDelivery(agentActor, issueRow!.id, 'run', recall, q.id);
       const repo = this.db.prepare('SELECT full_name, default_branch FROM repos WHERE project_id = ? AND archived_at IS NULL ORDER BY id LIMIT 1').get(p.id) as Row | undefined;
       context = workPack({

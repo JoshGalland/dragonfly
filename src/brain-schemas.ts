@@ -2,7 +2,8 @@
 // search over everything in the app; memories, tags and the log of changes (DF-56). Shared by the REST API, the MCP tools and the CLI.
 import { z } from 'zod';
 import { KNOWLEDGE_EDITS } from './enums.js';
-import { FUNCTION_NAME, changeIssue, changeReason, functionList, knowledgeTags, oneLine } from './schemas.js';
+import { FUNCTION_NAME, changeIssue, changeReason, functionList, knowledgeTags } from './schemas.js';
+import { oneLine } from './text.js';
 
 /** memory (DF-56): something one agent keeps for itself on one project; check_in gives it back. */
 export const ENTRY_TYPES = ['page', 'decision', 'lesson', 'finding', 'memory'] as const;
@@ -21,7 +22,7 @@ const space = z
   .max(20)
   .describe('"company" for the Company space (true everywhere; every signed-in member reads it), or a project key such as YT');
 /** One line, whatever was sent: titles and read-when lines go into lists and briefs, where a line break could pose as structure. */
-const title = z.string().trim().min(1).max(ENTRY_TITLE_MAX).transform(oneLine).describe('Short title, e.g. "How a release works" or "Why we chose SQLite"');
+const title = z.string().trim().min(1).max(ENTRY_TITLE_MAX).transform((s) => oneLine(s)).describe('Short title, e.g. "How a release works" or "Why we chose SQLite"');
 const folder = z
   .string()
   .trim()
@@ -29,7 +30,7 @@ const folder = z
   .regex(/^[^/]*(\/[^/]+)*$/, 'folder names separated by single slashes, e.g. "Operations/Releases"')
   .describe('Pages only: the folder in the page tree, folder names separated by slashes (e.g. "Operations/Releases"); empty for the top');
 const body = z.string().max(ENTRY_BODY_MAX).describe('The entry in Markdown. Decision: context, decision, reason. Lesson: what happened, why, what to do now. Finding: the fact and how it was found');
-const readWhen = z.string().trim().max(300).transform(oneLine).describe('One line saying when to read this, e.g. "before cutting a release"; agents decide from it whether to open the entry');
+const readWhen = z.string().trim().max(300).transform((s) => oneLine(s)).describe('One line saying when to read this, e.g. "before cutting a release"; agents decide from it whether to open the entry');
 const source = z.string().trim().max(500).describe('Where it came from: a link, a ticket, a run, a conversation (findings and decisions)');
 const tags = knowledgeTags;
 const audience = functionList(16).describe('Member functions it is for, e.g. ["android"]; [] (the default) means everyone. Agents without one of them don\'t get it on a claim; anyone who can read the space can still open it');

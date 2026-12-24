@@ -8,6 +8,7 @@
 // change or tag tickets, start or stop runs, merge, or change settings. A kind's extra abilities are checked where
 // the action lives, with runAbility(actor, name).
 import type { Actor, Service } from '../service.js';
+import { oneLine } from '../text.js';
 import { CONTEXT_MAX } from './context.js';
 
 type Row = Record<string, any>;
@@ -91,7 +92,7 @@ const block = (title: string, body: string | null | undefined) => (body && body.
 export function scheduledPack(i: ScheduledPackInput, task: { title: string; body: string }): string {
   const p = i.project;
   const wa = p.working_agreement ?? {};
-  const skills = (p.skills ?? []).map((s: Row) => `- \`${s.name}\`: ${s.description}`).join('\n');
+  const skills = (p.skills ?? []).map((s: Row) => `- \`${s.name}\`: ${oneLine(s.description)}`).join('\n');
   const extra = i.abilities.filter((a) => !(BASE_ABILITIES as readonly string[]).includes(a));
   const can = [
     `- Read anything in ${p.key} a viewer can: search_issues, get_issue, get_project, issue_timeline, list_runs, chat_read and the other read tools.`,
@@ -103,7 +104,7 @@ export function scheduledPack(i: ScheduledPackInput, task: { title: string; body
     `# Scheduled run ${i.run.id}: ${i.schedule.name} (${p.key})\n`,
     `You are \`${i.run.agent}\`, started by the schedule "${i.schedule.name}" (${i.schedule.kind}, ${i.schedule.time} ${i.schedule.time_zone}${i.slot ? `; this is the ${i.slot} run` : ''}). This run has no ticket. You have ${i.run.minutes} minutes; the run is stopped at the limit.\n`,
     block(task.title, task.body),
-    block('Project', [`**${p.key}: ${p.name}**`, p.description ? `\n${String(p.description).slice(0, 4000)}` : ''].join('\n')),
+    block('Project', [`**${p.key}: ${oneLine(p.name)}**`, p.description ? `\n${String(p.description).slice(0, 4000)}` : ''].join('\n')),
     block('Working agreement: instructions', wa.instructions),
     block('Working agreement: no-go areas', wa.no_go_areas),
     block('Skills', skills ? `${skills}\n\nLoad one with the \`get_skill\` tool when its description matches what you are doing.` : ''),

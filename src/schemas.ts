@@ -3,6 +3,7 @@ import {
   DOC_KINDS, LINK_TYPES, NOTE_KINDS, TEST_KINDS, TEST_RESULTS, PRIORITIES, REPRODUCIBILITY, RESOLUTIONS, REVIEW_VERDICTS, ROLE_NAMES, SCOPES, SEVERITIES, STATUSES, TICKET_TYPES,
   USER_KINDS, WIP_MODES, WIP_STATUSES, DONE_MODES, DONE_RULES, KNOWLEDGE_EDITS, SIGNOFF_VERDICTS, ASK_KINDS, ASK_STATES,
 } from './enums.js';
+import { oneLine } from './text.js';
 
 const text = (max: number) => z.string().max(max);
 const name = z.string().trim().min(1).max(100);
@@ -206,8 +207,6 @@ export const UpdateIssue = z.object({
   tags: z.array(name).max(20).optional().describe('Replaces the tag set'),
 }).strict();
 
-/** Text as one line: breaks and runs of spaces become single spaces. */
-export const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 /**
  * What the work taught (DF-57), saved as a lesson note on the ticket; or "none: <why>" when it taught nothing the next
@@ -217,7 +216,7 @@ const readWhen = z
   .string()
   .trim()
   .max(300)
-  .transform(oneLine)
+  .transform((s) => oneLine(s))
   .describe('When to read it, in the words of the symptom someone would report ("photos stop sending when the app is in the background"), not of the cause: it is what a later ticket is matched on');
 const replaces = z.number().int().min(1).describe('The id of an earlier lesson note on the same ticket that this one replaces: it is no longer handed out');
 const lesson = z
@@ -582,12 +581,13 @@ export const IssueThreadQuery = z.object({
 });
 
 /** Recall for a ticket: how many related fixed tickets (and loose lessons) to return. */
-export const RecallQuery = z.object({ limit: z.number().int().min(1).max(10).default(5) });
+const recallLimit = z.number().int().min(1).max(10).default(3).describe('How many of the strongest matches come in full, every kind together; the index lists the rest');
+export const RecallQuery = z.object({ limit: recallLimit });
 /** Recall for free text in a project. */
 export const RecallTextQuery = z.object({
   project: z.string().trim().min(1).max(20).describe('Project key, e.g. YT'),
   text: z.string().trim().min(3).max(500).describe('What you are about to work on, in a few words'),
-  limit: z.number().int().min(1).max(10).default(5),
+  limit: recallLimit,
 });
 
 export const TimelineQuery = z.object({

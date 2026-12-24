@@ -176,7 +176,7 @@ describe('the runner protocol', () => {
     await w.dev('POST', `/issues/${key}/runs`, { reason: 'try it' });
     const job = await w.lease();
     expect(job.run.agent).toBe('run-1');
-    expect(job.context).toContain('## Briefs (read these first)');
+    expect(job.context).toContain('## Briefs: skills always loaded for you');
     expect(job.context).toContain('Body of web-identity.');
     expect(job.context).toContain('- `web-css`');
     expect(job.context).toContain('- `everyone-tests`');
