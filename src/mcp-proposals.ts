@@ -15,12 +15,12 @@ const qs = (params: Record<string, unknown>) => {
 };
 
 export const PROPOSAL_INSTRUCTIONS =
-  'Skill proposals: when your work shows a skill is missing, wrong or unused, propose_skill_change (create, edit, archive or merge; a reason and the evidence ticket keys). A person who may write the skills approves or rejects it; you never apply it yourself. list_skill_proposals and get_skill_proposal show proposals and their diffs.';
+  'Skill changes: when your work shows a skill is missing, wrong or unused, change it with save_skill where you may (can_edit on the skill; get_project says knowledge_edits); otherwise propose_skill_change (create, edit, archive or merge; a reason and the evidence ticket keys), which a person approves or rejects. list_skill_proposals and get_skill_proposal show proposals and their diffs.';
 
 export function registerProposalTools(tool: Tool, call: Caller) {
   tool(
     'propose_skill_change',
-    'Propose a change to the skills, for a person to approve: kind create (name, description, body, optional audience/always_load/files; project for a project skill), edit (skill: id or name, any of description, body, audience, always_load, files; base_revision = the revision you read), archive (skill), or merge (skill to keep with its edits, merge_from: skills to archive). Always a reason (Markdown: what the evidence shows and how the change helps) and evidence (ticket keys you can see). Nothing changes until a person approves it. Limits: 5 a day per project, one open proposal per skill per kind (a new one of yours replaces your older one).',
+    'Propose a change to the skills, for a person to approve, where save_skill is refused (a global skill, another function\'s skill, a project whose knowledge_edits is review): kind create (name, description, body, optional audience/always_load/files; project for a project skill), edit (skill: id or name, any of description, body, audience, always_load, files; base_revision = the revision you read), archive (skill), or merge (skill to keep with its edits, merge_from: skills to archive). Always a reason (Markdown: what the evidence shows and how the change helps) and evidence (ticket keys you can see). Nothing changes until a person approves it. Limits: 5 a day per project, one open proposal per skill per kind (a new one of yours replaces your older one).',
     ProposeSkillChange.shape,
     false,
     (a) => call('POST', '/api/v1/skills/proposals', a),

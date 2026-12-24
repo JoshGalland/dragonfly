@@ -62,7 +62,7 @@ describe('check_in', () => {
 
     const c = (await bot('GET', '/check-in?project=YT')).body;
     expect(c.you).toMatchObject({ username: 'bot', kind: 'agent' });
-    expect(c.project).toEqual({ key: 'YT', role: 'developer', functions: ['web'] });
+    expect(c.project).toEqual({ key: 'YT', role: 'developer', knowledge_edits: 'review', functions: ['web'] });
     expect(c.inbox.mentions.count).toBe(2);
     expect(c.inbox.mentions.items.map((m: any) => [m.author, m.ticket])).toEqual([['sam', null], ['lane', 'YT-1']]);
     expect(c.inbox.mentions.items[1].text).toContain('localStorage');

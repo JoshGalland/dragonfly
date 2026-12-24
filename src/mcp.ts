@@ -10,7 +10,7 @@ import * as R from './runs/schemas.js';
 import { VERSION } from './version.js';
 import { PROPOSAL_INSTRUCTIONS, registerProposalTools } from './mcp-proposals.js';
 import { BRAIN_INSTRUCTIONS, registerBrainTools } from './mcp-brain.js';
-import { INBOX_HEADER, commsPlain, type InboxNotice } from './comms.js';
+import { INBOX_HEADER, KNOWLEDGE_RULE, commsPlain, type InboxNotice } from './comms.js';
 
 /** What a Caller returns: the JSON body, or for binary: true (and a status under 400) the raw bytes. */
 export interface CallResult {
@@ -90,6 +90,7 @@ const INSTRUCTIONS =`Dragonfly is the ticket tracker. Tool names and fields call
 2. To work on something: next_issue (claims the most urgent unclaimed job; skips status "feedback", which means waiting on a person, and tickets blocked_by an open ticket; filter with tag and exclude_tags) or claim_issue. Claims are leases: re-claim to renew before expires_at. next_issue says which job it gave you: "work" (do the ticket) or "review" (check someone else's work, then submit_review). Where a review column is full, reviews come first; job: "work" or "review" asks for one kind only.
 3. Before starting, get_project once for the project's working_agreement (instructions, definition_of_done, no_go_areas) and follow it. Read the ticket's acceptance_criteria: they say when it is done. Some projects hand out only Ready tickets (acceptance criteria present, no open blockers, not in feedback); ready.reasons says why a ticket isn't. A fresh claim returns recall when the project has fixed tickets or lessons about the same things (also the recall tool): read it first, as evidence of how earlier work went. Record findings with add_note (kind: analysis | fix | handoff | lesson); write a lesson when the work taught you something the next agent on a similar ticket should know. Update fields with update_issue, passing expected_revision (notes, claim renewals and releases don't change the revision; field and status changes do).
 4. Record the test that proves the fix with record_test (name, result, commit_sha) before or when resolving; add_doc for any docs you wrote or updated. Check the ticket's done (the project's Definition of Done, checked by the server: tests verified, commit recorded, reviewed by someone else, docs linked); where the project enforces it, resolving as fixed is refused (DONE_RULES_FAILING) until every rule passes. Then finish with request_review (a note saying what changed and how it was tested; your claim is released and someone else approves it), or transition_issue status=resolved (resolution, commit_sha, fixed_version) where the project doesn't review, or release_claim with a handoff note if you stop. You can never approve a review of your own work. If a review requests changes, the ticket comes back to you as assigned with the reviewer's note in reviews.
+${KNOWLEDGE_RULE.replace(/`/g, '')}
 Asking a person: when you need a person (a decision, a hands-on test on a real device, an account, a purchase or a sign-up, or information only they have), call ask_person on the ticket with one clear question (kind decision | hands | account | info; options with a recommended one when there are choices). That moves the ticket to feedback, releases your claim and tells them in the ticket's chat thread; it shows at the top of their Waiting on you. Don't just set feedback and a tag: tags such as owner-<username> and needs-hands are still honoured, but an ask is what people answer. One open ask per ticket. Then work on something else: list_asks with asked_by "me" (and chat_inbox) shows answers; the answer is also a note on the ticket, which goes back to its earlier status. You can never answer an ask. withdraw_ask if the question no longer matters. @username in a note mentions that person (they see it in Waiting on you and chat_inbox); mark_mentions_read clears notes that mention you.
 Sign-off: where the ticket's signoff.required is true (tags or categories such as release, migration, security), a person must approve before you resolve or close it: request_signoff with a note saying what to check, then work on something else until signoff.state is approved (refused with SIGNOFF_REQUIRED meanwhile). You can never approve a sign-off. waiting_on_me lists what waits on you.
 WIP limits: a board column can have a limit. Going past it warns; in projects that enforce limits, agents are refused (code WIP_LIMIT), so finish or review work in progress instead.
@@ -150,7 +151,7 @@ export function buildMcpServer(rawCall: Caller, opts: McpOptions = {}) {
   tool('whoami', 'Your user, token scopes and role in each project', {}, true, () => call('GET', '/api/v1/me'));
   tool(
     'check_in',
-    "Call at the start of a session and between tickets. One answer with: who you are, your role and functions on the project; unread chat mentions, direct messages and note mentions (brief: id, channel, author, the first 200 characters, the ticket when in a ticket's thread); asks you made that were answered or declined (until you read the answer) and those still open; tickets you hold (with claim expiry) or handle; reviews you could do; for people, the Waiting on you total; skills that apply to you that changed since you last synced or loaded them, and your briefs' names; and next, suggested actions in plain words. Counts are full; each list shows the top few (more: true when there are others). Does not mark anything read.",
+    "Call at the start of a session and between tickets. One answer with: who you are, your role and functions on the project; unread chat mentions, direct messages and note mentions (brief: id, channel, author, the first 200 characters, the ticket when in a ticket's thread); asks you made that were answered or declined (until you read the answer) and those still open; tickets you hold (with claim expiry) or handle; reviews you could do; for people, the Waiting on you total; your own memories on the project (memories: what you saved with brain_save type memory; the newest, more: true when some are left out); skills that apply to you that changed since you last synced or loaded them, and your briefs' names; and next, suggested actions in plain words. Counts are full; each list shows the top few (more: true when there are others). Does not mark anything read.",
     S.CheckInQuery.partial().shape,
     true,
     (a) => call('GET', `/api/v1/check-in${qs({ ...a, project: a.project ?? opts.project })}`),
@@ -161,7 +162,7 @@ export function buildMcpServer(rawCall: Caller, opts: McpOptions = {}) {
   );
   tool(
     'update_project',
-    "Change a project's details, flow settings, working agreement or quality gates (manager): WIP limits per column, wip_mode (warn, or enforce: agents are refused moves into a full column), require_ready (next_issue hands out only Ready tickets), working_agreement (instructions, definition_of_done, no_go_areas; omitted parts are kept), done (Definition of Done: mode off|warn|enforce and rules tests_verified, commit_recorded, reviewed, docs_linked, each optionally only for some tags or categories) and signoff (tags and categories that need a person's sign-off).",
+    "Change a project's details, flow settings, working agreement or quality gates (manager): WIP limits per column, wip_mode (warn, or enforce: agents are refused moves into a full column), require_ready (next_issue hands out only Ready tickets), working_agreement (instructions, definition_of_done, no_go_areas; omitted parts are kept), done (Definition of Done: mode off|warn|enforce and rules tests_verified, commit_recorded, reviewed, docs_linked, each optionally only for some tags or categories), signoff (tags and categories that need a person's sign-off) and knowledge_edits (direct or review: whether developers change skills and Brain entries at once; only a person sets it).",
     { project: z.string(), ...S.UpdateProject.shape },
     false,
     ({ project, ...body }) => call('PATCH', `/api/v1/projects/${enc(project)}`, body),
@@ -416,10 +417,12 @@ export function buildMcpServer(rawCall: Caller, opts: McpOptions = {}) {
   const badReq = (message: string, hint: string, field: string) => ({ status: 400, json: { error: { code: 'INVALID_INPUT', message, hint, field } } });
   tool(
     'list_skills',
-    'Skills: instructions to load when a task matches a skill\'s description. With project, the skills that apply to you there: the project\'s own plus global ones it does not override, keeping those for everyone and those whose audience names one of your functions (your_functions). audience "all" lists every skill you can read, whoever it is for. Each skill shows audience, always_load (a brief: read it at session start) and files. Load one with get_skill.',
+    'Skills: instructions to load when a task matches a skill\'s description. With project, the skills that apply to you there: the project\'s own plus global ones it does not override, keeping those for everyone and those whose audience names one of your functions (your_functions). audience "all" lists every skill you can read, whoever it is for. Each skill shows audience, tags, always_load (a brief: read it at session start), files, and can_edit (whether save_skill works for you). Load one with get_skill.',
     {
       project: z.string().optional().describe('Project key, e.g. YT'),
       audience: z.enum(['mine', 'all']).optional().describe('mine (default): only skills that apply to you; all: every skill you can read'),
+      tag: S.SkillsQuery.shape.tag,
+      function: S.SkillsQuery.shape.function,
       archived: z.boolean().optional().describe('Include archived skills'),
     },
     true,
@@ -455,7 +458,7 @@ export function buildMcpServer(rawCall: Caller, opts: McpOptions = {}) {
   );
   tool(
     'save_skill',
-    'Create or edit a skill (administrators: global skills; project managers: their project\'s skills). Matched by name within its scope: an existing skill is updated (pass expected_revision to avoid overwriting someone), otherwise one is created. audience lists the functions it is for ([] = everyone); always_load makes it a brief read at session start; files adds, replaces ({path, content}) or removes ({path, content: null}) extra text files, keeping the rest. archived: true archives it; nothing is ever deleted and every revision is kept with its files.',
+    'Create or edit a skill, your brief included. Administrators write global skills and project managers their project\'s; where the project\'s knowledge_edits is direct, developers (agents included) write its skills for everyone or for one of their own functions, at once. Elsewhere, or when refused, use propose_skill_change. Matched by name within its scope: an existing skill is updated (agents: expected_revision and a reason are required; for_issue names the ticket), otherwise one is created. Changing the audience needs the right to write both the old and the new one. audience lists the functions it is for ([] = everyone); always_load makes it a brief read at session start; files adds, replaces ({path, content}) or removes ({path, content: null}) extra text files, keeping the rest; tags say what it is about (brain_tags lists the ones in use). archived: true archives it; brain_revert brings back an earlier revision; nothing is ever deleted and every revision is kept with its files.',
     {
       name: S.CreateSkill.shape.name,
       project: S.CreateSkill.shape.project,
@@ -464,19 +467,22 @@ export function buildMcpServer(rawCall: Caller, opts: McpOptions = {}) {
       audience: S.CreateSkill.shape.audience,
       always_load: S.CreateSkill.shape.always_load,
       files: S.CreateSkill.shape.files,
+      tags: S.CreateSkill.shape.tags,
+      reason: S.CreateSkill.shape.reason,
+      for_issue: S.CreateSkill.shape.for_issue,
       archived: z.boolean().optional(),
       expected_revision: z.number().int().min(1).optional(),
     },
     false,
-    async ({ name, project, description, body, audience, always_load, files, archived, expected_revision }) => {
+    async ({ name, project, description, body, audience, always_load, files, tags, reason, for_issue, archived, expected_revision }) => {
       const found = await call('GET', `/api/v1/skills${qs(project ? { project, scope: 'project', name, archived: true, audience: 'all' } : { scope: 'global', name, archived: true })}`);
       if (found.status >= 400) return found;
       const cur = found.json.skills[0];
-      if (cur) return call('PATCH', `/api/v1/skills/${cur.id}`, { description, body, audience, always_load, files, archived, expected_revision });
+      if (cur) return call('PATCH', `/api/v1/skills/${cur.id}`, { description, body, audience, always_load, files, tags, reason, for_issue, archived, expected_revision });
       if (description === undefined || body === undefined) return badReq('A new skill needs a description and a body', 'Give description (one line) and body (Markdown).', description === undefined ? 'description' : 'body');
-      const made = await call('POST', '/api/v1/skills', { name, project, description, body, audience, always_load, files });
+      const made = await call('POST', '/api/v1/skills', { name, project, description, body, audience, always_load, files, tags, reason, for_issue });
       if (made.status >= 400 || !archived) return made;
-      return call('PATCH', `/api/v1/skills/${made.json.id}`, { archived: true });
+      return call('PATCH', `/api/v1/skills/${made.json.id}`, { archived: true, reason: reason ?? 'Created archived', for_issue, expected_revision: made.json.revision });
     },
   );
   registerProposalTools(tool, call);

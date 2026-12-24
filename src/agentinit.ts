@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
-import { commsMarkdown } from './comms.js';
+import { KNOWLEDGE_RULE, commsMarkdown } from './comms.js';
 
 export interface Profile {
   url: string;
@@ -213,6 +213,7 @@ fields call tickets issues (\`next_issue\`, \`report_issue\`); they are the same
 - **Skills:** the skills from Dragonfly that apply to you (those for everyone and those for your functions) are in
   this folder's agent skill folders, with their files (\`dfly sync\` refreshes them); over MCP, \`list_skills\` and
   \`get_skill\`. Briefs, when there are any, are below: read them now.
+- **What you know:** ${KNOWLEDGE_RULE}
 
 ### How to communicate
 

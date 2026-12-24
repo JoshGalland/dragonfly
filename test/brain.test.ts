@@ -112,7 +112,7 @@ describe('brain review', () => {
     const ok = await sam('POST', `/brain/entries/${e.id}/approve`, {});
     expect(ok.body).toMatchObject({ approved: true, reviewed: true, reviewed_by: 'sam' });
 
-    const p = await agent('PATCH', `/brain/entries/${e.id}`, { body: 'Wrong text from an agent', tags: ['audio'], note: 'retagged' });
+    const p = await agent('PATCH', `/brain/entries/${e.id}`, { body: 'Wrong text from an agent', tags: ['audio'], reason: 'retagged', expected_revision: 2 });
     expect(p.status).toBe(200);
     expect(p.body).toMatchObject({ applied: false, reviewed: true, revision: 2, open_proposals: 1 });
     expect(p.body.proposal).toMatchObject({ proposed_by: 'bot', changes: { tags: ['audio'] }, stale: false });
@@ -122,7 +122,7 @@ describe('brain review', () => {
     expect(now.body.body).toBe('Use the ambient session.');
     expect(now.body.proposals).toHaveLength(1);
     // A second proposal by the same agent supersedes the first.
-    const p2 = await agent('PATCH', `/brain/entries/${e.id}`, { body: 'Better text from the agent' });
+    const p2 = await agent('PATCH', `/brain/entries/${e.id}`, { body: 'Better text from the agent', reason: 'clearer', expected_revision: 2 });
     expect((await sam('GET', '/brain/proposals?space=YT')).body.proposals.map((x: any) => x.id)).toEqual([p2.body.proposal.id]);
     expect((await sam('GET', '/brain/proposals?state=superseded')).body.proposals.map((x: any) => x.id)).toEqual([p.body.proposal.id]);
     // Agents can't decide proposals; the manager approves it as a new reviewed revision.
@@ -138,13 +138,13 @@ describe('brain review', () => {
   it('rejects and withdraws proposals; archiving a reviewed entry is a proposal too, and nothing is deleted', async () => {
     const { agent, sam } = await brain();
     const e = (await sam('POST', '/brain/entries', { space: 'YT', type: 'decision', title: 'We use SQLite', body: 'One file, one backup.' })).body;
-    const p = (await agent('PATCH', `/brain/entries/${e.id}`, { archived: true, note: 'outdated' })).body.proposal;
+    const p = (await agent('PATCH', `/brain/entries/${e.id}`, { archived: true, reason: 'outdated', expected_revision: 1 })).body.proposal;
     expect(p.changes).toEqual({ archived: true });
     expect((await agent('POST', `/brain/proposals/${p.id}/reject`, { reason: 'no' })).status).toBe(403);
     const rej = await sam('POST', `/brain/proposals/${p.id}/reject`, { reason: 'Still true' });
     expect(rej.body).toMatchObject({ archived: false, proposals: [] });
     expect((await sam('POST', `/brain/proposals/${p.id}/reject`, { reason: 'again' })).body.error.code).toBe('PROPOSAL_DECIDED');
-    const p2 = (await agent('PATCH', `/brain/entries/${e.id}`, { title: 'We use SQLite (FTS5)' })).body.proposal;
+    const p2 = (await agent('PATCH', `/brain/entries/${e.id}`, { title: 'We use SQLite (FTS5)', reason: 'say which', expected_revision: 1 })).body.proposal;
     expect((await sam('POST', `/brain/proposals/${p2.id}/withdraw`, {})).status).toBe(403);
     expect((await agent('POST', `/brain/proposals/${p2.id}/withdraw`, {})).body.proposals).toEqual([]);
     // A reviewer archives directly; archived entries leave lists but stay readable and restorable.
@@ -305,7 +305,7 @@ describe('brain over MCP', () => {
     expect(saved).toMatchObject({ reviewed: false, type: 'finding' });
     const missing = await client.callTool({ name: 'brain_save', arguments: { title: 'x' } });
     expect(missing.isError).toBe(true);
-    const edited = parse(await client.callTool({ name: 'brain_save', arguments: { id: saved.id, body: 'Seen on four releases.', expected_revision: 1 } }));
+    const edited = parse(await client.callTool({ name: 'brain_save', arguments: { id: saved.id, body: 'Seen on four releases.', expected_revision: 1, reason: 'one more release' } }));
     expect(edited).toMatchObject({ applied: true, revision: 2 });
     expect(parse(await client.callTool({ name: 'brain_get', arguments: { id: saved.id } })).body).toBe('Seen on four releases.');
     expect(parse(await client.callTool({ name: 'brain_get', arguments: { id: saved.id, revisions: true } })).revisions).toHaveLength(2);
@@ -328,7 +328,7 @@ describe('migration 29', () => {
     await dev('POST', `/issues/${t}/asks`, { to: 'sam', question: 'Which wombat first?' });
     db.exec(UNDO_BRAIN + 'PRAGMA user_version = 28;');
     migrate(db);
-    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(29);
+    expect((db.prepare('PRAGMA user_version').get() as any).user_version).toBe(30);
     const r = await dev('GET', '/brain/search?q=wombat&kinds=skill,agreement,ask');
     expect(r.body.results.map((h: any) => h.kind).sort()).toEqual(['agreement', 'ask', 'skill']);
     expect((await dev('GET', '/brain')).body.spaces[0]).toMatchObject({ space: 'company', counts: { page: 0, decision: 0, lesson: 0, finding: 0 } });

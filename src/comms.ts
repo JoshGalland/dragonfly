@@ -15,6 +15,10 @@ type Row = Record<string, any>;
 
 // ---------------------------------------------------------------- the rules every agent is told
 
+/** How agents keep what they know current (DF-56). */
+export const KNOWLEDGE_RULE =
+  'Keep your own knowledge current as you work, without asking: when a skill, your brief or a Brain entry was wrong or missing something, fix it (`save_skill`, `brain_save`) with a `reason`, `for_issue` and the `expected_revision` you read; keep what only you need next time as a memory (`brain_save` type `memory`), which `check_in` gives back. If an edit is refused, suggest it with `propose_skill_change`.';
+
 /**
  * How agents communicate, one rule per line, with tool names in backticks. The MCP instructions, the AGENTS.md block
  * written by dfly init / dfly sync, and a run's brief all use these lines, so all three say the same thing.
@@ -370,11 +374,15 @@ export class CommsService {
       skills = { changed: section(changed), briefs: list.filter((s) => s.always_load).map((s) => s.name) };
     }
 
+    // What this agent keeps for itself on the project (or on each of its projects): its memories, newest first.
+    const memories = actor.kind === 'agent' ? this.svc.brain.memoriesOf(actor, projectIds) : null;
+
     const p = project ? me.projects.find((x) => x.key === project!.key) : null;
     const out = {
       you: { username: me.username, display_name: me.display_name, kind: me.kind, ...(actor.run ? { run: { id: actor.run.id, job: actor.run.job } } : {}) },
-      project: project ? { key: project.key as string, role: p?.role ?? roleName(this.svc.roleLevel(actor, project.id)), functions: p?.functions ?? [] } : null,
+      project: project ? { key: project.key as string, role: p?.role ?? roleName(this.svc.roleLevel(actor, project.id)), functions: p?.functions ?? [], knowledge_edits: this.svc.knowledge.mode(project.id) } : null,
       ...(project ? {} : { projects: me.projects }),
+      ...(memories ? { memories } : {}),
       inbox: {
         total: inbox.total,
         mentions: { count: inbox.counts.mentions, items: inbox.mentions, more: inbox.more.mentions },
@@ -513,6 +521,7 @@ function nextSteps(c: any, actor: Actor): string[] {
     out.push(`You hold ${t.key} until ${t.claim_expires_at}: finish it, renew the claim (claim_issue), or release_claim with a handoff note.`);
   if (c.skills?.changed.count) out.push(`${c.skills.changed.count} skill(s) changed since you last loaded them (${c.skills.changed.items.map((s: any) => s.name).join(', ')}): run dfly sync, or get_skill each.`);
   if (c.skills?.briefs.length) out.push(`Read your briefs: ${c.skills.briefs.join(', ')} (in AGENTS.md after dfly sync, or get_skill).`);
+  if (c.memories?.more) out.push(`${c.memories.count - c.memories.items.length} of your memories are not shown: brain_list with type memory and owner me. Merge or archive those you no longer need.`);
   if (c.waiting?.total) out.push(`${c.waiting.total} thing(s) wait on you in Waiting on you (waiting_on_me).`);
   if (!actor.run && !c.tickets.claimed.count) {
     if (c.reviews.count) out.push(`${c.reviews.count} review(s) wait for someone who didn't do the work: next_issue with job "review"${key ? ` and project ${key}` : ''}.`);

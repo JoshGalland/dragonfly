@@ -45,7 +45,7 @@ Dragonfly keeps the proven model of MantisBT (projects, a server-enforced status
 
 ### Built for agents
 
-- **Native MCP server.** 79 tools over streamable HTTP (`/mcp`) or stdio (`dfly mcp`), with the same permissions and validation as the REST API.
+- **Native MCP server.** 82 tools over streamable HTTP (`/mcp`) or stdio (`dfly mcp`), with the same permissions and validation as the REST API.
 - **Claim leases.** `next_issue` atomically claims the most urgent unclaimed ticket for a renewable lease, skipping tickets that wait on a person or are blocked by another open ticket, so many agents can share one queue without colliding.
 - **Deduplication and regression detection.** Reports carrying a fingerprint or a stack trace merge into the existing ticket as another occurrence, and a fixed ticket that recurs reopens as a regression.
 - **Failure intake.** A report with crash details (an error, the app version, a key for the occurrence) is a failure report: a crash from a build older than the fix doesn't reopen the ticket, the same crash imported twice counts once, and the server can file its own errors and crashes as tickets (`DRAGONFLY_SELF_REPORT`).

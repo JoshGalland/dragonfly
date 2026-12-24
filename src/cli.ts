@@ -44,10 +44,14 @@ Sign-in, first match wins: DRAGONFLY_TOKEN (+ DRAGONFLY_URL); --profile NAME; DR
               agreement and your briefs (always-load skills) into AGENTS.md; removes skills that no longer apply.
               Touches only skill folders and files it wrote (listed in .dragonfly-skills.json); in a git repository,
               lists them in .gitignore unless git already tracks them
-  dfly skills [--project YT] [--audience mine|all] [--archived]
+  dfly skills [--project YT] [--audience mine|all] [--tag t] [--function web] [--archived]
               skills you can read (with --project: those that apply to you there; --audience all for every one)
   dfly skill <id> | dfly skill --project YT --name NAME [--file PATH [--revision N]]
               one skill with its body and file list (--file: that file's content)
+  dfly skill save --name NAME [--project YT] [--description ..] [--body .. | --body-file F] [--audience web,ios] [--tag t]...
+              [--always-load | --on-demand] [--file references/x.md=local.md]... [--archive | --restore]
+              [--reason "why"] [--for YT-12] [--revision N]
+              creates it, or edits the one of that name (agents give --reason and --revision, the revision you read)
 ${PROPOSALS_USAGE}
   dfly member KEY USERNAME [--role developer] [--functions lead,web]
               adds a member or changes their role or functions (manager); --functions "" clears them
@@ -93,16 +97,28 @@ ${PROPOSALS_USAGE}
   dfly timeline YT-12 [--limit 100] [--cursor C] [--desc]   notes, changes, test runs, docs and thread messages in order
   dfly recall YT-12 | dfly recall "words" --project YT [--limit 5]
               what the project already learned: related fixed tickets with their fix notes, and lessons
-  dfly brain [--space company|YT] [--type page|decision|lesson|finding] [--tag t] [--folder F] [--reviewed|--unreviewed]
+  dfly brain [--space company|YT] [--type page|decision|lesson|finding|memory] [--tag t] [--function web] [--owner me] [--folder F]
+              [--reviewed|--unreviewed]
               Brain entries you can read (titles and read_when lines); dfly brain overview: every space with its counts
-  dfly brain search "words" [--space company|YT] [--kinds entry,skill,agreement,ask,ticket,note,chat] [--limit 30]
+  dfly brain search "words" [--space company|YT] [--kinds entry,skill,agreement,ask,ticket,note,chat] [--tag t] [--function web] [--limit 30]
               one search over entries, skills, working agreements, asks, tickets, notes and chat
   dfly brain show ID [--revisions]
   dfly brain save --space company|YT --type lesson --title "..." (--body "..." | --body-file F) [--read-when ".."] [--folder A/B]
-              [--source ..] [--tag t]... [--issue YT-12]... [--owner user | --owner-function lead] [--note ..] [--key IDEMPOTENCY_KEY]
+              [--source ..] [--tag t]... [--issue YT-12]... [--owner user | --owner-function lead] [--audience web,ios]
+              [--reason ..] [--for YT-12] [--key IDEMPOTENCY_KEY]     (--type memory: your own, in one project)
   dfly brain edit ID [--title ..] [--body .. | --body-file F] [--read-when ..] [--folder ..] [--source ..] [--tag t]... [--issue K]...
-              [--owner ..] [--archive | --restore] [--checked] [--note ..] [--revision N]
-              an edit to a reviewed entry by anyone but a reviewer waits as a proposal
+              [--owner ..] [--audience ..] [--archive | --restore] [--checked] [--reason ..] [--for YT-12] [--revision N]
+              agents give --reason and --revision (the revision you read); an edit to a reviewed entry by anyone but a
+              reviewer waits as a proposal unless the space takes direct edits
+  dfly brain changes [--space company|YT] [--agent NAME|me] [--type page|decision|lesson|finding|memory|skill|brief] [--tag t]
+              [--issue YT-12] [--diff] [--limit 30] [--cursor C]
+              every change to skills, briefs, memories and entries, newest first (--diff: with what each changed)
+  dfly brain compare ID --from 1 [--to 3] | dfly brain compare --skill ID --from 1 [--to 3]
+  dfly brain revert ID --to 2 [--reason ..] [--revision CURRENT] | dfly brain revert --skill ID --to 2 ...
+              brings back revision 2 as a new revision
+  dfly brain tags ["text"] [--space ..]      tags in use, with counts
+  dfly brain edits company|YT [direct|review]
+              shows or (a person who manages it) sets whether developers' edits to skills and entries apply at once
   dfly brain proposals [--space ..] | dfly brain approve ID [--proposal N] [--note ..] | dfly brain reject PROPOSAL --reason ".."
   dfly thread YT-12 ["reply text"] [--key IDEMPOTENCY_KEY] [--file F]...
               gets or starts the ticket's chat thread; with text, posts it as a reply there
@@ -184,6 +200,7 @@ const { values: o, positionals } = parseArgs({
     to: { type: 'string' }, option: { type: 'string', multiple: true }, recommended: { type: 'string' }, choice: { type: 'string' }, until: { type: 'string' }, asked: { type: 'boolean' },
     file: { type: 'string', multiple: true }, cursor: { type: 'string' }, desc: { type: 'boolean' }, channel: { type: 'string' }, newest: { type: 'boolean' }, 'to-issue': { type: 'string' }, 'to-message': { type: 'string' }, out: { type: 'string', short: 'o' },
     functions: { type: 'string' }, role: { type: 'string' }, audience: { type: 'string' }, revision: { type: 'string' },
+    from: { type: 'string' }, for: { type: 'string' }, function: { type: 'string' }, diff: { type: 'boolean' }, 'always-load': { type: 'boolean' }, 'on-demand': { type: 'boolean' },
     skill: { type: 'string' }, evidence: { type: 'string' },
     unread: { type: 'boolean' }, 'mark-read': { type: 'boolean' }, 'no-hooks': { type: 'boolean' },
     space: { type: 'string' }, 'read-when': { type: 'string' }, body: { type: 'string' }, 'body-file': { type: 'string' }, folder: { type: 'string' },
@@ -242,22 +259,60 @@ function profiles() {
   console.log(JSON.stringify(list, null, 2));
 }
 
-/** dfly brain: the Brain (DF-55). */
+const csv = (v: string) => v.split(',').map((x) => x.trim()).filter(Boolean);
+
+/** dfly skill save: create a skill, or edit the one of that name in its scope (what save_skill does over MCP). */
+async function saveSkill(call: Caller): Promise<CallResult> {
+  const name = need(o.name, '--name');
+  const found = await call('GET', `/api/v1/skills${qs({ project: o.project, scope: o.project ? 'project' : 'global', name, archived: true, audience: 'all' })}`);
+  if (found.status >= 400) return found;
+  const fields = clean({
+    description: o.description, body: o['body-file'] ? readFileSync(o['body-file'], 'utf8') : o.body, audience: o.audience === undefined ? undefined : csv(o.audience), tags: o.tag,
+    always_load: o['always-load'] ? true : o['on-demand'] ? false : undefined, reason: o.reason, for_issue: o.for,
+    ...(o.file?.length ? { files: o.file.map((f) => { const at = f.indexOf('='); if (at < 1) throw new Error('--file takes PATH-IN-SKILL=LOCAL-FILE here'); return { path: f.slice(0, at), content: readFileSync(f.slice(at + 1), 'utf8') }; }) } : {}),
+  });
+  const cur = found.json.skills[0];
+  if (cur) return call('PATCH', `/api/v1/skills/${cur.id}`, clean({ ...fields, archived: o.archive ? true : o.restore ? false : undefined, expected_revision: num(o.revision) }));
+  return call('POST', '/api/v1/skills', { name, ...clean({ project: o.project }), ...fields });
+}
+
+/** dfly brain: the Brain (DF-55, DF-56). */
 async function brainCommand(call: Caller): Promise<CallResult> {
   const sub = a1 ?? 'list';
   const text = () => (o['body-file'] ? readFileSync(o['body-file'], 'utf8') : o.body);
   const fields = () =>
     clean({
       title: o.title, body: text(), read_when: o['read-when'], folder: o.folder, source: o.source, tags: o.tag, issues: o.issue,
-      owner_user: o.owner, owner_function: o['owner-function'], note: o.note,
+      owner_user: o.owner, owner_function: o['owner-function'], audience: o.audience === undefined ? undefined : csv(o.audience), reason: o.reason ?? o.note, for_issue: o.for,
     });
+  // compare and revert take an entry id, or --skill ID for a skill
+  const item = () => (o.skill ? `skills/${enc(o.skill)}` : `brain/entries/${enc(need(a2, 'entry id, or --skill ID'))}`);
   switch (sub) {
     case 'list':
-      return call('GET', `/api/v1/brain/entries${qs({ space: o.space, type: o.type, tag: o.tag?.[0], folder: o.folder, reviewed: o.reviewed ? true : o.unreviewed ? false : undefined, archived: o.archived, limit: o.limit })}`);
+      return call('GET', `/api/v1/brain/entries${qs({ space: o.space, type: o.type, tag: o.tag?.[0], function: o.function, owner: o.owner, folder: o.folder, reviewed: o.reviewed ? true : o.unreviewed ? false : undefined, archived: o.archived, limit: o.limit })}`);
     case 'overview':
       return call('GET', `/api/v1/brain${qs({ space: o.space })}`);
     case 'search':
-      return call('GET', `/api/v1/brain/search${qs({ q: need(a2, 'words to search for'), space: o.space, kinds: o.kinds, limit: o.limit })}`);
+      return call('GET', `/api/v1/brain/search${qs({ q: need(a2, 'words to search for'), space: o.space, kinds: o.kinds, tag: o.tag?.[0], function: o.function, limit: o.limit })}`);
+    case 'changes':
+      return call('GET', `/api/v1/brain/changes${qs({ space: o.space, agent: o.agent, type: o.type, tag: o.tag?.[0], issue: o.issue?.[0], diff: o.diff, cursor: o.cursor, limit: o.limit })}`);
+    case 'compare':
+      return call('GET', `/api/v1/${item()}/compare${qs({ from: need(o.from, '--from (a revision)'), to: o.to })}`);
+    case 'revert':
+      return call('POST', `/api/v1/${item()}/revert`, clean({ revision: Number(need(o.to, '--to (the revision to bring back)')), reason: o.reason ?? o.note, for_issue: o.for, expected_revision: num(o.revision) }));
+    case 'tags':
+      return call('GET', `/api/v1/brain/tags${qs({ space: o.space, q: a2, limit: o.limit })}`);
+    case 'edits': {
+      const where = need(a2, 'company or a project key');
+      const set = a3 ? { knowledge_edits: a3 } : null;
+      if (where.toLowerCase() === 'company') {
+        if (set) return call('PATCH', '/api/v1/brain/settings', set);
+        const r = await call('GET', '/api/v1/brain?space=company');
+        return r.status >= 400 ? r : { status: 200, json: { space: 'company', knowledge_edits: r.json.spaces[0].knowledge_edits } };
+      }
+      const r = set ? await call('PATCH', `/api/v1/projects/${enc(where)}`, set) : await call('GET', `/api/v1/projects/${enc(where)}`);
+      return r.status >= 400 ? r : { status: 200, json: { space: r.json.key, knowledge_edits: r.json.knowledge_edits } };
+    }
     case 'show':
     case 'get':
       return call('GET', `/api/v1/brain/entries/${enc(need(a2, 'entry id'))}${o.revisions ? '/revisions' : ''}`);
@@ -277,7 +332,7 @@ async function brainCommand(call: Caller): Promise<CallResult> {
     case 'withdraw':
       return call('POST', `/api/v1/brain/proposals/${enc(need(a2, 'proposal id'))}/withdraw`, clean({ reason: o.reason }));
     default:
-      throw new Error(`unknown brain command "${sub}": use list, overview, search, show, save, edit, proposals, approve, reject or withdraw\n\n${USAGE}`);
+      throw new Error(`unknown brain command "${sub}": use list, overview, search, show, save, edit, changes, compare, revert, tags, edits, proposals, approve, reject or withdraw\n\n${USAGE}`);
   }
 }
 
@@ -649,8 +704,9 @@ async function main() {
       call('POST', `/api/v1/issues/${enc(need(a1, 'ticket key'))}/docs`,
         clean({ title: need(o.title, '--title'), url: o.url, path: o.path, kind: o.kind, note: o.note }), o.key ? { 'idempotency-key': o.key } : undefined),
     skills: () =>
-      a1 ? proposalsCommand(call, a1, a2, o, need) : call('GET', `/api/v1/skills${qs({ project: o.project, archived: o.archived, audience: o.audience })}`),
+      a1 ? proposalsCommand(call, a1, a2, o, need) : call('GET', `/api/v1/skills${qs({ project: o.project, archived: o.archived, audience: o.audience, tag: o.tag?.[0], function: o.function })}`),
     skill: async () => {
+      if (a1 === 'save') return saveSkill(call);
       const get = (id: string | number) => call('GET', `/api/v1/skills/${enc(String(id))}${qs({ project: o.project, file: o.file?.[0], revision: o.revision })}`);
       if (a1) return get(a1);
       const res = await call('GET', `/api/v1/skills${qs({ project: o.project, name: need(o.name, 'skill id, or --name'), audience: 'all' })}`);

@@ -85,6 +85,12 @@ export function checkInText(c: any, extra: string[] = []): string {
   const where = c.project ? `${c.project.role} on ${c.project.key}${c.project.functions?.length ? `, functions: ${c.project.functions.join(', ')}` : ''}` : (c.projects ?? []).map((p: any) => `${p.role} on ${p.key}`).join('; ');
   lines.push(`Dragonfly check-in: you are ${you.username} (${you.kind})${where ? `, ${where}` : ''}.`);
   if (c.skills?.briefs?.length) lines.push(`Briefs to read now: ${c.skills.briefs.join(', ')} (in AGENTS.md, or get_skill).`);
+  const mem = c.memories;
+  if (mem?.count) {
+    lines.push(`Your memories (${mem.count}; change one with brain_save, its id and expected_revision):`);
+    for (const m of mem.items) lines.push(`- ${c.project ? '' : `[${m.project}] `}${m.title}${m.body ? `: ${m.body.replace(/\s*\n\s*/g, ' ')}` : ''} (id ${m.id}, revision ${m.revision})`);
+    if (mem.more) lines.push(`- and ${mem.count - mem.items.length} more: brain_list with type memory and owner me (dfly brain --type memory --owner me).`);
+  }
   const ib = c.inbox ?? {};
   const unread = [
     ib.mentions?.count && plural(ib.mentions.count, 'chat mention'),

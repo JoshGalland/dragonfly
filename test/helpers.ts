@@ -40,8 +40,14 @@ export async function setup(opts: Partial<AppOptions> = {}) {
   return { app, db, clock, svc, admin, asAdmin, client, member, filesDir };
 }
 
+/** SQL that undoes the DF-56 migration (knowledge_edits, tags on skills, what a revision records), and the later ones. The Brain's own tables go with UNDO_BRAIN. */
+export const UNDO_KNOWLEDGE =
+  'DROP INDEX skill_revisions_at; ALTER TABLE skill_revisions DROP COLUMN reverted_from; ALTER TABLE skill_revisions DROP COLUMN issue_id; ALTER TABLE skill_revisions DROP COLUMN note; ' +
+  "ALTER TABLE skill_revisions DROP COLUMN tags; ALTER TABLE skills DROP COLUMN tags; ALTER TABLE projects DROP COLUMN knowledge_edits; DELETE FROM settings WHERE key = 'company_knowledge_edits'; ";
+
 /** SQL that undoes the DF-55 migration (the Brain: entries, revisions, proposals, and the new full-text indexes). */
 export const UNDO_BRAIN =
+  UNDO_KNOWLEDGE +
   ['brain_fts_ai', 'brain_fts_au', 'brain_fts_ad', 'skill_fts_ai', 'skill_fts_au', 'skill_fts_ad', 'ask_fts_ai', 'ask_fts_au', 'ask_fts_ad', 'agreement_fts_ai', 'agreement_fts_au', 'agreement_fts_ad']
     .map((t) => `DROP TRIGGER ${t}; `)
     .join('') +
