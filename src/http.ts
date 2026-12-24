@@ -52,7 +52,7 @@ interface Route {
 }
 
 const LIST_KEYS = new Set(['status', 'exclude_tags', 'type', 'kinds']);
-const BOOL_KEYS = new Set(['live', 'open', 'claimed', 'include_subprojects', 'blocked', 'ready', 'all', 'archived', 'include_body', 'raw', 'include_archived', 'refresh', 'preview', 'track', 'reviewed', 'diff', 'marked_wrong']);
+const BOOL_KEYS = new Set(['live', 'open', 'claimed', 'include_subprojects', 'blocked', 'ready', 'all', 'archived', 'include_body', 'raw', 'include_archived', 'refresh', 'preview', 'track', 'reviewed', 'diff', 'marked_wrong', 'full', 'include_memories']);
 const NUM_KEYS = new Set(['limit', 'offset', 'after', 'before', 'days', 'revision']);
 
 /** Turn query-string values into the types the shared schemas expect. */
@@ -159,7 +159,7 @@ export const ROUTES: Route[] = [
   { method: 'GET', url: '/brain/search', tag: 'brain', summary: 'One search over everything you can read: Brain entries, skills, working agreements, asks and their answers, tickets, notes (private ones only for developers and their author) and chat. Each hit names its kind, its source (a link) and its trust: reviewed, unreviewed, curated or record', query: B.BrainSearchQuery, run: (s, c) => s.brain.search(c.actor, c.query) },
   { method: 'GET', url: '/brain/entries', tag: 'brain', summary: 'Brain entries you can read (?space=company|KEY, type, folder, tag, function, owner, reviewed, issue; memories only with type=memory); with type=lesson, also the lesson notes on tickets (ticket_lessons)', query: B.EntriesQuery, run: (s, c) => s.brain.list(c.actor, c.query) },
   { method: 'POST', url: '/brain/entries', tag: 'brain', summary: "Save a Brain entry (page, decision, lesson or finding) in the Company space or a project's space (developers; Company: a developer on any project). Entries by anyone but a reviewer start unreviewed. Honours Idempotency-Key.", body: B.CreateEntry, status: 201, run: (s, c) => s.brain.create(c.actor, c.body, c.idem) },
-  { method: 'GET', url: '/brain/entries/:id', tag: 'brain', summary: 'A Brain entry with its body, linked tickets and open proposals', run: (s, c) => s.brain.get(c.actor, Number(c.params.id)) },
+  { method: 'GET', url: '/brain/entries/:id', tag: 'brain', summary: 'A Brain entry with its body, linked tickets and open proposals', query: B.EntryQuery, run: (s, c) => s.brain.get(c.actor, Number(c.params.id), c.query) },
   { method: 'PATCH', url: '/brain/entries/:id', tag: 'brain', summary: "Edit, archive or mark checked a Brain entry (a memory: its own agent, or a person who manages the project). A reviewer's edit applies at once, and so does a developer's where knowledge_edits is direct (the entry is then unreviewed); otherwise an edit to a reviewed entry waits as a proposal (applied: false). Agents give a reason and expected_revision", body: B.UpdateEntry, run: (s, c) => s.brain.update(c.actor, Number(c.params.id), c.body) },
   { method: 'GET', url: '/brain/entries/:id/revisions', tag: 'brain', summary: "A Brain entry's revisions, newest first", run: (s, c) => s.brain.revisions(c.actor, Number(c.params.id)) },
   { method: 'GET', url: '/brain/entries/:id/compare', tag: 'brain', summary: 'What changed between two revisions of an entry (?from=1&to=3; to defaults to the current one)', query: S.CompareRevisions, run: (s, c) => s.brain.compare(c.actor, Number(c.params.id), c.query) },
@@ -250,7 +250,8 @@ export const ROUTES: Route[] = [
   { method: 'POST', url: '/runner/runs/:id/finish', tag: 'runner', summary: 'The run ended: the server works out the outcome, revokes the run token and hands the ticket on (runner scope)', body: R.RunnerFinish, run: (s, c) => s.runs.finish(c.actor, c.params.id!, c.body) },
 ];
 
-function zodToDfError(e: ZodError, where: string) {
+function zodToDfError(e: ZodError, where: string, schema?: ZodType) {
+  const shape = Object.keys((schema as { shape?: Record<string, unknown> } | undefined)?.shape ?? {});
   const issue = e.issues[0]!;
   const field = issue.path.join('.') || where;
   const allowed = (issue as any).values as unknown[] | undefined;
@@ -258,7 +259,7 @@ function zodToDfError(e: ZodError, where: string) {
     400,
     'INVALID_INPUT',
     `${field}: ${issue.message}`,
-    allowed ? `Allowed values: ${allowed.join(', ')}` : `See the ${where} schema at GET /api/v1/openapi.json.`,
+    (issue as any).code === 'unrecognized_keys' && shape.length ? `This takes: ${shape.join(', ')}` : allowed ? `Allowed values: ${allowed.join(', ')}` : `See the ${where} schema at GET /api/v1/openapi.json.`,
     field,
     e.issues.length > 1 ? e.issues.map((i) => ({ field: i.path.join('.'), message: i.message })) : undefined,
   );
@@ -608,7 +609,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         const parse = (schema: ZodType | undefined, value: unknown, where: string) => {
           if (!schema) return value;
           const res = schema.safeParse(value ?? {});
-          if (!res.success) throw zodToDfError(res.error, where);
+          if (!res.success) throw zodToDfError(res.error, where, schema);
           return res.data;
         };
         const idem = req.headers['idempotency-key'];

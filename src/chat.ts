@@ -650,6 +650,7 @@ export class ChatService {
     // never added back by an @mention.
     if (!before) return { channel: ch.slug as string, last_read_id: 0, unread: 0 };
     if (target > before.last_read_id) this.db.prepare('UPDATE chat_members SET last_read_id = ? WHERE channel_id = ? AND user_id = ?').run(target, ch.id, actor.id);
+    this.svc.asks.answerNoticesRead(actor, ch.id, target);
     const after = this.memberRow(ch.id, actor.id)!;
     if (after.last_read_id !== before.last_read_id)
       this.emit({ type: 'read', channelId: ch.id, userId: actor.id, slug: ch.slug, lastReadId: after.last_read_id });

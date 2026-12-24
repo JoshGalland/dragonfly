@@ -79,6 +79,29 @@ export function diffRevisions(from: RevisionSide | null, to: RevisionSide, text 
   return { changed: [...Object.keys(fields), ...(body ? ['body'] : []), ...(files.length ? ['files'] : [])], fields, body, files };
 }
 
+/** What the line diffs of one GET /brain/changes may cost together: cells of the comparison table, and characters read. */
+const DIFF_CELLS = 4_000_000;
+const DIFF_CHARS = 1_000_000;
+export type DiffBudget = { cells: number; chars: number };
+
+/** Whether diffing two revisions fits what is left of the budget, taking it out if so. */
+export function takeCost(from: RevisionSide | null, to: RevisionSide, budget: DiffBudget): boolean {
+  let cells = 0;
+  let chars = 0;
+  const lines = (s: string) => (s ? s.split('\n').length : 0);
+  const add = (a: string, b: string) => {
+    if (a === b) return;
+    cells += lines(a) * lines(b);
+    chars += a.length + b.length;
+  };
+  add(from?.body ?? '', to.body);
+  for (const path of new Set([...(from?.files?.keys() ?? []), ...(to.files?.keys() ?? [])])) add(from?.files?.get(path) ?? '', to.files?.get(path) ?? '');
+  if (cells > budget.cells || chars > budget.chars) return false;
+  budget.cells -= cells;
+  budget.chars -= chars;
+  return true;
+}
+
 // ---------------------------------------------------------------- tags that are almost the same
 
 /** A tag without its separators and plural ending: "Blue-tooth" and "bluetooths" both read "bluetooth". */
@@ -147,6 +170,19 @@ export class KnowledgeService {
   requirePerson(actor: Actor) {
     if (actor.kind !== 'human' || actor.run)
       throw forbidden('Only a person can change knowledge_edits; agents never do, whatever their role', 'Ask a person who manages the project (an administrator, for the Company space).');
+  }
+
+  /**
+   * Where agents edit knowledge directly, the rules they work under are a person's: the working agreement, the Definition
+   * of Done, sign-off, and members' roles and functions (which decide whose skills an agent may edit). A manager agent
+   * keeps those rights in projects on review, as before.
+   */
+  requirePersonWhereDirect(actor: Actor, project: Row, what: string) {
+    if (actor.kind === 'agent' && this.mode(project.id) === 'direct')
+      throw forbidden(
+        `In ${project.key} agents edit knowledge directly (knowledge_edits: direct), so only a person changes ${what}`,
+        `Ask a person who manages ${project.key} (ask_person), or suggest it on a ticket.`,
+      );
   }
 
   /** PATCH /brain/settings: the Company space's knowledge_edits (administrators). */
@@ -251,6 +287,7 @@ export class KnowledgeService {
       if (user !== null) where.push('(v.edited_by = ? OR pr.proposed_by = ?)'), args.push(user, user);
       if (q.tag) where.push('(EXISTS (SELECT 1 FROM json_each(x.tags) WHERE value = ?) OR EXISTS (SELECT 1 FROM json_each(v.tags) WHERE value = ?))'), args.push(q.tag, q.tag);
       if (issue !== null) where.push('v.issue_id = ?'), args.push(issue);
+      if (q.audience) where.push("(x.audience = '[]' OR EXISTS (SELECT 1 FROM json_each(x.audience) WHERE value = ?))"), args.push(q.audience);
       if (q.type?.length) {
         where.push(`${kind === 'entry' ? 'x.type' : "CASE x.always_load WHEN 1 THEN 'brief' ELSE 'skill' END"} IN (${q.type.map(() => '?').join(',')})`);
         args.push(...q.type);
@@ -258,8 +295,8 @@ export class KnowledgeService {
       if (cur) where.push(`(v.edited_at, '${kind}', v.id) < (?, ?, CAST(? AS INTEGER))`), args.push(cur[1], cur[2], Number(cur[3]));
       const cols =
         kind === 'entry'
-          ? `'entry' AS kind, v.id AS rid, v.entry_id AS item, x.type AS type, x.title AS title, v.reviewed`
-          : `'skill' AS kind, v.id AS rid, v.skill_id AS item, CASE x.always_load WHEN 1 THEN 'brief' ELSE 'skill' END AS type, x.name AS title, NULL AS reviewed`;
+          ? `'entry' AS kind, v.id AS rid, v.entry_id AS item, x.type AS type, x.title AS title, v.reviewed, v.checked`
+          : `'skill' AS kind, v.id AS rid, v.skill_id AS item, CASE x.always_load WHEN 1 THEN 'brief' ELSE 'skill' END AS type, x.name AS title, NULL AS reviewed, 0 AS checked`;
       const from =
         kind === 'entry'
           ? 'brain_revisions v JOIN brain_entries x ON x.id = v.entry_id LEFT JOIN brain_proposals pr ON pr.id = v.proposal_id'
@@ -277,13 +314,18 @@ export class KnowledgeService {
       .prepare(`${halves.map((h) => h.sql).join(' UNION ALL ')} ORDER BY edited_at DESC, kind DESC, rid DESC LIMIT ?`)
       .all(...halves.flatMap((h) => h.args), q.limit + 1) as Row[];
     const page = rows.slice(0, q.limit);
+    // Line diffs cost lines times lines, and a page can hold a hundred: they share a budget, and what doesn't fit is left out.
+    const budget = { cells: DIFF_CELLS, chars: DIFF_CHARS };
     const names = new Map((this.db.prepare('SELECT id, username, kind FROM users').all() as Row[]).map((u) => [u.id as number, u]));
     const projects = new Map((this.db.prepare('SELECT id, key FROM projects').all() as Row[]).map((p) => [p.id as number, p.key as string]));
     const keys = this.issueKeys(page.map((r) => r.issue_id).filter((x): x is number => typeof x === 'number'), roles);
     const last = page[page.length - 1];
     return {
       changes: page.map((r) => {
-        const d = r.kind === 'entry' ? this.svc.brain.revisionDiff(actor, r.item, r.revision - 1, r.revision, !!q.diff) : this.svc.skills.revisionDiff(r.item, r.revision - 1, r.revision, !!q.diff);
+        const diff = (text: boolean) =>
+          r.kind === 'entry' ? this.svc.brain.revisionDiff(actor, r.item, r.revision - 1, r.revision, text) : this.svc.skills.revisionDiff(r.item, r.revision - 1, r.revision, text);
+        const fits = !!q.diff && (r.kind === 'entry' ? this.svc.brain.revisionCost(actor, r.item, r.revision, budget) : this.svc.skills.revisionCost(r.item, r.revision, budget));
+        const d = diff(fits);
         const was = d.fields.archived;
         const editor = names.get(r.edited_by);
         return {
@@ -296,7 +338,7 @@ export class KnowledgeService {
           url: r.kind === 'entry' ? `/brain/entries/${r.item}` : `/skills/${r.item}`,
           revision: r.revision as number,
           current: r.revision === r.current_revision,
-          action: (r.reverted_from ? 'reverted' : r.revision === 1 ? 'created' : was ? (was.to ? 'archived' : 'restored') : 'edited') as 'created' | 'edited' | 'archived' | 'restored' | 'reverted',
+          action: (r.reverted_from ? 'reverted' : r.checked ? 'checked' : r.revision === 1 ? 'created' : was ? (was.to ? 'archived' : 'restored') : 'edited') as 'created' | 'edited' | 'archived' | 'restored' | 'reverted' | 'checked',
           reverted_from: (r.reverted_from ?? null) as number | null,
           by: (editor?.username ?? '?') as string,
           by_kind: (editor?.kind ?? 'agent') as 'human' | 'agent',
@@ -309,7 +351,7 @@ export class KnowledgeService {
           tags: parseList(r.tags),
           audience: parseList(r.audience),
           changed: r.revision === 1 ? [] : d.changed,
-          ...(q.diff ? { diff: d } : {}),
+          ...(q.diff ? (fits ? { diff: d } : { diff_omitted: true as const }) : {}),
         };
       }),
       next_cursor: rows.length > page.length && last ? `${last.edited_at}~${last.kind}~${last.rid}` : null,

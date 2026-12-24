@@ -2,7 +2,7 @@
 // search over everything in the app; memories, tags and the log of changes (DF-56). Shared by the REST API, the MCP tools and the CLI.
 import { z } from 'zod';
 import { KNOWLEDGE_EDITS } from './enums.js';
-import { FUNCTION_NAME, changeIssue, changeReason, functionList, knowledgeTags } from './schemas.js';
+import { FUNCTION_NAME, changeIssue, changeReason, functionList, knowledgeTags, oneLine } from './schemas.js';
 
 /** memory (DF-56): something one agent keeps for itself on one project; check_in gives it back. */
 export const ENTRY_TYPES = ['page', 'decision', 'lesson', 'finding', 'memory'] as const;
@@ -20,7 +20,8 @@ const space = z
   .min(1)
   .max(20)
   .describe('"company" for the Company space (true everywhere; every signed-in member reads it), or a project key such as YT');
-const title = z.string().trim().min(1).max(ENTRY_TITLE_MAX).describe('Short title, e.g. "How a release works" or "Why we chose SQLite"');
+/** One line, whatever was sent: titles and read-when lines go into lists and briefs, where a line break could pose as structure. */
+const title = z.string().trim().min(1).max(ENTRY_TITLE_MAX).transform(oneLine).describe('Short title, e.g. "How a release works" or "Why we chose SQLite"');
 const folder = z
   .string()
   .trim()
@@ -28,7 +29,7 @@ const folder = z
   .regex(/^[^/]*(\/[^/]+)*$/, 'folder names separated by single slashes, e.g. "Operations/Releases"')
   .describe('Pages only: the folder in the page tree, folder names separated by slashes (e.g. "Operations/Releases"); empty for the top');
 const body = z.string().max(ENTRY_BODY_MAX).describe('The entry in Markdown. Decision: context, decision, reason. Lesson: what happened, why, what to do now. Finding: the fact and how it was found');
-const readWhen = z.string().trim().max(300).describe('One line saying when to read this, e.g. "before cutting a release"; agents decide from it whether to open the entry');
+const readWhen = z.string().trim().max(300).transform(oneLine).describe('One line saying when to read this, e.g. "before cutting a release"; agents decide from it whether to open the entry');
 const source = z.string().trim().max(500).describe('Where it came from: a link, a ticket, a run, a conversation (findings and decisions)');
 const tags = knowledgeTags;
 const audience = functionList(16).describe('Member functions it is for, e.g. ["android"]; [] (the default) means everyone. Agents without one of them don\'t get it on a claim; anyone who can read the space can still open it');
@@ -74,7 +75,7 @@ export const UpdateEntry = z
     owner_user: ownerUser.optional(),
     owner_function: ownerFunction.optional(),
     archived: z.boolean().optional().describe('true archives the entry (nothing is deleted); false brings it back'),
-    checked: z.boolean().optional().describe('true records that you checked it is still right today (last-checked date), with or without other changes'),
+    checked: z.boolean().optional().describe('true records that you checked it is still right today (last-checked date), with or without other changes. Where someone marked it wrong this clears the marks, so an agent gives a reason and it shows in Changes'),
     reason: changeReason.optional(),
     note: note.optional(),
     for_issue: changeIssue.optional(),
@@ -94,17 +95,24 @@ export const EntriesQuery = z.object({
   folder: z.string().trim().max(200).optional().describe('Pages in this folder and the folders under it'),
   tag: z.string().trim().toLowerCase().max(50).optional().describe('Only entries with this tag'),
   function: z.string().trim().toLowerCase().max(32).optional().describe('Only entries for this member function (those for everyone included)'),
+  full: z.boolean().optional().describe('Every field of each entry (owner, links, dates, who may edit, how it served) instead of the compact row'),
   owner: z.string().trim().max(64).optional().describe('Only entries this user keeps ("me" for yours), e.g. with type memory'),
   reviewed: z.boolean().optional().describe('true: only reviewed entries; false: only unreviewed ones'),
   issue: z.string().trim().max(40).optional().describe('Only entries linked to this ticket'),
   marked_wrong: z.boolean().optional().describe('true: only entries with an open "wrong" mark'),
   archived: z.boolean().optional().describe('Include archived entries'),
-  include_body: z.boolean().optional().describe("Include each entry's body (otherwise only brain_get / GET /brain/entries/:id returns it)"),
-  limit: z.number().int().min(1).max(500).default(200),
+  include_body: z.boolean().optional().describe("Include each entry's body and every field (otherwise only brain_get / GET /brain/entries/:id returns it)"),
+  limit: z.number().int().min(1).max(500).default(50),
   offset: z.number().int().min(0).default(0),
 });
 
+export const EntryQuery = z.object({
+  track: z.boolean().optional().describe('false: do not log this read as taking the entry for the ticket you hold (the web app passes it)'),
+});
+
 export const ApproveEntry = z.object({
+  revision: z.number().int().min(1).describe('The revision of the entry you read; refused (409 REVISION_CONFLICT) if it has moved on, so nobody approves text they have not seen'),
+  current_revision: z.number().int().min(1).optional().describe('With proposal, when the entry changed since the edit was proposed (409 PROPOSAL_STALE): the current revision, to say you have read it and want the edit applied over it'),
   proposal: z.number().int().min(1).optional().describe('Approve this proposed edit (it is applied as a new revision); omit to approve the entry as it is now'),
   note: z.string().trim().max(1000).optional(),
 });
@@ -127,6 +135,7 @@ export const BrainSearchQuery = z.object({
   kinds: z.array(z.enum(SEARCH_KINDS)).max(SEARCH_KINDS.length).optional().describe('Only these kinds: entry, skill, agreement, ask, ticket, note, chat (default: all)'),
   tag: z.string().trim().toLowerCase().max(50).optional().describe('Only entries, skills and tickets with this tag'),
   function: z.string().trim().toLowerCase().max(32).optional().describe('Only entries and skills for this member function (those for everyone included)'),
+  include_memories: z.boolean().optional().describe("Also other agents' memories (your own are always searched)"),
   limit: z.number().int().min(1).max(100).default(30),
 });
 
@@ -140,7 +149,7 @@ export const BrainSettings = z.object({
 export const MarkEntry = z
   .object({
     mark: z.enum(['helped', 'wrong']).describe('helped: it was right and useful. wrong: it is not true (any more)'),
-    issue: changeIssue.optional().describe('The ticket you were working on (a key such as YT-12)'),
+    issue: changeIssue.optional().describe('The ticket you were working on (a key such as YT-12). A wrong mark counts towards stopping the entry only with one'),
     reason: z.string().trim().max(1000).optional().describe('What is wrong with it, or how it helped; needed for wrong'),
   })
   .refine((m) => m.mark !== 'wrong' || !!m.reason, { message: 'say what is wrong, for whoever fixes it', path: ['reason'] });
@@ -154,7 +163,7 @@ export const TagsQuery = z.object({
 /** What a change was made to: an entry type, or a skill (brief: one that is always loaded). */
 export const CHANGE_TYPES = ['page', 'decision', 'lesson', 'finding', 'memory', 'skill', 'brief'] as const;
 export type ChangeType = (typeof CHANGE_TYPES)[number];
-export const ChangesQuery = z.object({
+export const ChangesQuery = z.strictObject({
   space: space.optional().describe('"company" (Company entries and global skills) or a project key; omit for every space you can read'),
   agent: z.string().trim().max(64).optional().describe('Only changes by this user (or proposed by them, and approved); "me" for yours'),
   type: z
@@ -162,8 +171,9 @@ export const ChangesQuery = z.object({
     .optional()
     .describe('Only changes to these types: page, decision, lesson, finding, memory, skill or brief (an always-load skill); several separated by commas'),
   tag: z.string().trim().toLowerCase().max(50).optional().describe('Only changes to entries and skills with this tag (now, or in that revision)'),
+  audience: z.string().trim().toLowerCase().max(32).optional().describe('Only changes to entries and skills for this member function (those for everyone included)'),
   issue: changeIssue.optional().describe('Only changes that name this ticket'),
-  diff: z.boolean().optional().describe('Include what each change did: changed fields, and unified diffs of the text and files'),
+  diff: z.boolean().optional().describe('Include what each change did: changed fields, and unified diffs of the text and files. Large ones are left out (diff_omitted: true) once a response has done enough: compare that one'),
   cursor: z.string().max(100).optional().describe('next_cursor from the previous page'),
   limit: z.number().int().min(1).max(100).default(30),
 });

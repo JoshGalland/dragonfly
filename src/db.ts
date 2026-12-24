@@ -1173,7 +1173,8 @@ const MIGRATIONS: string[] = [
   // space's choice is the setting company_knowledge_edits. Skills get tags; entries get an audience (functions, as on
   // skills) and reviewed_revision, the last revision a reviewer wrote or approved, which stays when a later edit makes
   // the entry unreviewed. Revisions of both record the reason, the ticket the change came from and, for a revert, the
-  // revision it brought back. The new entry type memory needs a wider CHECK, so the Brain's tables are rebuilt: their
+  // revision it brought back; an entry's revision with checked = 1 changed nothing: someone checked it and cleared what
+  // was said against it. The new entry type memory needs a wider CHECK, so the Brain's tables are rebuilt: their
   // rows are copied aside, the tables made again (children dropped first, so foreign keys hold) and the rows put back.
   `
   ALTER TABLE projects ADD COLUMN knowledge_edits TEXT NOT NULL DEFAULT 'review' CHECK (knowledge_edits IN ('direct','review'));
@@ -1237,6 +1238,7 @@ const MIGRATIONS: string[] = [
     base_revision INTEGER NOT NULL,
     changes TEXT NOT NULL,
     note TEXT NOT NULL DEFAULT '',
+    reverted_from INTEGER,
     issue_id INTEGER REFERENCES issues(id),
     state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','approved','rejected','withdrawn','superseded')),
     proposed_by INTEGER NOT NULL REFERENCES users(id),
@@ -1262,6 +1264,7 @@ const MIGRATIONS: string[] = [
     owner_user_id INTEGER REFERENCES users(id),
     owner_function TEXT,
     archived INTEGER NOT NULL DEFAULT 0,
+    checked INTEGER NOT NULL DEFAULT 0,
     reviewed INTEGER NOT NULL DEFAULT 0,
     note TEXT NOT NULL DEFAULT '',
     issue_id INTEGER REFERENCES issues(id),
@@ -1303,8 +1306,10 @@ const MIGRATIONS: string[] = [
   // except those already enforcing theirs, where it would start refusing resolves nobody agreed to: their managers can
   // switch it on. "No lesson, because ..." is kept per ticket. An answered decision ask names the decision entry it
   // became (so it never becomes two). Deliveries: what recall handed to whom, on a claim or in a run's brief, one row per
-  // Brain entry or lesson note. Marks: an agent's word on an entry it was given, helped or wrong; editing, approving or
-  // checking the entry clears its open wrong marks.
+  // Brain entry or lesson note. Marks: an agent's word on an entry it was given, helped or wrong; counts says whether it
+  // may stop the entry (src/brain.ts); editing, approving or checking the entry clears its open wrong marks. A lesson note
+  // has a read_when line (matched on, so note_fts is made again with it) and can be superseded by a later one on its
+  // ticket. asks.answer_seen_at: when the asker read the answer; asks whose notice they had read count as seen.
   `
   UPDATE projects SET done_rules = json_set(done_rules, '$.lesson_recorded', json('{}')) WHERE done_mode <> 'enforce' AND json_valid(done_rules);
   CREATE TABLE no_lessons (
@@ -1316,6 +1321,30 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX no_lessons_issue ON no_lessons (issue_id);
   ALTER TABLE asks ADD COLUMN entry_id INTEGER REFERENCES brain_entries(id);
+  CREATE INDEX asks_entry ON asks (entry_id) WHERE entry_id IS NOT NULL;
+  ALTER TABLE asks ADD COLUMN answer_seen_at TEXT;
+  UPDATE asks SET answer_seen_at = answered_at WHERE state IN ('answered', 'declined') AND NOT EXISTS (
+    SELECT 1 FROM issue_threads t JOIN chat_messages m ON m.parent_id = t.message_id JOIN chat_mentions x ON x.message_id = m.id AND x.user_id = asks.asked_by
+      LEFT JOIN chat_members mem ON mem.channel_id = m.channel_id AND mem.user_id = asks.asked_by
+    WHERE t.issue_id = asks.issue_id AND m.author_id = asks.answered_by AND m.created_at >= asks.answered_at AND m.id > COALESCE(mem.last_read_id, 0));
+  ALTER TABLE notes ADD COLUMN read_when TEXT NOT NULL DEFAULT '';
+  ALTER TABLE notes ADD COLUMN superseded_by INTEGER REFERENCES notes(id);
+  DROP TRIGGER note_fts_ai;
+  DROP TRIGGER note_fts_au;
+  DROP TRIGGER note_fts_ad;
+  DROP TABLE note_fts;
+  CREATE VIRTUAL TABLE note_fts USING fts5(body, read_when, content = 'notes', content_rowid = 'id', tokenize = 'unicode61 remove_diacritics 2');
+  CREATE TRIGGER note_fts_ai AFTER INSERT ON notes BEGIN
+    INSERT INTO note_fts (rowid, body, read_when) VALUES (new.id, new.body, new.read_when);
+  END;
+  CREATE TRIGGER note_fts_au AFTER UPDATE OF body, read_when ON notes BEGIN
+    INSERT INTO note_fts (note_fts, rowid, body, read_when) VALUES ('delete', old.id, old.body, old.read_when);
+    INSERT INTO note_fts (rowid, body, read_when) VALUES (new.id, new.body, new.read_when);
+  END;
+  CREATE TRIGGER note_fts_ad AFTER DELETE ON notes BEGIN
+    INSERT INTO note_fts (note_fts, rowid, body, read_when) VALUES ('delete', old.id, old.body, old.read_when);
+  END;
+  INSERT INTO note_fts (note_fts) VALUES ('rebuild');
   CREATE TABLE knowledge_deliveries (
     id INTEGER PRIMARY KEY,
     entry_id INTEGER REFERENCES brain_entries(id),
@@ -1324,12 +1353,12 @@ const MIGRATIONS: string[] = [
     issue_id INTEGER NOT NULL REFERENCES issues(id),
     user_id INTEGER NOT NULL REFERENCES users(id),
     run_id INTEGER REFERENCES runs(id),
-    via TEXT NOT NULL CHECK (via IN ('claim','run')),
+    via TEXT NOT NULL CHECK (via IN ('claim','run','index')),
     delivered_at TEXT NOT NULL,
     CHECK ((entry_id IS NULL) <> (note_id IS NULL))
   );
   CREATE INDEX knowledge_deliveries_entry ON knowledge_deliveries (entry_id);
-  CREATE INDEX knowledge_deliveries_issue ON knowledge_deliveries (issue_id);
+  CREATE INDEX knowledge_deliveries_issue ON knowledge_deliveries (issue_id, user_id);
   CREATE TABLE brain_marks (
     id INTEGER PRIMARY KEY,
     entry_id INTEGER NOT NULL REFERENCES brain_entries(id),
@@ -1339,6 +1368,7 @@ const MIGRATIONS: string[] = [
     run_id INTEGER REFERENCES runs(id),
     mark TEXT NOT NULL CHECK (mark IN ('helped','wrong')),
     reason TEXT NOT NULL DEFAULT '',
+    counts INTEGER NOT NULL DEFAULT 0,
     marked_at TEXT NOT NULL,
     cleared_at TEXT
   );

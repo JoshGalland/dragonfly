@@ -19,7 +19,7 @@ import { conflict, forbidden, invalid, notFound } from './errors.js';
 import type * as S from './schemas.js';
 import { SKILL_FILES_MAX, SKILL_FILES_TOTAL_MAX, SKILL_FILE_MAX } from './schemas.js';
 import type { Actor, Service, Warning } from './service.js';
-import { cleanTags, diffRevisions, type RevisionDiff, type RevisionSide } from './knowledge.js';
+import { cleanTags, diffRevisions, takeCost, type DiffBudget, type RevisionDiff, type RevisionSide } from './knowledge.js';
 
 type Row = Record<string, any>;
 type In<T extends z.ZodTypeAny> = z.output<T>;
@@ -153,39 +153,59 @@ export class SkillService {
   }
 
   /**
-   * Whether the actor may write a skill with this audience: those who may write the whole scope, and where the project's
-   * knowledge_edits is direct its developers, when the skill is for everyone or for one of their own functions there.
+   * Whether the actor writes every skill in the scope outright. Where agents edit directly (knowledge_edits: direct) that
+   * is people only: a manager agent then works under the same audience rules as other agents, and keeps the rest.
    */
-  mayWrite(actor: Actor, projectId: number | null, audience: string[], roles = this.svc.roles(actor)): boolean {
-    if (this.canEdit(actor, projectId, roles)) return true;
-    if (projectId === null || !this.svc.knowledge.isDeveloper(actor, projectId, roles) || !this.svc.knowledge.direct(actor, projectId)) return false;
-    if (!audience.length) return true;
-    const mine = this.functionsOn(actor.id, projectId);
-    return audience.some((f) => mine.includes(f));
+  private writesAll(actor: Actor, projectId: number | null, roles = this.svc.roles(actor)): boolean {
+    return this.canEdit(actor, projectId, roles) && !(projectId !== null && actor.kind === 'agent' && this.svc.knowledge.mode(projectId) === 'direct');
   }
 
-  /** Refuse unless the actor may write a skill with each of these audiences (an edit: the one it has and the one it gets). */
-  private requireWrite(actor: Actor, projectId: number | null, projectKey: string | null, audiences: string[][]) {
-    this.svc.need(actor, 'write');
-    if (audiences.every((a) => this.mayWrite(actor, projectId, a))) return;
-    const direct = projectId !== null && this.svc.knowledge.isDeveloper(actor, projectId) && this.svc.knowledge.direct(actor, projectId);
-    if (!direct) return this.requireEdit(actor, projectId, projectKey);
-    const other = audiences.find((a) => !this.mayWrite(actor, projectId, a))!;
-    const mine = this.functionsOn(actor.id, projectId!);
-    throw forbidden(
-      `This skill is for ${other.join(', ')} on ${projectKey}, and ${mine.length ? `your functions there are ${mine.join(', ')}` : 'you have no functions there'}`,
-      'You change skills for everyone or for one of your own functions, and an audience change needs the right to write both the old and the new one. Suggest it instead (propose_skill_change); a manager decides.',
-    );
+  /** Whether the actor may edit a skill as it is: `direct` opens those for everyone, or for one of their own functions. */
+  mayWrite(actor: Actor, projectId: number | null, audience: string[], roles = this.svc.roles(actor)): boolean {
+    if (this.writesAll(actor, projectId, roles)) return true;
+    if (projectId === null || !this.svc.knowledge.isDeveloper(actor, projectId, roles) || !this.svc.knowledge.direct(actor, projectId)) return false;
+    return !audience.length || audience.some((f) => this.functionsOn(actor.id, projectId).includes(f));
   }
 
   /**
-   * A project skill replaces the global one of the same name, so making or restoring one is a way to change a global
-   * skill. Only those who may write the project's skills outright may do that; direct edits don't allow it.
+   * Refuse unless the actor may write a skill, and take its audience from `from` (null: a new skill) to `to`. Under
+   * `direct` they add and remove only functions they hold themselves, and only a manager narrows a skill that was for
+   * everyone: nobody hands their text to another function, or takes a skill away from one.
+   */
+  private requireWrite(actor: Actor, projectId: number | null, projectKey: string | null, from: string[] | null, to: string[]) {
+    this.svc.need(actor, 'write');
+    if (this.writesAll(actor, projectId)) return;
+    const suggest = 'Suggest it with propose_skill_change; a person who manages the project decides.';
+    if (projectId === null || !this.svc.knowledge.isDeveloper(actor, projectId) || !this.svc.knowledge.direct(actor, projectId)) return this.requireEdit(actor, projectId, projectKey);
+    const mine = this.functionsOn(actor.id, projectId);
+    const yours = mine.length ? `your functions there are ${mine.join(', ')}` : 'you have no functions there';
+    if (from && !this.mayWrite(actor, projectId, from)) throw forbidden(`This skill is for ${from.join(', ')} on ${projectKey}, and ${yours}`, `You change skills for everyone or for one of your own functions. ${suggest}`);
+    if (from && !from.length && to.length && !this.canEdit(actor, projectId)) throw forbidden(`This skill is for everyone on ${projectKey}; only a manager narrows who gets it`, `Make a new skill for your function instead. ${suggest}`);
+    const moved = [...to.filter((f) => !(from ?? []).includes(f)), ...(from ?? []).filter((f) => !to.includes(f))].filter((f) => !mine.includes(f));
+    if (moved.length)
+      throw forbidden(`This would ${from ? 'change who gets the skill for' : 'make a skill for'} ${[...new Set(moved)].join(', ')} on ${projectKey}, and ${yours}`, `You add and remove only functions you hold. ${suggest}`);
+  }
+
+  private overridesGlobal(name: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM skills WHERE project_id IS NULL AND name = ? AND archived_at IS NULL').get(name);
+  }
+
+  /**
+   * A project skill replaces the global one of the same name, so making, changing or archiving one is a way to change what
+   * a global skill says there. Only those who manage the project may; direct edits don't allow it.
    */
   private refuseOverride(actor: Actor, projectId: number | null, name: string) {
-    if (projectId === null || this.canEdit(actor, projectId)) return;
-    if (this.db.prepare('SELECT 1 FROM skills WHERE project_id IS NULL AND name = ? AND archived_at IS NULL').get(name))
-      throw forbidden(`'${name}' is a global skill: a project skill of that name would replace it here, which only a project manager may do`, 'Pick another name, or suggest it with propose_skill_change.');
+    if (projectId === null || this.canEdit(actor, projectId) || !this.overridesGlobal(name)) return;
+    throw forbidden(`'${name}' is a global skill: the project's skill of that name replaces it here, which only a project manager may do or change`, 'Pick another name, or suggest it with propose_skill_change.');
+  }
+
+  /** For a global skill that is new or back: projects whose own skill of that name replaces it, so it won't reach them. */
+  private replacedIn(projectId: number | null, name: string): Warning[] {
+    if (projectId !== null) return [];
+    const keys = (this.db.prepare('SELECT p.key FROM skills s JOIN projects p ON p.id = s.project_id WHERE s.name = ? AND s.archived_at IS NULL ORDER BY p.key').all(name) as Row[]).map((r) => r.key as string);
+    return keys.length
+      ? [{ code: 'REPLACED_IN_PROJECT', message: `${keys.join(', ')} ${keys.length === 1 ? 'has its' : 'have their'} own skill named '${name}', which replaces this one there`, hint: 'Read it: it may have been written without this one in mind. Archive it, or give one of them another name.' }]
+      : [];
   }
 
   private requireEdit(actor: Actor, projectId: number | null, projectKey: string | null) {
@@ -334,7 +354,7 @@ export class SkillService {
       created_at: r.created_at,
       updated_by: r.updated_by_name,
       updated_at: r.updated_at,
-      can_edit: this.mayWrite(actor, r.project_id, parseList(r.audience), roles),
+      can_edit: this.mayWrite(actor, r.project_id, parseList(r.audience), roles) && (r.project_id === null || this.canEdit(actor, r.project_id, roles) || !this.overridesGlobal(r.name)),
       files,
       usage,
       ...(withBody ? { body: r.body } : {}),
@@ -505,6 +525,11 @@ export class SkillService {
     return diffRevisions(this.side(id, from)?.side ?? null, this.side(id, to)!.side, text);
   }
 
+  /** Whether the line diffs of a revision against the one before fit a budget (GET /brain/changes). */
+  revisionCost(id: number, revision: number, budget: DiffBudget): boolean {
+    return takeCost(this.side(id, revision - 1)?.side ?? null, this.side(id, revision)!.side, budget);
+  }
+
   /** GET /skills/:id/compare: any two revisions, with diffs of the instructions and every file. */
   compare(actor: Actor, id: number, q: In<typeof S.CompareRevisions>) {
     const r = this.readable(actor, id);
@@ -542,7 +567,7 @@ export class SkillService {
 
   create(actor: Actor, input: In<typeof S.CreateSkill>) {
     const project = input.project ? this.project(actor, input.project) : null;
-    this.requireWrite(actor, project?.id ?? null, project?.key ?? null, [input.audience ?? []]);
+    this.requireWrite(actor, project?.id ?? null, project?.key ?? null, null, input.audience ?? []);
     this.refuseOverride(actor, project?.id ?? null, input.name);
     const existing = this.db
       .prepare('SELECT id, archived_at FROM skills WHERE COALESCE(project_id, 0) = ? AND name = ?')
@@ -560,7 +585,7 @@ export class SkillService {
     const audience = JSON.stringify(input.audience ?? []);
     const alwaysLoad = input.always_load ? 1 : 0;
     const tagList = cleanTags(input.tags ?? []);
-    const warnings = this.svc.knowledge.tagWarnings(actor, tagList);
+    const warnings = [...this.replacedIn(project?.id ?? null, input.name), ...this.svc.knowledge.tagWarnings(actor, tagList)];
     const tags = JSON.stringify(tagList);
     const issue = this.svc.knowledge.issueId(actor, input.for_issue);
     const now = this.ts();
@@ -587,8 +612,8 @@ export class SkillService {
 
   update(actor: Actor, id: number, input: In<typeof S.UpdateSkill>, o: { revertedFrom?: number } = {}) {
     const r = this.readable(actor, id);
-    this.requireWrite(actor, r.project_id, r.project_key ?? null, [parseList(r.audience), ...(input.audience ? [input.audience] : [])]);
-    if (input.archived === false && r.archived_at) this.refuseOverride(actor, r.project_id, r.name);
+    this.requireWrite(actor, r.project_id, r.project_key ?? null, parseList(r.audience), input.audience ?? parseList(r.audience));
+    this.refuseOverride(actor, r.project_id, r.name);
     this.svc.knowledge.requireEdit(actor, input, 'get_skill');
     if (input.expected_revision !== undefined && input.expected_revision !== r.revision)
       throw conflict('REVISION_CONFLICT', `Skill ${r.name} is at revision ${r.revision}, not ${input.expected_revision}`, 'Read it again (get_skill), merge your change, and retry with the current revision.', {
@@ -608,7 +633,7 @@ export class SkillService {
     const filesChanged = files.size !== oldFiles.size || [...files].some(([p, c]) => oldFiles.get(p) !== c);
     if (description === r.description && body === r.body && archivedAt === r.archived_at && sameList(audience, oldAudience) && alwaysLoad === !!r.always_load && sameList(tags, oldTags) && !filesChanged)
       return this.get(actor, id); // nothing changed
-    const warnings = this.svc.knowledge.tagWarnings(actor, tags, oldTags);
+    const warnings = [...(input.archived === false && r.archived_at ? this.replacedIn(r.project_id, r.name) : []), ...this.svc.knowledge.tagWarnings(actor, tags, oldTags)];
     const now = this.ts();
     const revision = r.revision + 1;
     tx(this.db, () => {

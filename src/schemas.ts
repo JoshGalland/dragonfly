@@ -206,17 +206,30 @@ export const UpdateIssue = z.object({
   tags: z.array(name).max(20).optional().describe('Replaces the tag set'),
 }).strict();
 
+/** Text as one line: breaks and runs of spaces become single spaces. */
+export const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
+
 /**
  * What the work taught (DF-57), saved as a lesson note on the ticket; or "none: <why>" when it taught nothing the next
  * agent needs. Taken by the calls that finish work, so it is asked for when the answer is fresh.
  */
-const lesson = z
+const readWhen = z
   .string()
   .trim()
-  .min(1)
-  .max(5000)
-  .describe('What the next agent working on something similar should know, in one or two sentences with the reason (a trap, a rule that held, a check that would have caught it); or "none: <why>" when there is nothing to pass on. Bugs are asked for one');
-const markedEntries = z.array(z.number().int().min(1)).max(20);
+  .max(300)
+  .transform(oneLine)
+  .describe('When to read it, in the words of the symptom someone would report ("photos stop sending when the app is in the background"), not of the cause: it is what a later ticket is matched on');
+const replaces = z.number().int().min(1).describe('The id of an earlier lesson note on the same ticket that this one replaces: it is no longer handed out');
+const lesson = z
+  .union([z.string().trim().min(1).max(5000), z.object({ text: z.string().trim().min(1).max(5000), read_when: readWhen.optional(), replaces: replaces.optional() })])
+  .describe(
+    'What the next agent working on something similar should know, in one or two sentences with the reason: {text, read_when}, read_when being the symptom someone would report. A plain string works too. "none: <why>" when there is nothing to pass on. Bugs are asked for one',
+  );
+const helped = z.array(z.number().int().min(1)).max(20).describe('Ids of Brain entries (recall.entries) that helped you do this');
+const wrong = z
+  .array(z.union([z.object({ id: z.number().int().min(1), reason: z.string().trim().max(1000).optional().describe('What is wrong with it') }), z.number().int().min(1)]))
+  .max(20)
+  .describe('Brain entries that were wrong, each {id, reason}: without a reason the mark is not saved. Enough wrong marks stop an entry being handed out until someone edits or checks it');
 
 export const Transition = z.object({
   status: z.enum(STATUSES).describe('Moving to review requests a review; moving out of review is a review decision (resolved approves, assigned requests changes or, for the author, withdraws)'),
@@ -226,9 +239,9 @@ export const Transition = z.object({
   fixed_version: name.optional(),
   commit_sha: sha.optional(),
   note: text(50000).optional(),
-  lesson: lesson.optional().describe('With resolved, closed or review. ' + lesson.description),
-  helped: markedEntries.optional().describe('Ids of Brain entries (recall.entries) that helped you do this'),
-  wrong: markedEntries.optional().describe('Ids of Brain entries that were wrong; two such marks stop an entry being handed out until someone edits or checks it'),
+  lesson: lesson.optional(),
+  helped: helped.optional(),
+  wrong: wrong.optional(),
   override_reason: text(2000).optional().describe('Only for a person who manages the project, where the Definition of Done is enforced: resolve although rules fail, recording why'),
   expected_revision: z.number().int().optional(),
 });
@@ -239,7 +252,10 @@ export const AddNote = z
     kind: z.enum(NOTE_KINDS).default('comment').describe('comment, analysis (what you found), fix (what you changed), handoff (for whoever continues), or lesson: one thing the next agent working on something similar should know, with the reason. Lessons come back through recall when a related ticket is claimed'),
     visibility: z.enum(['public', 'private']).default('public'),
     attachment_ids: attachmentIds.optional().describe('Files you uploaded, attached to this note (a private note keeps its files private)'),
+    read_when: readWhen.optional().describe('For a lesson. ' + readWhen.description),
+    replaces: replaces.optional().describe('For a lesson. ' + replaces.description),
   })
+  .refine((n) => n.kind === 'lesson' || (n.read_when === undefined && n.replaces === undefined), { message: 'read_when and replaces go with kind lesson', path: ['read_when'] })
   .refine((n) => n.body.length > 0 || (n.attachment_ids?.length ?? 0) > 0, { message: 'a note needs some text or an attachment', path: ['body'] });
 
 export const AttachFiles = z.object({ attachment_ids: attachmentIds.min(1) });
@@ -291,8 +307,8 @@ export const Claim = z.object({
 export const RequestReview = z.object({
   note: text(50000).default('').describe('What to look at: what changed, where, and how it was tested'),
   lesson: lesson.optional(),
-  helped: markedEntries.optional().describe('Ids of Brain entries (recall.entries) that helped you do this'),
-  wrong: markedEntries.optional().describe('Ids of Brain entries that were wrong; two such marks stop an entry being handed out until someone edits or checks it'),
+  helped: helped.optional(),
+  wrong: wrong.optional(),
   expected_revision: z.number().int().optional(),
 });
 
@@ -303,7 +319,9 @@ export const SubmitReview = z
     resolution: z.enum(RESOLUTIONS).optional().describe('For approve; defaults to "fixed"'),
     fixed_version: name.optional().describe('For approve'),
     commit_sha: sha.optional().describe('For approve: the commit that was reviewed'),
-    lesson: lesson.optional().describe('For approve, when the work has no lesson yet. ' + lesson.description),
+    lesson: lesson.optional().describe('For approve, when the work has no lesson yet'),
+    helped: helped.optional(),
+    wrong: wrong.optional(),
     override_reason: text(2000).optional().describe('Only for a person who manages the project, where the Definition of Done is enforced: resolve although rules fail, recording why'),
     expected_revision: z.number().int().optional(),
   })

@@ -171,11 +171,30 @@ export class AskService {
     return out;
   }
 
+  /**
+   * The asker has now been shown the answers to these asks (reading the ticket, listing their asks, or marking the chat
+   * notice read), so check_in stops repeating them. where picks among the actor's own asks.
+   */
+  answersSeen(actor: Actor, where: string, ...args: (number | string)[]) {
+    this.db.prepare(`UPDATE asks SET answer_seen_at = ? WHERE asked_by = ? AND answer_seen_at IS NULL AND state IN ('answered', 'declined') AND ${where}`).run(this.ts(), actor.id, ...args);
+  }
+
+  /** The asker marked a channel read up to a message: the answers whose notices are up to there are read. Posting there isn't. */
+  answerNoticesRead(actor: Actor, channelId: number, upTo: number) {
+    this.answersSeen(
+      actor,
+      `EXISTS (SELECT 1 FROM issue_threads t JOIN chat_messages m ON m.parent_id = t.message_id JOIN chat_mentions x ON x.message_id = m.id AND x.user_id = asks.asked_by
+         WHERE t.issue_id = asks.issue_id AND m.channel_id = ? AND m.author_id = asks.answered_by AND m.created_at >= asks.answered_at AND m.id <= ?)`,
+      channelId, upTo,
+    );
+  }
+
   /** GET /issues/:ref/asks: every ask on a ticket, oldest first. */
   listForIssue(actor: Actor, ref: string) {
     this.svc.need(actor, 'read');
     const { row } = this.svc.issueFor(actor, ref);
     const rows = this.db.prepare(`${SELECT} WHERE a.issue_id = ? ORDER BY a.id`).all(row.id) as Row[];
+    this.answersSeen(actor, 'issue_id = ?', row.id);
     return { issue: `${row.project_key}-${row.number}`, asks: rows.map((r) => this.dto(actor, r)) };
   }
 
@@ -198,6 +217,7 @@ export class AskService {
     const rows = this.db
       .prepare(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY COALESCE(a.answered_at, a.withdrawn_at, a.asked_at) DESC, a.id DESC LIMIT ?`)
       .all(...(args as any[]), q.limit) as Row[];
+    this.answersSeen(actor, 'id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))', JSON.stringify(rows.map((r) => r.id)));
     return { asks: rows.map((r) => this.dto(actor, r)) };
   }
 
